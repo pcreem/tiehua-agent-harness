@@ -15,9 +15,9 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Check required environment variables
-if not os.getenv("OPENROUTER_API_KEY"):
-    print("WARNING: OPENROUTER_API_KEY not set. LLM Judge will not work.")
-    print("Set OPENROUTER_API_KEY in Space settings.")
+if not os.getenv("KILO_API_KEY"):
+    print("WARNING: KILO_API_KEY not set. LLM Judge will not work.")
+    print("Set KILO_API_KEY in Space settings.")
 
 # Run Streamlit app
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 import json
 from unittest.mock import patch, MagicMock, PropertyMock
 import pytest
-from src.agent import Agent, TOOLS, SYSTEM_PROMPT
+from src.agent_core import Agent, TOOLS, SYSTEM_PROMPT
 
 
 class MockToolCall:
@@ -69,14 +69,14 @@ class TestAgentInitialization:
 
     def test_agent_creation_from_env(self, monkeypatch):
         """Test agent reads API key from environment"""
-        monkeypatch.setenv("OPENROUTER_API_KEY", "env-key")
+        monkeypatch.setenv("KILO_API_KEY", "env-key")
         agent = Agent()
         assert agent.api_key == "env-key"
 
     def test_agent_raises_without_api_key(self, monkeypatch):
         """Test agent raises error when no API key available"""
-        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-        with pytest.raises(ValueError, match="OPENROUTER_API_KEY not set"):
+        monkeypatch.delenv("KILO_API_KEY", raising=False)
+        with pytest.raises(ValueError, match="KILO_API_KEY not set"):
             Agent()
 
     def test_default_model(self):
@@ -327,7 +327,7 @@ class TestCreateAgentFactory:
 
     def test_create_agent_returns_agent(self):
         """Factory should return Agent instance"""
-        from src.agent import create_agent
+        from src.agent_core import create_agent
         agent = create_agent(api_key="test")
         assert isinstance(agent, Agent)
 
@@ -338,7 +338,7 @@ class TestToolExecution:
     @pytest.mark.integration
     def test_execute_get_weather_real(self):
         """Integration test with real weather tool (requires network)"""
-        from src.agent import Agent
+        from src.agent_core import Agent
         agent = Agent(api_key="dummy")  # Won't call LLM
 
         # This tests the _execute_tool method directly
@@ -349,7 +349,7 @@ class TestToolExecution:
     @pytest.mark.integration
     def test_execute_search_attractions_real(self):
         """Integration test with real attractions tool"""
-        from src.agent import Agent
+        from src.agent_core import Agent
         agent = Agent(api_key="dummy")
 
         result = agent._execute_tool("search_attractions", {"city": "Taitung", "category": "accommodation"})

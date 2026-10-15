@@ -217,7 +217,7 @@ Updated AgentState
  | Technology | Purpose | 版本/備註 |
 | --- | --- | --- |
 | Python | Agent / automation | 3.11+ |
-| OpenRouter | LLM API | Agent / Judge model gateway |
+| Kilo AI | LLM API | Agent / Judge model gateway |
 | Function Calling | Tool execution | Tool invocation protocol |
 | Open-Meteo | Weather API | Geocoding + Forecast |
 | RAG | Tourism knowledge | P4 實作 |
@@ -587,24 +587,24 @@ Final Response
 
  ### 職責
 
- Agent 負責：
+Agent 負責：
 
- 1. 接收 `AgentState`。
+1. 接收 `AgentState`。
 2. 建構 LLM messages。
-3. 呼叫 OpenRouter。
+3. 呼叫 Kilo AI。
 4. 處理 function calling。
 5. dispatch tool。
 6. 收集 tool results。
 7. 產生 agent response。
 
- Agent 不負責：
+Agent 不負責：
 
- - retry policy
+- retry policy
 - evaluator decision
 - error classification
 - global execution control
 
- ### 核心介面
+### 核心介面
 
 ```
 from typing import Protocol
@@ -614,7 +614,7 @@ class Agent(Protocol):
         ...
 ```
 
- ### LLM Client
+### LLM Client
 
 ```
 class LLMClient(Protocol):
@@ -626,7 +626,7 @@ class LLMClient(Protocol):
         ...
 ```
 
- OpenRouter timeout 必須維持明確設定，baseline 為 **30 秒**。
+Kilo AI timeout 必須維持明確設定，baseline 為 **30 秒**。
 
 ---
 
@@ -1246,15 +1246,14 @@ Code defaults
  ## 8.3 `.env.example`
 
 ```
-OPENROUTER_API_KEY=
-OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
+KILO_API_KEY=
+KILO_BASE_URL=https://api.kilo.ai/api/gateway
+KILO_MODEL=nvidia/nemotron-3-ultra-550b-a55b:free
 
-AGENT_MODEL=nvidia/nemotron-3-ultra-550b-a55b:free
+JUDGE_PRIMARY_MODEL=nvidia/nemotron-3-ultra-550b-a55b:free
+JUDGE_FALLBACK_MODEL=nvidia/nemotron-3.5-lightning:free
 
-JUDGE_PRIMARY_MODEL=poolside/laguna-s-2.1:free
-JUDGE_FALLBACK_MODEL=dots-studio/dots-3-note-preview:free
-
-OPENROUTER_TIMEOUT_SECONDS=30
+KILO_TIMEOUT_SECONDS=30
 
 LOG_LEVEL=INFO
 ENVIRONMENT=development
@@ -1822,7 +1821,7 @@ docs: update development guide for P4
 | Agent 主流程 | ✅ | `src/agent.py` |
 | Function Calling | ✅ | 已完成 |
 | Tool dispatch | ✅ | 已完成 |
-| OpenRouter client | ✅ | timeout = 30s |
+| Kilo AI client | ✅ | timeout = 30s |
 | AgentState | ✅ | 20 欄位、serialization、deep copy、query helpers |
 | Weather Tool | ✅ | Open-Meteo、mapping、WMO、structured errors |
 | Attractions Tool | ✅ | 6,176 筆、22 縣市、6 類別、雙向匹配、provenance |
@@ -1994,10 +1993,10 @@ Execution Quality
 
   | 檔案 | 關鍵功能 |
   |------|----------|
-  | `src/agent_core/agent_core.py` | `AgentCore` - 動態 Prompt 組裝、tool calls、state 語言注入 |
-  | `src/agent_core/tool_executor.py` | Tool 安全驗證、執行、錯誤正規化、observability |
-  | `src/agent_core/llm_client.py` | LLM 呼叫封裝 (OpenRouter) |
-  | `src/agent.py` | `Agent` / `create_agent()` - 對外工廠函數，向後相容 |
+| `src/agent_core/agent_core.py` | `AgentCore` - 動態 Prompt 組裝、tool calls、state 語言注入 |
+| `src/agent_core/tool_executor.py` | Tool 安全驗證、執行、錯誤正規化、observability |
+| `src/agent_core/llm_client.py` | LLM 呼叫封裝 (Kilo AI) |
+| `src/agent.py` | `Agent` / `create_agent()` - 對外工廠函數，向後相容 |
 
   ## D.4 Tools
 

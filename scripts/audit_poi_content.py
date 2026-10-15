@@ -60,17 +60,17 @@ class POIContentAuditor:
     def __init__(
         self,
         data_path: Path,
-        judge_model: str = "poolside/laguna-s-2.1:free",
+        judge_model: str = "nvidia/nemotron-3-ultra-550b-a55b:free",
         api_key: Optional[str] = None,
         freshness_threshold_days: int = 730,  # 2 years
     ):
         self.data_path = Path(data_path)
         self.judge_model = judge_model
-        self.api_key = api_key or os.getenv("OPENROUTER_API_KEY")
+        self.api_key = api_key or os.getenv("KILO_API_KEY")
         self.freshness_threshold_days = freshness_threshold_days
 
         if not self.api_key:
-            raise ValueError("OPENROUTER_API_KEY not set")
+            raise ValueError("KILO_API_KEY not set")
 
         self.llm_client = create_llm_client(
             model=judge_model,
@@ -535,8 +535,8 @@ def main():
     parser = argparse.ArgumentParser(description="Audit POI content for quality issues")
     parser.add_argument("--data", default="data/processed/attractions.json", help="Path to attractions JSON")
     parser.add_argument("--output", default="evaluation/reports/poi_audit", help="Output path (without extension)")
-    parser.add_argument("--judge-model", default="poolside/laguna-s-2.1:free", help="LLM Judge model")
-    parser.add_argument("--api-key", help="OpenRouter API key (or set OPENROUTER_API_KEY env var)")
+    parser.add_argument("--judge-model", default="nvidia/nemotron-3-ultra-550b-a55b:free", help="LLM Judge model")
+    parser.add_argument("--api-key", help="Kilo API key (or set KILO_API_KEY env var)")
     parser.add_argument("--freshness-days", type=int, default=730, help="Freshness threshold in days")
     parser.add_argument("--limit", type=int, default=0, help="Limit number of POIs to audit (0 = all)")
     parser.add_argument("--skip-hallucination", action="store_true", help="Skip LLM hallucination check for faster testing")

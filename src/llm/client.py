@@ -48,7 +48,7 @@ class KiloClient(LLMClient):
         )
         self._model = config.model
         self._kilo_api_key = config.kilo_api_key or os.getenv("KILO_API_KEY")
-        # OpenRouter API key is ignored - we only use Kilo models
+        # All models use Kilo client - no OpenRouter dependency
 
     def _get_client_for_model(self, model: str):
         """Get the appropriate client for a model - all models use Kilo client."""
@@ -155,7 +155,7 @@ def create_llm_client(
     config = LLMConfig(
         model=model or os.getenv("KILO_MODEL", "nvidia/nemotron-3-ultra-550b-a55b:free"),
         base_url=base_url or os.getenv("KILO_BASE_URL", "https://api.kilo.ai/api/gateway"),
-        api_key=api_key or os.getenv("KILO_API_KEY") or os.getenv("OPENROUTER_API_KEY"),
+        api_key=api_key or os.getenv("KILO_API_KEY"),
         timeout=timeout,
         max_retries=max_retries,
         temperature=temperature,

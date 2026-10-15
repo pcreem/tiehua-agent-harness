@@ -28,13 +28,14 @@ class BaseEmbedder(ABC):
 
 
 class OpenAIEmbedder(BaseEmbedder):
-    """OpenAI embeddings (works with OpenRouter)."""
+    """OpenAI embeddings (compatible with OpenAI API)."""
 
     def __init__(self, config: EmbeddingConfig):
         super().__init__(config)
+        # Use OpenAI directly - requires OPENAI_API_KEY
         self.client = openai.OpenAI(
-            api_key=config.api_key or os.getenv("OPENROUTER_API_KEY"),
-            base_url=config.base_url or os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
+            api_key=config.api_key or os.getenv("OPENAI_API_KEY"),
+            base_url=config.base_url or os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1"),
         )
 
     def embed(self, texts: List[str]) -> List[List[float]]:
@@ -98,24 +99,24 @@ class EmbeddingFactory:
         
         Priority:
         1. If provider is explicitly "mock" -> use MockEmbedder
-        2. If provider is "openai" or "openrouter" and API key available -> use OpenAIEmbedder
+        2. If provider is "openai" and API key available -> use OpenAIEmbedder
         3. If no API key but provider is real -> raise error (force explicit decision)
-        4. If provider not specified -> default to real if API key available, else error
+        4. If provider not specified -> default to mock for testing
         """
         if config.provider == "mock":
             return MockEmbedder(config)
         
-        # For real providers (openai, openrouter), require API key
-        if config.provider in ("openai", "openrouter"):
-            api_key = config.api_key or os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENAI_API_KEY")
+        # For OpenAI provider, require API key
+        if config.provider == "openai":
+            api_key = config.api_key or os.getenv("OPENAI_API_KEY")
             if not api_key:
                 raise ValueError(
-                    f"No API key found for provider '{config.provider}'. "
-                    "Set OPENROUTER_API_KEY or OPENAI_API_KEY environment variable, "
+                    "No API key found for provider 'openai'. "
+                    "Set OPENAI_API_KEY environment variable, "
                     "or provide api_key in EmbeddingConfig, "
                     "or explicitly set provider='mock' for testing."
                 )
             return OpenAIEmbedder(config)
         
         # Unknown provider
-        raise ValueError(f"Unknown embedding provider: {config.provider}. Use 'openai', 'openrouter', or 'mock'.")
+        raise ValueError(f"Unknown embedding provider: {config.provider}. Use 'openai' or 'mock'.")

@@ -14,7 +14,7 @@ from typing import Optional, Dict, Any, AsyncGenerator
 import uvicorn
 
 from src.harness.runner import HarnessRunner
-from src.agent import create_agent
+from src.agent_core import create_agent
 from src.observability import get_metrics, get_logger, setup_logging
 
 
@@ -109,7 +109,7 @@ def _get_mermaid_graph() -> str:
         return _mermaid_graph
 
     from src.harness.graph import create_harness_graph
-    from src.agent import create_agent
+    from src.agent_core import create_agent
 
     agent = create_agent()
     graph = create_harness_graph(
@@ -153,9 +153,9 @@ async def readiness_check():
     if _runner is None:
         raise HTTPException(status_code=503, detail="Service not ready")
     
-    # Check configuration
-    if not os.getenv("OPENROUTER_API_KEY"):
-        raise HTTPException(status_code=503, detail="OPENROUTER_API_KEY not configured")
+    # Check configuration - use KILO_API_KEY for Kilo gateway
+    if not os.getenv("KILO_API_KEY"):
+        raise HTTPException(status_code=503, detail="KILO_API_KEY not configured")
     
     return {
         "status": "ready",

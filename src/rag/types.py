@@ -75,9 +75,9 @@ class RetrievalConfig(BaseModel):
 
 class EmbeddingConfig(BaseModel):
     """Configuration for embeddings."""
-    provider: str = "openrouter"  # openai, openrouter, mock
-    model: str = "nvidia/nemotron-3-embed-1b:free"
-    dimensions: int = 2048
+    provider: str = "mock"  # openai, mock
+    model: str = "text-embedding-3-small"
+    dimensions: int = 1536
     batch_size: int = 100
     api_key: Optional[str] = None
     base_url: Optional[str] = None

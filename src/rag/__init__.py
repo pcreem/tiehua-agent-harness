@@ -129,7 +129,7 @@ def create_rag_system(
     )
 
     embedding_config = EmbeddingConfig(
-        provider="openrouter",
+        provider="mock",
         model=embedding_model,
     )
 

@@ -202,7 +202,7 @@ def create_ingestion_pipeline(
         chunk_overlap=chunk_overlap,
     )
     builder._embedding_config = EmbeddingConfig(
-        provider="openrouter",
+        provider="mock",
         model=embedding_model,
     )
     builder._vector_config = VectorStoreConfig(

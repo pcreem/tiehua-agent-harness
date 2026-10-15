@@ -7,8 +7,9 @@ This Space deploys the Taiwan Tourism Agent Evaluation Dashboard as a Streamlit 
 
 1. Create a new Space on Hugging Face with SDK: Streamlit
 2. Add these secrets in Space settings:
-   - `OPENROUTER_API_KEY`: Your OpenRouter API key
-   - `OPENROUTER_BASE_URL`: https://openrouter.ai/api/v1 (optional)
+   - `KILO_API_KEY`: Your Kilo AI API key
+   - `KILO_BASE_URL`: https://api.kilo.ai/api/gateway (optional)
+   - `KILO_MODEL`: nvidia/nemotron-3-ultra-550b-a55b:free (optional)
 
 ## Files
 
@@ -27,10 +28,11 @@ streamlit run app.py
 ## Environment Variables
 
 Required:
-- `OPENROUTER_API_KEY`: OpenRouter API key for LLM Judge
+- `KILO_API_KEY`: Kilo AI API key for LLM Judge and agent
 
 Optional:
-- `OPENROUTER_BASE_URL`: Custom base URL (default: https://openrouter.ai/api/v1)
+- `KILO_BASE_URL`: Custom base URL (default: https://api.kilo.ai/api/gateway)
+- `KILO_MODEL`: Default model (default: nvidia/nemotron-3-ultra-550b-a55b:free)
 
 ## Data
 

@@ -232,7 +232,7 @@ tiehua-agent-harness/
 
 ```text
 Python
-OpenRouter
+Kilo AI
 Function Calling
 Open-Meteo
 RAG

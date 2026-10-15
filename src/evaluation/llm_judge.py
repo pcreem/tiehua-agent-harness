@@ -1,4 +1,7 @@
-"""LLM-as-a-Judge integration for Agent Harness."""
+"""LLM-as-a-Judge integration for Agent Harness.
+
+Uses Kilo AI gateway for model access (no OpenRouter dependency).
+"""
 
 import json
 import logging
@@ -8,6 +11,8 @@ from dataclasses import dataclass
 
 from src.evaluation.types import EvaluationResult, ExpectedBehavior, EvaluatorStatus
 from src.state import AgentState
+from src.llm.client import create_llm_client, LLMMessage, LLMTool
+from src.llm.types import LLMConfig
 
 logger = logging.getLogger(__name__)
 
@@ -33,25 +38,20 @@ class JudgeResult:
 
 
 class LLMJudge:
-    """LLM-as-a-Judge evaluator using free models."""
+    """LLM-as-a-Judge evaluator using Kilo AI gateway."""
 
-    # Free models available on OpenRouter
-    OPENROUTER_MODELS = {
-        "primary": "nvidia/nemotron-3-ultra-550b-a55b:free",
-        "fallback": "nvidia/nemotron-3.5-lightning:free",
-        "fallback2": "dots-studio/dots-3-note-preview:free",
-        "fallback3": "nvidia/nemotron-3-super-120b-a12b:free",
-        "fallback4": "cohere/north-mini-code:free",
-        "fallback5": "thinkingmachines/inkling-small:free",
-    }
-
-    OPENROUTER_FALLBACK_CHAIN = [
+    # Kilo models (same as agent uses) - defined in src/llm/client.py KILO_MODELS
+    KILO_MODELS = [
         "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "kilo-auto/free",
+        "liquid/lfm-2.5-2.6b:free",
         "nvidia/nemotron-3.5-lightning:free",
         "dots-studio/dots-3-note-preview:free",
         "nvidia/nemotron-3-super-120b-a12b:free",
+        "poolside/laguna-s-2.1:free",
+        "poolside/laguna-xs-2.1:free",
         "cohere/north-mini-code:free",
-        "thinkingmachines/inkling-small:free",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
     ]
 
     def __init__(
@@ -61,29 +61,36 @@ class LLMJudge:
         max_tokens: int = 1024,
         timeout: float = 30.0,
         api_key: str = None,
-        base_url: str = "https://openrouter.ai/api/v1",
+        base_url: str = None,
         fallback_chain: List[str] = None,
+        kilo_api_key: str = None,
     ):
-        self.model = model or self.OPENROUTER_MODELS["primary"]
-        self.fallback_model = self.OPENROUTER_MODELS["fallback"]
+        self.model = model or self.KILO_MODELS[0]
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.timeout = timeout
-        self.api_key = api_key or os.getenv("OPENROUTER_API_KEY")
-        self.base_url = base_url
-        self._client = None
+        self.api_key = api_key or os.getenv("KILO_API_KEY")
+        self.base_url = base_url or os.getenv("KILO_BASE_URL", "https://api.kilo.ai/api/gateway")
+        self.kilo_api_key = kilo_api_key or os.getenv("KILO_API_KEY")
+        self._llm_client = None
+        self._fallback_chain = fallback_chain or self.KILO_MODELS
 
     @property
-    def client(self):
-        """Lazy initialization of OpenAI client for OpenRouter."""
-        if self._client is None:
-            from openai import OpenAI
-            self._client = OpenAI(
-                api_key=self.api_key,
+    def llm_client(self):
+        """Lazy initialization of Kilo LLM client."""
+        if self._llm_client is None:
+            config = LLMConfig(
+                model=self.model,
                 base_url=self.base_url,
+                api_key=self.api_key,
                 timeout=self.timeout,
+                max_retries=2,
+                temperature=self.temperature,
+                max_tokens=self.max_tokens,
+                kilo_api_key=self.kilo_api_key,
             )
-        return self._client
+            self._llm_client = create_llm_client(config)
+        return self._llm_client
 
     def _load_prompt(self) -> str:
         """Load judge prompt from file."""
@@ -268,25 +275,46 @@ in the available tool results.
         )
 
     def _call_llm(self, prompt: str, model: str = None) -> Optional[Dict]:
-        """Call LLM with prompt, with fallback chain."""
-        models_to_try = [model or self.model] if model else self.OPENROUTER_FALLBACK_CHAIN
+        """Call LLM with prompt via Kilo gateway with fallback chain."""
+        # Try primary model first
+        models_to_try = [model or self.model]
+        # Add fallback models (excluding the one already tried)
+        models_to_try += [m for m in self._fallback_chain if m != (model or self.model)]
         
         last_error = None
         for m in models_to_try:
             try:
-                response = self.client.chat.completions.create(
-                    model=m,
-                    messages=[{"role": "user", "content": prompt}],
+                # Create a temporary client for this model if different
+                if m != self.model:
+                    config = LLMConfig(
+                        model=m,
+                        base_url=self.base_url,
+                        api_key=self.api_key,
+                        timeout=self.timeout,
+                        max_retries=2,
+                        temperature=self.temperature,
+                        max_tokens=self.max_tokens,
+                        kilo_api_key=self.kilo_api_key,
+                    )
+                    client = create_llm_client(config)
+                else:
+                    client = self.llm_client
+                
+                # Prepare message for Kilo client
+                messages = [LLMMessage.user(prompt)]
+                tools = []  # No tools needed for judge
+                
+                response = client.complete(
+                    messages=messages,
+                    tools=tools,
                     temperature=self.temperature,
                     max_tokens=self.max_tokens,
-                    response_format={"type": "json_object"},
                 )
                 
-                if not response.choices or not response.choices[0].message:
-                    raise RuntimeError(f"LLM 回傳異常 (無 choices 或 message): {response}")
+                if not response.content:
+                    raise RuntimeError(f"LLM 回傳異常 (無 content): {response}")
                 
-                message = response.choices[0].message
-                content = message.content or "{}"
+                content = response.content or "{}"
                 
                 try:
                     result = json.loads(content)

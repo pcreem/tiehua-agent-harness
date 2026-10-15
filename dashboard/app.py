@@ -746,14 +746,14 @@ def render_settings_section(raw_data: Dict[str, Any], data_dir: str):
         st.warning(f"Cannot load LLM Judge module: {e}")
         return
 
-    api_key = os.getenv("OPENROUTER_API_KEY")
+    api_key = os.getenv("KILO_API_KEY")
     if api_key:
-        st.success("✅ OPENROUTER_API_KEY configured")
+        st.success("✅ KILO_API_KEY configured")
     else:
-        st.warning("⚠️ OPENROUTER_API_KEY not set - LLM Judge will not work")
-        st.code("export OPENROUTER_API_KEY='your-key'")
+        st.warning("⚠️ KILO_API_KEY not set - LLM Judge will not work")
+        st.code("export KILO_API_KEY='your-key'")
 
-    model_options = LLMJudge.MODEL_FALLBACK_CHAIN
+    model_options = LLMJudge.KILO_MODELS
     selected_model = st.selectbox(
         "Primary Model",
         options=model_options,
@@ -782,7 +782,7 @@ def render_settings_section(raw_data: Dict[str, Any], data_dir: str):
     if st.button("🚀 Run LLM Judge on Pending Reports", type="primary",
                  disabled=not api_key or len(reports_without_llm) == 0):
         if not api_key:
-            st.error("OPENROUTER_API_KEY not configured")
+            st.error("KILO_API_KEY not configured")
         elif len(reports_without_llm) == 0:
             st.info("No pending reports to evaluate")
         else:

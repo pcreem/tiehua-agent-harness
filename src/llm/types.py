@@ -119,4 +119,3 @@ class LLMConfig:
     temperature: float = 0.3
     max_tokens: Optional[int] = None
     kilo_api_key: Optional[str] = None
-    openrouter_api_key: Optional[str] = None

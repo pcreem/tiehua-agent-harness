@@ -67,15 +67,15 @@ class QAReportGenerator:
     def __init__(
         self,
         logs_dir: Path,
-        judge_model: str = "poolside/laguna-s-2.1:free",
+        judge_model: str = "nvidia/nemotron-3-ultra-550b-a55b:free",
         api_key: Optional[str] = None,
     ):
         self.logs_dir = Path(logs_dir)
         self.judge_model = judge_model
-        self.api_key = api_key or os.getenv("OPENROUTER_API_KEY")
+        self.api_key = api_key or os.getenv("KILO_API_KEY")
 
         if not self.api_key:
-            raise ValueError("OPENROUTER_API_KEY not set")
+            raise ValueError("KILO_API_KEY not set")
 
         self.llm_client = create_llm_client(
             model=judge_model,
@@ -379,7 +379,7 @@ def main():
     parser.add_argument("--logs-dir", default="evaluation/logs", help="Directory containing evaluation logs")
     parser.add_argument("--output", default="evaluation/reports/qa_report", help="Output path (without extension)")
     parser.add_argument("--judge-model", default="poolside/laguna-s-2.1:free", help="LLM Judge model")
-    parser.add_argument("--api-key", help="OpenRouter API key (or set OPENROUTER_API_KEY env var)")
+    parser.add_argument("--api-key", help="Kilo API key (or set KILO_API_KEY env var)")
 
     args = parser.parse_args()
 

@@ -9,9 +9,6 @@ from .types import (
 )
 from .client import KiloClient, create_llm_client
 
-# Backwards compatibility
-OpenRouterClient = KiloClient
-
 __all__ = [
     "LLMClient",
     "LLMMessage",
@@ -19,6 +16,5 @@ __all__ = [
     "LLMTool",
     "LLMConfig",
     "KiloClient",
-    "OpenRouterClient",
     "create_llm_client",
 ]
