@@ -119,3 +119,20 @@ class LLMConfig:
     temperature: float = 0.3
     max_tokens: Optional[int] = None
     kilo_api_key: Optional[str] = None
+
+    def __repr__(self) -> str:
+        """Mask sensitive fields in string representation for logging."""
+        def mask_key(key: Optional[str]) -> str:
+            if not key:
+                return "None"
+            if len(key) <= 8:
+                return "***"
+            return key[:4] + "***" + key[-4:]
+
+        return (f"LLMConfig(model={self.model!r}, base_url={self.base_url!r}, "
+                f"api_key={mask_key(self.api_key)!r}, timeout={self.timeout}, "
+                f"max_retries={self.max_retries}, temperature={self.temperature}, "
+                f"max_tokens={self.max_tokens}, kilo_api_key={mask_key(self.kilo_api_key)!r})")
+
+    def __str__(self) -> str:
+        return self.__repr__()

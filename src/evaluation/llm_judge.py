@@ -41,17 +41,18 @@ class LLMJudge:
     """LLM-as-a-Judge evaluator using Kilo AI gateway."""
 
     # Kilo models (same as agent uses) - defined in src/llm/client.py KILO_MODELS
+    # 性能優化：優先使用穩定的模型，將經常過載的模型放最後
     KILO_MODELS = [
-        "nvidia/nemotron-3-ultra-550b-a55b:free",
-        "kilo-auto/free",
-        "liquid/lfm-2.5-2.6b:free",
-        "nvidia/nemotron-3.5-lightning:free",
-        "dots-studio/dots-3-note-preview:free",
-        "nvidia/nemotron-3-super-120b-a12b:free",
-        "poolside/laguna-s-2.1:free",
-        "poolside/laguna-xs-2.1:free",
-        "cohere/north-mini-code:free",
-        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "kilo-auto/free",                                # Kilo 自動選擇免費模型（通常最穩定）
+        "liquid/lfm-2.5-2.6b:free",                     # 免費模型，較輕量
+        "nvidia/nemotron-3.5-lightning:free",           # 免費模型，較快
+        "dots-studio/dots-3-note-preview:free",         # 免費模型
+        "nvidia/nemotron-3-super-120b-a12b:free",       # 免費模型
+        "poolside/laguna-s-2.1:free",                   # 免費模型
+        "poolside/laguna-xs-2.1:free",                  # 免費模型
+        "cohere/north-mini-code:free",                  # 免費模型
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", # 免費模型
+        "nvidia/nemotron-3-ultra-550b-a55b:free",      # 原預設模型（免費，但經常過載 503） - 放最後
     ]
 
     def __init__(
@@ -59,7 +60,7 @@ class LLMJudge:
         model: str = None,
         temperature: float = 0.1,
         max_tokens: int = 1024,
-        timeout: float = 30.0,
+        timeout: float = 15.0,  # Reduced from 30s to 15s for faster fallback
         api_key: str = None,
         base_url: str = None,
         fallback_chain: List[str] = None,
@@ -79,7 +80,7 @@ class LLMJudge:
     def llm_client(self):
         """Lazy initialization of Kilo LLM client."""
         if self._llm_client is None:
-            config = LLMConfig(
+            self._llm_client = create_llm_client(
                 model=self.model,
                 base_url=self.base_url,
                 api_key=self.api_key,
@@ -89,7 +90,6 @@ class LLMJudge:
                 max_tokens=self.max_tokens,
                 kilo_api_key=self.kilo_api_key,
             )
-            self._llm_client = create_llm_client(config)
         return self._llm_client
 
     def _load_prompt(self) -> str:
@@ -286,7 +286,7 @@ in the available tool results.
             try:
                 # Create a temporary client for this model if different
                 if m != self.model:
-                    config = LLMConfig(
+                    client = create_llm_client(
                         model=m,
                         base_url=self.base_url,
                         api_key=self.api_key,
@@ -296,7 +296,6 @@ in the available tool results.
                         max_tokens=self.max_tokens,
                         kilo_api_key=self.kilo_api_key,
                     )
-                    client = create_llm_client(config)
                 else:
                     client = self.llm_client
                 
