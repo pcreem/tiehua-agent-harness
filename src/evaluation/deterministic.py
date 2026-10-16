@@ -64,6 +64,7 @@ class DeterministicEvaluator(BaseEvaluator):
     WEATHER_KEYWORDS = [
         "天氣", "氣溫", "溫度", "下雨", "會不會下雨", "雨",
         "降雨", "濕度", "風", "颱風", "晴", "陰", "多雲",
+        "weather", "rain", "temperature", "forecast"
     ]
 
     ATTRACTION_KEYWORDS = [
@@ -71,10 +72,22 @@ class DeterministicEvaluator(BaseEvaluator):
         "景點", "玩", "去哪", "推薦", "好玩",
         "活動", "夜市", "美食", "餐廳", "小吃", "宵夜",
         "好吃", "吃",
+        "accommodation", "hotel", "attraction", "sightseeing",
+        "food", "restaurant", "activity"
     ]
 
     RAIN_KEYWORDS = [
         "下雨", "雨天", "雨", "濕", "淋雨", "避雨",
+        "rain", "rainy", "wet"
+    ]
+
+    # For backward compatibility with tests
+    checks = [
+        "_check_weather_tool_called",
+        "_check_attraction_tool_called",
+        "_check_answer_not_empty",
+        "_check_rain_day_suitability",
+        "_check_answer_groundedness",
     ]
 
     def evaluate(
@@ -92,6 +105,7 @@ class DeterministicEvaluator(BaseEvaluator):
             criteria_results.append(CriterionResult(
                 criterion=EvaluationCriterion.WEATHER_TOOL_CALLED,
                 passed=passed,
+                score=1.0 if passed else 0.0,
                 message="Weather query must call get_weather tool" if not passed else "",
             ))
             if not passed:
@@ -103,6 +117,7 @@ class DeterministicEvaluator(BaseEvaluator):
             criteria_results.append(CriterionResult(
                 criterion=EvaluationCriterion.ATTRACTION_TOOL_CALLED,
                 passed=passed,
+                score=1.0 if passed else 0.0,
                 message="Attraction query must call search_attractions tool" if not passed else "",
             ))
             if not passed:
@@ -114,6 +129,7 @@ class DeterministicEvaluator(BaseEvaluator):
         criteria_results.append(CriterionResult(
             criterion=EvaluationCriterion.ANSWER_NOT_EMPTY,
             passed=passed,
+            score=1.0 if passed else 0.0,
             message="回答內容為空" if not passed else "",
         ))
         if not passed:
@@ -121,20 +137,21 @@ class DeterministicEvaluator(BaseEvaluator):
 
         # Check 4: Rain day suitability
         if self._is_rain_query(query):
-            passed = self._check_rain_suitability(state)
+            passed, rain_feedback = self._check_rain_suitability(state)
             criteria_results.append(CriterionResult(
                 criterion=EvaluationCriterion.RAIN_SUITABILITY,
                 passed=passed,
-                message="雨天查詢但推薦景點缺少雨天適合性證據" if not passed else "",
+                score=1.0 if passed else 0.0,
+                message="; ".join(rain_feedback) if rain_feedback else "",
             ))
-            if not passed:
-                all_feedback.append("雨天查詢但推薦景點缺少雨天適合性證據（建議優先推薦室內/有遮蔽/住宿類景點）")
+            all_feedback.extend(rain_feedback)
 
         # Check 5: Groundedness
         passed, grounding_feedback = self._check_groundedness(state)
         criteria_results.append(CriterionResult(
             criterion=EvaluationCriterion.GROUNDEDNESS,
             passed=passed,
+            score=1.0 if passed else 0.0,
             message="; ".join(grounding_feedback) if grounding_feedback else "",
         ))
         all_feedback.extend(grounding_feedback)
@@ -162,17 +179,18 @@ class DeterministicEvaluator(BaseEvaluator):
         query_lower = query.lower()
         return any(kw in query_lower for kw in self.RAIN_KEYWORDS)
 
-    def _check_rain_suitability(self, state: AgentState) -> bool:
+    def _check_rain_suitability(self, state: AgentState) -> tuple:
+        """Check rain suitability and return (passed, feedback)."""
         if not state.has_called_tool("search_attractions"):
-            return False
+            return False, ["詢問雨天活動但未搜尋景點"]
 
         latest_result = state.get_latest_tool_result("search_attractions")
         if not latest_result or not latest_result.get("success"):
-            return False
+            return False, ["景點搜尋失敗或無結果"]
 
         results = latest_result.get("results", [])
         if not results:
-            return False
+            return False, ["雨天查詢但無景點結果"]
 
         for r in results[:5]:
             category = (r.get("category") or "").lower()
@@ -180,13 +198,13 @@ class DeterministicEvaluator(BaseEvaluator):
             indoor = (r.get("indoor_outdoor") or "").lower()
 
             if category == "accommodation":
-                return True
+                return True, []
             if any(kw in desc for kw in ["室內", "遮雨", "屋內", "館", "有屋頂"]):
-                return True
+                return True, []
             if indoor in ["indoor", "室內", "有遮蔽"]:
-                return True
+                return True, []
 
-        return False
+        return False, ["雨天查詢但推薦景點缺少雨天適合性證據（建議優先推薦室內/有遮蔽/住宿類景點）"]
 
     def _check_groundedness(self, state: AgentState) -> tuple:
         """Check if answer uses tool results."""
@@ -222,7 +240,7 @@ class DeterministicEvaluator(BaseEvaluator):
                             found_ref = True
                             break
                     if not found_ref:
-                        feedback.append("回答未引用景點搜尋結果中的任何景點名稱")
+                        feedback.append("回答未引用景點搜尋工具回傳的具體景點名稱")
             else:
                 feedback.append("景點搜尋工具執行失敗")
 
@@ -234,4 +252,26 @@ def evaluate(query: str, state: AgentState) -> dict:
     """Convenience function for backward compatibility."""
     evaluator = DeterministicEvaluator()
     result = evaluator.evaluate(query, state)
-    return result.to_dict()
+    d = result.to_dict()
+    
+    # Map criterion names to old error_type values for backward compatibility
+    criterion_to_error_type = {
+        "weather_tool_called": "missing_evidence",
+        "attraction_tool_called": "missing_evidence",
+        "answer_not_empty": "incomplete_answer",
+        "rain_suitability": "missing_evidence",
+        "groundedness": "missing_evidence",
+    }
+    
+    # Add backward-compatible error_type field
+    if not d.get("criteria_results"):
+        d["error_type"] = None
+    else:
+        for cr in d["criteria_results"]:
+            if not cr["passed"]:
+                d["error_type"] = criterion_to_error_type.get(cr["criterion"], cr["criterion"])
+                break
+        else:
+            d["error_type"] = None
+    
+    return d

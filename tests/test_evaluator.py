@@ -1,7 +1,7 @@
 """Unit tests for deterministic evaluator"""
 
 import pytest
-from src.evaluator import Evaluator, evaluate
+from src.evaluation.deterministic import DeterministicEvaluator as Evaluator, evaluate
 from src.state import AgentState, initialize_state
 
 
@@ -29,6 +29,8 @@ class TestEvaluateWeatherQuery:
         assert result["error_type"] == "missing_evidence"
         assert any("未呼叫 get_weather" in f for f in result["feedback"])
         assert result["retry"] is True
+        # Score should reflect failed criterion (answer_not_empty and groundedness pass)
+        assert result["score"] < 1.0
 
     def test_weather_query_with_tool_passes(self):
         """Weather query with get_weather call should pass"""
@@ -52,6 +54,7 @@ class TestEvaluateWeatherQuery:
         result = evaluate("What's the weather in Taitung?", state)
         assert result["status"] == "fail"
         assert result["error_type"] == "missing_evidence"
+        assert result["score"] < 1.0
 
 
 class TestEvaluateAttractionQuery:
@@ -66,6 +69,7 @@ class TestEvaluateAttractionQuery:
         assert result["status"] == "fail"
         assert result["error_type"] == "missing_evidence"
         assert any("未呼叫 search_attractions" in f for f in result["feedback"])
+        assert result["score"] < 1.0
 
     def test_attraction_query_with_tool_passes(self):
         """Attraction query with search_attractions call should pass"""
@@ -78,6 +82,7 @@ class TestEvaluateAttractionQuery:
 
         result = evaluate("台東有什麼住宿推薦？", state)
         assert result["status"] == "pass"
+        assert result["score"] == 1.0
 
     def test_food_query_needs_attraction_tool(self):
         """Food query should need search_attractions"""
@@ -87,6 +92,7 @@ class TestEvaluateAttractionQuery:
         result = evaluate("台東有什麼好吃的？", state)
         assert result["status"] == "fail"
         assert result["error_type"] == "missing_evidence"
+        assert result["score"] < 1.0
 
 
 class TestEvaluateAnswerNotEmpty:
@@ -148,6 +154,7 @@ class TestEvaluateRainQuery:
 
         result = evaluate("台東下雨天適合去哪裡住宿？", state)
         assert result["status"] == "pass"
+        assert result["score"] == 1.0
 
     def test_rain_query_with_outdoor_only_fails(self):
         """Rain query with only outdoor activity should fail"""
@@ -199,6 +206,7 @@ class TestEvaluateGroundedness:
 
         result = evaluate("台東今天天氣如何？", state)
         assert result["status"] == "pass"
+        assert result["score"] == 1.0
 
     def test_answer_without_attraction_names_fails(self):
         """Answer not mentioning attraction names should fail"""
@@ -225,6 +233,7 @@ class TestEvaluateGroundedness:
 
         result = evaluate("台東住宿推薦？", state)
         assert result["status"] == "pass"
+        assert result["score"] == 1.0
 
 
 class TestEvaluateMixedQueries:
@@ -245,6 +254,7 @@ class TestEvaluateMixedQueries:
 
         result = evaluate("台東今天會下雨嗎？下雨適合去哪裡住宿？", state)
         assert result["status"] == "pass"
+        assert result["score"] == 1.0
 
     def test_only_weather_called_for_mixed_query_fails(self):
         """Missing attraction tool for mixed query should fail"""
