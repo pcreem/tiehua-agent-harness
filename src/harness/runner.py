@@ -1,14 +1,13 @@
 """Harness runner for executing agent queries."""
 
-from typing import Optional, Callable, Literal
+from typing import Optional, Callable
 import time
 import logging
 
 from src.state import AgentState, initialize_state
-from src.harness.loop import HarnessLoop
 from src.harness.graph import HarnessGraphRunner
 from src.harness.result import HarnessResult
-from src.agent import create_agent
+from src.agent_core import create_agent
 from src.observability import (
     get_metrics,
     get_tracer,
@@ -20,22 +19,17 @@ logger = logging.getLogger(__name__)
 
 
 class HarnessRunner:
-    """Runs the agent harness with full retry loop.
-
-    Supports both legacy (HarnessLoop) and LangGraph-based execution.
-    """
+    """Runs the agent harness with full retry loop using LangGraph."""
 
     def __init__(
         self,
         agent_factory: Optional[Callable] = None,
-        max_retries: int = 2,
+        max_retries: int = 1,  # Reduced from 2 to 1 for faster execution
         evaluator_fn: Optional[Callable] = None,
-        use_langgraph: bool = True,
     ):
         self.agent_factory = agent_factory or create_agent
         self.max_retries = max_retries
         self.evaluator_fn = evaluator_fn
-        self.use_langgraph = use_langgraph
         self.logger = logging.getLogger(__name__)
 
     def run(self, query: str) -> HarnessResult:
@@ -53,10 +47,7 @@ class HarnessRunner:
 
         with trace_agent_run(query, state.run_id) as span:
             try:
-                if self.use_langgraph:
-                    final_state = self._run_with_langgraph(agent, state)
-                else:
-                    final_state = self._run_with_loop(agent, state)
+                final_state = self._run_with_graph(agent, state)
 
                 duration = time.time() - start_time
 
@@ -94,7 +85,7 @@ class HarnessRunner:
                 harness_logger.error("harness_failed", query=query[:100], error=str(e), duration=duration)
                 raise
 
-    def _run_with_langgraph(self, agent, state: AgentState) -> AgentState:
+    def _run_with_graph(self, agent, state: AgentState) -> AgentState:
         """Execute using LangGraph-based harness."""
         graph_runner = HarnessGraphRunner(
             agent_fn=lambda s: agent.run_with_state(s),
@@ -103,15 +94,6 @@ class HarnessRunner:
             thread_id=state.run_id,
         )
         return graph_runner.run(state.query, max_retries=self.max_retries)
-
-    def _run_with_loop(self, agent, state: AgentState) -> AgentState:
-        """Execute using legacy HarnessLoop."""
-        harness_loop = HarnessLoop(
-            agent_fn=lambda s: agent.run_with_state(s),
-            evaluator_fn=self.evaluator_fn,
-            max_retries=self.max_retries,
-        )
-        return harness_loop.execute(state)
 
     def run_streaming(self, query: str, max_retries: Optional[int] = None):
         """Run harness with streaming results for real-time monitoring.
@@ -123,9 +105,6 @@ class HarnessRunner:
         Yields:
             dict: State snapshot after each LangGraph node execution.
         """
-        if not self.use_langgraph:
-            raise NotImplementedError("Streaming only available with LangGraph")
-
         effective_max_retries = max_retries if max_retries is not None else self.max_retries
 
         agent = self.agent_factory()

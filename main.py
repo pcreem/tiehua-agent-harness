@@ -24,7 +24,7 @@ _metrics = get_metrics()
 _logger = get_logger("api")
 
 # Default settings for the global runner
-_DEFAULT_MAX_RETRIES = 2
+_DEFAULT_MAX_RETRIES = 1  # Reduced from 2 to 1 for faster execution
 _DEFAULT_USE_LANGGRAPH = True
 
 # Maximum allowed retry count to prevent abuse

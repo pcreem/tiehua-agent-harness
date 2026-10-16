@@ -24,6 +24,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.harness.runner import HarnessRunner
 from src.state import initialize_state
+from src.utils.evaluation_helpers import (
+    is_valid_score,
+    is_valid_retry,
+    normalize_status,
+    safe_text,
+    safe_list,
+    safe_get_tool_calls,
+    safe_get_tool_results,
+    calculate_summary,
+    apply_filters,
+    load_evaluation_data
+)
 from dotenv import load_dotenv
 
 # === Evaluation Report Saving ===
@@ -124,10 +136,17 @@ def save_evaluation_report(result, query: str, language: str, conversation_id: s
 class LanguageAwareRunner(HarnessRunner):
     """Extended runner that accepts language parameter and supports multi-turn conversation."""
     
-    def __init__(self, *args, language: str = "zh-TW", **kwargs):
+    def __init__(self, *args, language: str = "zh-TW", enable_safety: bool = True, **kwargs):
+        # Extract use_langgraph from kwargs before passing to super
+        self.use_langgraph = kwargs.pop("use_langgraph", False)
         super().__init__(*args, **kwargs)
         self.language = language
+        self.enable_safety = enable_safety
     
+    def _run_with_loop(self, agent, state):
+        """Fallback to LangGraph execution."""
+        return self._run_with_graph(agent, state)
+
     def run(self, query: str, conversation_id: str = None, history: list = None) -> "HarnessResult":
         """Run the harness with a user query, language, and conversation history.
         
@@ -234,8 +253,8 @@ class LanguageAwareRunner(HarnessRunner):
             evaluator_fn=self.evaluator_fn,
             max_retries=self.max_retries,
             thread_id=thread_id,  # Use conversation_id as thread_id for checkpoint persistence
-            enable_safety=True,
-            enable_llm_judge=True,
+            enable_safety=self.enable_safety,
+            enable_llm_judge=False,  # Disabled by default for performance
         )
         return graph_runner.run(state.query, max_retries=self.max_retries)
 
@@ -318,28 +337,33 @@ def init_session_state(force_reset: bool = False):
     if "current_language" not in st.session_state or force_reset:
         st.session_state.current_language = "zh-TW"
     if "max_retries" not in st.session_state or force_reset:
-        st.session_state.max_retries = 2
+        st.session_state.max_retries = 1  # Reduced from 2 to 1 for faster execution
     if "use_langgraph" not in st.session_state or force_reset:
         st.session_state.use_langgraph = True
+    if "enable_safety" not in st.session_state or force_reset:
+        st.session_state.enable_safety = True
 
 
-def get_runner(max_retries: int, use_langgraph: bool, language: str) -> LanguageAwareRunner:
+def get_runner(max_retries: int, use_langgraph: bool, language: str, enable_safety: bool = True) -> LanguageAwareRunner:
     """Get or create LanguageAwareRunner with current settings."""
     # Check if we need to recreate runner due to config change
     current_config = st.session_state.runner_config
     if (st.session_state.runner is None or
         current_config["max_retries"] != max_retries or
         current_config["use_langgraph"] != use_langgraph or
-        current_config.get("language") != language):
+        current_config.get("language") != language or
+        current_config.get("enable_safety") != enable_safety):
         st.session_state.runner = LanguageAwareRunner(
             max_retries=max_retries,
             use_langgraph=use_langgraph,
-            language=language
+            language=language,
+            enable_safety=enable_safety,
         )
         st.session_state.runner_config = {
             "max_retries": max_retries,
             "use_langgraph": use_langgraph,
-            "language": language
+            "language": language,
+            "enable_safety": enable_safety,
         }
     return st.session_state.runner
 
@@ -433,7 +457,7 @@ def render_sidebar():
         
         st.session_state.max_retries = st.slider(
             "最大重試次數",
-            0, 5, st.session_state.max_retries,
+            0, 3, st.session_state.max_retries,  # Reduced max from 5 to 3
             help="評估失敗後最多重試幾次"
         )
         
@@ -441,6 +465,12 @@ def render_sidebar():
             "使用 LangGraph",
             value=st.session_state.use_langgraph,
             help="啟用 LangGraph 以獲得更好的可觀測性"
+        )
+        
+        st.session_state.enable_safety = st.checkbox(
+            "啟用安全檢查",
+            value=st.session_state.get("enable_safety", True),
+            help="檢查輸入與輸出內容是否符合安全規範（關閉可加快執行速度）"
         )
         
         if st.button("🔄 重置對話", width="stretch"):
@@ -588,106 +618,6 @@ def mask_sensitive_data(data: Any) -> Any:
         return data
 
 
-def _extract_dict(obj: Any) -> Dict:
-    """Extract dictionary from various object types (dict, Pydantic model, dataclass, etc.)."""
-    if isinstance(obj, dict):
-        return obj
-    # Pydantic v2 models
-    if hasattr(obj, 'model_dump'):
-        try:
-            return obj.model_dump()
-        except Exception:
-            pass
-    # Pydantic v1 models
-    if hasattr(obj, 'dict'):
-        try:
-            return obj.dict()
-        except Exception:
-            pass
-    # Dataclasses
-    if hasattr(obj, '__dataclass_fields__'):
-        try:
-            import dataclasses
-            return dataclasses.asdict(obj)
-        except Exception:
-            pass
-    # Objects with __dict__
-    if hasattr(obj, '__dict__'):
-        try:
-            return vars(obj)
-        except Exception:
-            pass
-    # Fallback: try to get attributes
-    result = {}
-    for attr in ['name', 'arguments', 'result', 'call_id', 'id', 'function']:
-        if hasattr(obj, attr):
-            result[attr] = getattr(obj, attr)
-    return result if result else {"raw": str(obj)}
-
-
-def safe_get_tool_calls(tool_calls: Any) -> List[Dict]:
-    """Safely extract tool calls from result state.
-    
-    Handles: list of dicts, Pydantic models, dataclasses, objects with __dict__
-    """
-    if not isinstance(tool_calls, (list, tuple)):
-        return []
-
-    safe_calls = []
-
-    for tc in tool_calls:
-        tc_dict = _extract_dict(tc)
-
-        # Handle function field - could be dict, string, or other
-        function = tc_dict.get("function")
-        if isinstance(function, dict):
-            func_dict = function
-        elif function is not None:
-            # Could be string or object - extract dict representation
-            func_dict = _extract_dict(function)
-        else:
-            func_dict = {}
-
-        # Extract name: prefer top-level name, then function.name
-        name = tc_dict.get("name") or func_dict.get("name") or "unknown"
-
-        # Extract arguments: prefer top-level, then function.arguments
-        arguments = tc_dict.get("arguments")
-        if arguments is None:
-            arguments = func_dict.get("arguments", {})
-
-        # Ensure arguments is a dict
-        if not isinstance(arguments, dict):
-            arguments = _extract_dict(arguments) if arguments is not None else {}
-
-        safe_calls.append({
-            "name": name,
-            "arguments": arguments,
-            "call_id": tc_dict.get("call_id") or tc_dict.get("id", "")
-        })
-
-    return safe_calls
-
-
-def safe_get_tool_results(tool_results: Any) -> List[Dict]:
-    """Safely extract tool results from result state.
-    
-    Handles: list of dicts, Pydantic models, dataclasses, objects with __dict__
-    """
-    if not isinstance(tool_results, (list, tuple)):
-        return []
-    safe_results = []
-    for tr in tool_results:
-        tr_dict = _extract_dict(tr)
-        safe_results.append({
-            "name": tr_dict.get("name", "unknown"),
-            "arguments": tr_dict.get("arguments", {}),
-            "result": tr_dict.get("result", {}),
-            "call_id": tr_dict.get("call_id", tr_dict.get("id", ""))
-        })
-    return safe_results
-
-
 # === Main App ===
 
 def main():
@@ -751,7 +681,8 @@ def main():
                 runner = get_runner(
                     st.session_state.max_retries,
                     st.session_state.use_langgraph,
-                    st.session_state.current_language
+                    st.session_state.current_language,
+                    st.session_state.enable_safety,
                 )
                 
                 result = runner.run(
@@ -847,7 +778,7 @@ def main():
                                     self.safety_violations = []
                             self.state = State()
                             self.evaluation = None
-                    
+
                     failed_result = FailedResult()
                     save_evaluation_report(
                         result=failed_result,
@@ -860,87 +791,34 @@ def main():
         
         # Rerun to display new messages via the chat history loop
         st.rerun()
-    
-    # Bottom stats dashboard
-    if st.session_state.stats["total_queries"] > 0:
-        st.markdown("---")
-        st.subheader("📈 完整統計儀表板")
-        
-        stats = st.session_state.stats
-        
-        # Row 1: Key metrics
-        col1, col2, col3, col4, col5 = st.columns(5)
-        with col1:
-            st.metric("總查詢", stats["total_queries"])
-        with col2:
-            st.metric("工具呼叫", stats["total_tool_calls"])
-        with col3:
-            pass_rate = stats["passed"] / max(stats["total_queries"], 1) * 100
-            st.metric("通過率", f"{pass_rate:.0f}%")
-        with col4:
-            st.metric("平均重試", f"{stats['total_retries'] / max(stats['total_queries'], 1):.1f}")
-        with col5:
-            completed = stats.get("completed_queries", 0)
-            avg_duration = (
-                stats["total_duration_ms"] / completed / 1000
-                if completed > 0
-                else 0
-            )
-            st.metric("平均耗時", f"{avg_duration:.1f}s")
-        
-# Row 2: Charts
-        col1, col2 = st.columns(2)
-        
-        with col1:
-            # Tool usage pie
-            if stats["tool_usage"]:
-                fig = px.pie(
-                    values=list(stats["tool_usage"].values()),
-                    names=list(stats["tool_usage"].keys()),
-                    title="工具使用分布",
-                    color_discrete_sequence=px.colors.qualitative.Set3
-                )
-                st.plotly_chart(fig, width="stretch")
-        
-        with col2:
-            # Status pie
-            if stats["statuses"]:
-                status_colors = {"passed": "#28a745", "failed": "#dc3545", "fallback": "#ffc107", "error": "#6c757d"}
-                fig = px.pie(
-                    values=list(stats["statuses"].values()),
-                    names=list(stats["statuses"].keys()),
-                    title="執行狀態分布",
-                    color=list(stats["statuses"].keys()),
-                    color_discrete_map=status_colors
-                )
-                st.plotly_chart(fig, width="stretch")
-        
-        # Row 3: Language & Intent
-        col1, col2 = st.columns(2)
-        
-        with col1:
-            if stats["languages"]:
-                fig = px.bar(
-                    x=list(stats["languages"].values()),
-                    y=list(stats["languages"].keys()),
-                    labels={"x": "次數", "y": "語言"},
-                    color=list(stats["languages"].values()),
-                    color_continuous_scale="Blues"
-                )
-                st.plotly_chart(fig, width="stretch")
-        
-        with col2:
-            if stats["intents"]:
-                fig = px.bar(
-                    x=list(stats["intents"].values()),
-                    y=list(stats["intents"].keys()),
-                    orientation="h",
-                    title="意圖分布",
-                    labels={"x": "次數", "y": "意圖"},
-                    color=list(stats["intents"].values()),
-                    color_continuous_scale="Greens"
-                )
-                st.plotly_chart(fig, width="stretch")
+
+
+# === Status Explanation Section ===
+with st.expander("📖 狀態說明 (Pass / Fail / Fallback / Error)", expanded=False):
+    st.markdown("""
+### 執行狀態說明
+
+| 狀態 | 含義 | 說明 |
+|------|------|------|
+| ✅ **Passed** | 通過 | Agent 成功回覆，通過評估檢查（工具呼叫正確、回答不為空、資訊有根據）。 |
+| ❌ **Failed** | 失敗 | Agent 未能產生有效回答，或經過重試後仍無法通過評估。 |
+| ⚠️ **Fallback** | 降級 | 達到最大重試次數仍未通過，系統放棄重試並回傳最佳嘗試結果。 |
+| 💥 **Error** | 錯誤 | 執行期間發生例外（例如 API 無法連線、工具錯誤等），無法完成查詢。 |
+
+### 評估檢查項目
+
+1. **工具呼叫檢查**：查詢天氣時是否呼叫 `get_weather`，查詢景點時是否呼叫 `search_attractions`。
+2. **回答非空**：Agent 是否產生了非空的最終回答。
+3. **接地性 (Groundedness)**：回答是否引用了工具回傳的具體資訊（如溫度、景點名稱）。
+4. **雨天適宜性**：下雨天查詢時，推薦的景點是否為室內或有遮蔽的場所。
+
+### 難解字詞
+
+- **接地性 (Groundedness)**：指 Agent 的回答是否基於工具回傳的真實資料，而非憑空編造。
+- **Fallback (降級)**：當所有重試都失敗後，系統停止重試並回傳目前最好的結果，避免無限等待。
+- **意圖分類 (Intent Classification)**：系統自動判斷使用者想查詢天氣、景點，或是一般問題，以決定使用哪個工具。
+- **Kilo 模型**：Kilo AI 平台提供的語言模型，系統會依序嘗試多個模型，直到取得成功回覆為止。
+""")
 
 
 if __name__ == "__main__":

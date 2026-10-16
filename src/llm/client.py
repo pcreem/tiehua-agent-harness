@@ -17,21 +17,15 @@ from .types import (
 logger = logging.getLogger(__name__)
 
 
-# 用戶指定的 Kilo 模型（優先序：越前面越優先使用）
-# 註：模型 ID 必須與 Kilo API 實際提供的完全一致
+# Kilo 模型優先序（越前面越優先使用）
 # 只有帶 :free 後綴或 kilo-auto/free 的模型才是真正免費的
-# 性能優化：移除經常過載/失敗的模型，保留較穩定的模型
+# 性能優化：只保留最穩定的模型，移除經常過載/失敗的模型（如 nemotron-3-ultra 經常 503）
 KILO_MODELS = [
-    "kilo-auto/free",                                # Kilo 自動選擇免費模型（通常最穩定）
-    "liquid/lfm-2.5-2.6b:free",                     # 免費模型，較輕量
-    "nvidia/nemotron-3.5-lightning:free",           # 免費模型，較快
-    "dots-studio/dots-3-note-preview:free",         # 免費模型
-    "nvidia/nemotron-3-super-120b-a12b:free",       # 免費模型
-    "poolside/laguna-s-2.1:free",                   # 免費模型
-    "poolside/laguna-xs-2.1:free",                  # 免費模型
-    "cohere/north-mini-code:free",                  # 免費模型
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", # 免費模型
-    "nvidia/nemotron-3-ultra-550b-a55b:free",      # 原預設模型（免費，但經常過載 503） - 放最後
+    "kilo-auto/free",                                # Kilo 自動選擇免費模型（通常最穩定、自動路由）
+    "nvidia/nemotron-3.5-lightning:free",           # 輕量級模型，速度快、穩定
+    "liquid/lfm-2.5-2.6b:free",                     # 輕量模型，較快
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", # 推理模型，平衡速度與品質
+    "poolside/laguna-xs-2.1:free",                  # 極輕量模型，最快
 ]
 
 
@@ -144,8 +138,8 @@ def create_llm_client(
     model: str = None,
     api_key: str = None,
     base_url: str = None,
-    timeout: float = 15.0,  # Reduced from 60s to 15s for faster fallback
-    max_retries: int = 1,   # Reduced from 2 to 1 for faster fallback
+    timeout: float = 10.0,  # Reduced from 15s to 10s for faster fallback
+    max_retries: int = 0,   # Reduced from 1 to 0 for faster fallback (no retry on same model)
     temperature: float = 0.3,
     max_tokens: int = None,
     kilo_api_key: str = None,

@@ -25,7 +25,7 @@ from src.harness.feedback import FeedbackBuilder
 from src.harness.graph_types import HarnessGraphState
 from src.harness.language_detector import create_language_detector_node
 from src.harness.intent_classifier import create_intent_classifier_node
-from src.evaluator import evaluate
+from src.evaluation.deterministic import evaluate
 from src.evaluation.registry import get_registry
 from src.evaluation.llm_judge import create_llm_judge_evaluator
 from src.safety import get_guardrails_pipeline
@@ -40,7 +40,7 @@ def create_harness_graph(
     retry_policy: Optional[RetryPolicy] = None,
     max_retries: int = 2,
     enable_safety: bool = True,
-    enable_llm_judge: bool = False,
+    enable_llm_judge: bool = False,  # Disabled by default for performance
 ) -> StateGraph:
     """Create the LangGraph state graph for harness execution."""
 
@@ -447,7 +447,7 @@ class HarnessGraphRunner:
         max_retries: int = 2,
         thread_id: Optional[str] = None,
         enable_safety: bool = True,
-        enable_llm_judge: bool = False,
+        enable_llm_judge: bool = False,  # Disabled by default for performance
     ):
         self.graph = create_harness_graph(
             agent_fn=agent_fn,

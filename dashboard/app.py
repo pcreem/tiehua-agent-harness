@@ -22,263 +22,21 @@ from dotenv import load_dotenv
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from src.utils.evaluation_helpers import (
+    is_valid_score,
+    is_valid_retry,
+    is_valid_safety_violations,
+    normalize_status,
+    safe_text,
+    safe_list,
+    calculate_summary,
+    apply_filters,
+    load_evaluation_data
+)
+
 load_dotenv()
 
 # === Data Validation Helpers ===
-
-
-def is_valid_score(value: Any) -> bool:
-    """Check if a value is a valid numeric score (not bool, NaN, or infinite).
-
-    Expects score in range [0.0, 1.0] for evaluation scores.
-    """
-    if isinstance(value, bool):
-        return False
-    if not isinstance(value, (int, float)):
-        return False
-    try:
-        score = float(value)
-    except (ValueError, OverflowError):
-        return False
-    return math.isfinite(score) and 0.0 <= score <= 1.0
-
-
-def is_valid_retry(value: Any) -> bool:
-    """Check if a value is a valid retry count (non-negative integer).
-
-    Rejects non-integer floats (e.g., 1.5) and negative values.
-    """
-    if isinstance(value, bool):
-        return False
-    if not isinstance(value, (int, float)):
-        return False
-    if isinstance(value, float) and (pd.isna(value) or not math.isfinite(value)):
-        return False
-    if isinstance(value, float) and not value.is_integer():
-        return False
-    return int(value) >= 0
-
-
-def is_valid_safety_violations(value: Any) -> bool:
-    """Check if safety_violations is a valid list."""
-    return isinstance(value, list)
-
-
-def normalize_status(value: Any) -> str:
-    """Normalize status value to lowercase string.
-
-    Maps common status variants to standard keys:
-    - "passed" -> "pass"
-    - "failed" -> "fail"
-    Non-string values become "unknown". Empty strings become "unknown".
-    """
-    if not isinstance(value, str):
-        return "unknown"
-    value = value.strip().lower()
-    if value == "passed":
-        return "pass"
-    if value == "failed":
-        return "fail"
-    return value if value else "unknown"
-
-
-def safe_text(value: Any, default: str = "unknown") -> str:
-    """Safely convert value to stripped string with default for non-strings/empty."""
-    if not isinstance(value, str) or not value.strip():
-        return default
-    return value.strip()
-
-
-def safe_list(value: Any) -> list:
-    """Safely return a list from a value, returning [] if not a list."""
-    return value if isinstance(value, list) else []
-
-
-# === Data Processing (separated from UI rendering) ===
-
-
-def calculate_summary(reports: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Calculate summary statistics from a list of reports.
-
-    Args:
-        reports: List of evaluation report dictionaries
-
-    Returns:
-        Dictionary with summary statistics. Returns empty dict for empty input.
-    """
-    if not reports:
-        return {}
-
-    status_counts: Dict[str, int] = {}
-    scores: List[float] = []
-    retry_counts: List[int] = []
-    tool_usage: Dict[str, int] = {}
-    violation_types: Dict[str, int] = {}
-    violation_severities: Dict[str, int] = {}
-    safety_violations = 0
-    reports_with_safety_data = 0
-    reports_with_violations = 0
-    llm_judge_reports = 0
-
-    for report in reports:
-        if not isinstance(report, dict):
-            continue
-
-        # Count statuses (normalize various status formats)
-        status = normalize_status(report.get("status"))
-        status_counts[status] = status_counts.get(status, 0) + 1
-
-        # Collect valid scores
-        score = report.get("score")
-        if is_valid_score(score):
-            scores.append(float(score))
-
-        # Collect valid retry counts
-        retry = report.get("retry_count")
-        if is_valid_retry(retry):
-            retry_counts.append(int(retry))
-
-        # Count tool usage
-        for tc in safe_list(report.get("tool_calls")):
-            if isinstance(tc, dict):
-                tool = tc.get("name")
-                if isinstance(tool, str) and tool and tool != "unknown":
-                    tool_usage[tool] = tool_usage.get(tool, 0) + 1
-
-        # Count safety violations
-        sv = report.get("safety_violations")
-        if is_valid_safety_violations(sv):
-            reports_with_safety_data += 1
-            for v in sv:
-                if isinstance(v, dict):
-                    safety_violations += 1
-                    vtype = safe_text(v.get("type"))
-                    violation_types[vtype] = violation_types.get(vtype, 0) + 1
-                    severity = safe_text(v.get("severity"), default="unknown").lower()
-                    violation_severities[severity] = violation_severities.get(severity, 0) + 1
-
-            if len([v for v in sv if isinstance(v, dict)]) > 0:
-                reports_with_violations += 1
-
-        # Count LLM Judge reports
-        if report.get("evaluator") == "llm_judge":
-            llm_judge_reports += 1
-
-    total = sum(1 for r in reports if isinstance(r, dict))
-
-    return {
-        "total_runs": total,
-        "status_counts": status_counts,
-        "passed": status_counts.get("pass", 0),
-        "failed": status_counts.get("fail", 0),
-        "errors": status_counts.get("error", 0),
-        "unknown": status_counts.get("unknown", 0),
-        "review": status_counts.get("review", 0),
-        "pass_rate": status_counts.get("pass", 0) / total * 100 if total > 0 else 0,
-        "avg_score": sum(scores) / len(scores) if scores else 0,
-        "avg_retry": sum(retry_counts) / len(retry_counts) if retry_counts else 0,
-        "tool_usage": tool_usage,
-        "safety_violations": safety_violations,
-        "reports_with_safety_data": reports_with_safety_data,
-        "reports_with_violations": reports_with_violations,
-        "reports_without_safety_data": total - reports_with_safety_data,
-        "llm_judge_reports": llm_judge_reports,
-        "violation_types": violation_types,
-        "violation_severities": violation_severities,
-        "valid_scores_count": len(scores),
-        "valid_retry_count": len(retry_counts),
-    }
-
-
-def apply_filters(
-    reports: List[Dict], status_filter: List[str], category_filter: List[str]
-) -> List[Dict]:
-    """Apply status and category filters to reports.
-
-    Args:
-        reports: List of evaluation reports
-        status_filter: List of status values to include (empty = all)
-        category_filter: List of category values to include (empty = all)
-
-    Returns:
-        Filtered list of reports
-    """
-    if not reports:
-        return []
-
-    normalized_statuses = {normalize_status(s) for s in status_filter} if status_filter else set()
-
-    filtered = []
-    for report in reports:
-        if not isinstance(report, dict):
-            continue
-
-        # Apply status filter
-        status = normalize_status(report.get("status"))
-        if normalized_statuses and status not in normalized_statuses:
-            continue
-
-        # Apply category filter
-        category = report.get("category", "unknown")
-        if category_filter and category not in category_filter:
-            continue
-
-        filtered.append(report)
-
-    return filtered
-
-
-def load_evaluation_data(data_dir: str) -> Dict[str, Any]:
-    """Load evaluation reports from JSON files in a directory.
-
-    Args:
-        data_dir: Directory containing evaluation JSON reports
-
-    Returns:
-        Dictionary with reports list and summary statistics
-    """
-    reports_dir = Path(data_dir)
-    if not reports_dir.exists():
-        return {"reports": [], "summary": {}}
-
-    reports: List[Dict[str, Any]] = []
-
-    for report_file in reports_dir.glob("*.json"):
-        try:
-            with open(report_file, "r", encoding="utf-8") as f:
-                report = json.load(f)
-
-            if not isinstance(report, dict):
-                st.warning(f"Skipping invalid report (root not object): {report_file.name}")
-                continue
-
-            if "results" in report and isinstance(report.get("results"), list):
-                # This is a batch/aggregate report - unpack individual results
-                batch_meta = {k: v for k, v in report.items() if k != "results"}
-                for i, result in enumerate(report["results"]):
-                    if isinstance(result, dict):
-                        item = result.copy()
-                        # Merge batch metadata if not present in individual result
-                        for k, v in batch_meta.items():
-                            if k not in item:
-                                item[k] = v
-                        item["_file"] = report_file.name
-                        item["_mtime"] = datetime.fromtimestamp(report_file.stat().st_mtime)
-                        item["_batch_index"] = i
-                        reports.append(item)
-            else:
-                # Single report
-                report_copy = report.copy()
-                report_copy["_file"] = report_file.name
-                report_copy["_mtime"] = datetime.fromtimestamp(report_file.stat().st_mtime)
-                reports.append(report_copy)
-
-        except json.JSONDecodeError as e:
-            st.warning(f"Failed to parse JSON in {report_file.name}: {e}")
-        except Exception as e:
-            st.warning(f"Failed to load {report_file.name}: {e}")
-
-    return {"reports": reports, "summary": calculate_summary(reports) if reports else {}}
 
 
 # === Chart Rendering Helpers (consolidated) ===
@@ -1059,6 +817,34 @@ def main():
 
     with tab4:
         render_settings_section(raw_data, data_dir)
+
+    # === Status Explanation Section ===
+    with st.expander("📖 評估狀態說明 (Pass / Fail / Fallback / Error)", expanded=False):
+        st.markdown("""
+### 執行狀態說明
+
+| 狀態 | 含義 | 說明 |
+|------|------|------|
+| ✅ **Passed** | 通過 | Agent 成功回覆，通過評估檢查（工具呼叫正確、回答不為空、資訊有根據）。 |
+| ❌ **Failed** | 失敗 | Agent 未能產生有效回答，或經過重試後仍無法通過評估。 |
+| ⚠️ **Fallback** | 降級 | 達到最大重試次數仍未通過，系統放棄重試並回傳最佳嘗試結果。 |
+| 💥 **Error** | 錯誤 | 執行期間發生例外（例如 API 無法連線、工具錯誤等），無法完成查詢。 |
+
+### 評估檢查項目
+
+1. **工具呼叫檢查**：查詢天氣時是否呼叫 `get_weather`，查詢景點時是否呼叫 `search_attractions`。
+2. **回答非空**：Agent 是否產生了非空的最終回答。
+3. **接地性 (Groundedness)**：回答是否引用了工具回傳的具體資訊（如溫度、景點名稱）。
+4. **雨天適宜性**：下雨天查詢時，推薦的景點是否為室內或有遮蔽的場所。
+
+### 難解字詞
+
+- **接地性 (Groundedness)**：指 Agent 的回答是否基於工具回傳的真實資料，而非憑空編造。
+- **Fallback (降級)**：當所有重試都失敗後，系統停止重試並回傳目前最好的結果，避免無限等待。
+- **意圖分類 (Intent Classification)**：系統自動判斷使用者想查詢天氣、景點，或是一般問題，以決定使用哪個工具。
+- **LLM Judge**：使用另一個 LLM 模型來評估 Agent 回答的品質，預設關閉以提升執行速度。
+- **Kilo 模型**：Kilo AI 平台提供的語言模型，系統會依序嘗試多個模型，直到取得成功回覆為止。
+""")
 
 
 if __name__ == "__main__":
