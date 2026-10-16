@@ -236,7 +236,7 @@ Updated AgentState
  **Agent**
 
 ```
-nvidia/nemotron-3-ultra-550b-a55b:free
+kilo-auto/free
 ```
 
  **Judge**
@@ -244,13 +244,13 @@ nvidia/nemotron-3-ultra-550b-a55b:free
  Primary:
 
 ```
-poolside/laguna-s-2.1:free
+kilo-auto/free
 ```
 
  Fallback:
 
 ```
-dots-studio/dots-3-note-preview:free
+nvidia/nemotron-3.5-lightning:free
 ```
 
  所有 model identifier 必須由 configuration 管理，不得硬編碼於 business logic。
@@ -626,7 +626,7 @@ class LLMClient(Protocol):
         ...
 ```
 
-Kilo AI timeout 必須維持明確設定，baseline 為 **30 秒**。
+Kilo AI timeout 必須維持明確設定，baseline 為 **10 秒**。
 
 ---
 
@@ -1248,9 +1248,9 @@ Code defaults
 ```
 KILO_API_KEY=
 KILO_BASE_URL=https://api.kilo.ai/api/gateway
-KILO_MODEL=nvidia/nemotron-3-ultra-550b-a55b:free
+KILO_MODEL=kilo-auto/free
 
-JUDGE_PRIMARY_MODEL=nvidia/nemotron-3-ultra-550b-a55b:free
+JUDGE_PRIMARY_MODEL=kilo-auto/free
 JUDGE_FALLBACK_MODEL=nvidia/nemotron-3.5-lightning:free
 
 KILO_TIMEOUT_SECONDS=30

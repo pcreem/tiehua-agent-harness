@@ -671,7 +671,7 @@ def run_llm_judge_on_reports(
 
 def render_sidebar():
     """Render sidebar with controls and return selected data directory."""
-    st.sidebar.title("🏮 Tiehua Evaluation Dashboard")
+    st.sidebar.title("🏮 Taiwan Evaluation Dashboard")
 
     data_dir = st.sidebar.text_input(
         "Evaluation Data Directory",
@@ -767,7 +767,7 @@ def main():
         initial_sidebar_state="expanded",
     )
 
-    st.title("🏮 Tiehua Tourism Agent - Evaluation Dashboard")
+    st.title("🏮 Taiwan Tourism Agent - Evaluation Dashboard")
     st.caption("AI Agent Evaluation & Safety Monitoring Dashboard")
 
     init_session_state()

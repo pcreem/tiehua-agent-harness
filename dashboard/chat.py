@@ -433,8 +433,8 @@ def record_failed_query(language: str = "unknown", intent: str = "unknown", dura
 def render_sidebar():
     """Render sidebar with settings and stats."""
     with st.sidebar:
-        st.title("🏮 Tiehua Chat")
-        st.caption("台東觀光代理人對話介面")
+        st.title("🏮 Taiwan Chat")
+        st.caption("台灣觀光代理人對話介面")
         
         # Settings
         st.markdown("---")
@@ -621,8 +621,8 @@ def mask_sensitive_data(data: Any) -> Any:
 # === Main App ===
 
 def main():
-    st.title("🏮 Tiehua Tourism Agent - Chat")
-    st.caption("台東觀光代理人 • 多語言支援 (zh-TW / en / ja) • 工具增強 RAG")
+    st.title("🏮 Taiwan Tourism Agent - Chat")
+    st.caption("台灣觀光代理人 • 多語言支援 (zh-TW / en / ja) • 工具增強 RAG")
     
     init_session_state()
     render_sidebar()
