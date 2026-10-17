@@ -42,8 +42,8 @@
     "summary": "一句話摘要",
     "details": "詳細說明（可含換行）",
     "recommendations": [
-      {"type": "accommodation", "name": "蘭舍民宿", "reason": "近鐵花村、早餐豐富"},
-      {"type": "attraction", "name": "三仙台", "reason": "著名跨海橋景觀"}
+      {"type": "accommodation", "name": "民宿A", "reason": "近市中心、早餐豐富"},
+      {"type": "attraction", "name": "景點A", "reason": "著名景觀"}
     ],
     "action_items": ["建議攜帶雨具", "建議提前預訂住宿"],
     "follow_up_questions": ["需要我幫您查詢交通方式嗎？"]

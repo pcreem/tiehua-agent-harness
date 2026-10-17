@@ -79,7 +79,7 @@
 
 建議修正步驟：
 1. 識別使用者意圖為天氣查詢
-2. 呼叫 get_weather(city="台東", language="zh-TW")
+2. 呼叫 get_weather(city="{city}", language="zh-TW")
 3. 從結果取得 temperature、precipitation_probability、weather_description
 4. 回答時明確引用所有關鍵數值
 ```

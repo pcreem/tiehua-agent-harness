@@ -1,0 +1,951 @@
+{
+  "id": "d433a065",
+  "query": "我想到台南吃好吃的 有什麼推薦嗎 兩天一夜的行程",
+  "status": "fallback",
+  "score": 0.5,
+  "retry_count": 2,
+  "tool_calls": [
+    {
+      "name": "get_weather",
+      "arguments": {
+        "language": "zh-TW",
+        "city": "台南"
+      },
+      "call_id": "call-a8ab4576-9568-47d9-9195-494af675e286"
+    },
+    {
+      "name": "search_attractions",
+      "arguments": {
+        "language": "zh-TW",
+        "category": "food",
+        "city": "台南",
+        "limit": 15
+      },
+      "call_id": "call-907e9fd3-85b9-4d7b-8dd9-2097a577ec9b"
+    },
+    {
+      "name": "search_attractions",
+      "arguments": {
+        "city": "台南",
+        "limit": 15,
+        "language": "zh-TW",
+        "category": "sightseeing"
+      },
+      "call_id": "call-cb701a9b-475a-463f-8877-e4ea792274ca"
+    },
+    {
+      "name": "search_attractions",
+      "arguments": {
+        "city": "台南",
+        "language": "zh-TW",
+        "category": "activity",
+        "limit": 15
+      },
+      "call_id": "call-1cacb63f-3160-4c87-9508-98e9886a02e2"
+    },
+    {
+      "name": "search_attractions",
+      "arguments": {
+        "city": "台南",
+        "language": "zh-TW",
+        "limit": 10,
+        "category": "accommodation"
+      },
+      "call_id": "call-e573f696-6304-4b8d-bb21-df56cff8b8a5"
+    }
+  ],
+  "tool_results": [
+    {
+      "name": "get_weather",
+      "arguments": {
+        "language": "zh-TW",
+        "city": "台南"
+      },
+      "result": {
+        "city": "臺南市",
+        "latitude": 22.99083,
+        "longitude": 120.21333,
+        "temperature": 28.1,
+        "precipitation_probability": 0,
+        "daily_precipitation_probability_max": 0,
+        "weather_code": 1,
+        "weather": "clear",
+        "weather_description": "晴朗",
+        "source": "open-meteo",
+        "language": "zh-TW",
+        "success": true
+      },
+      "call_id": "call-a8ab4576-9568-47d9-9195-494af675e286"
+    },
+    {
+      "name": "search_attractions",
+      "arguments": {
+        "language": "zh-TW",
+        "category": "food",
+        "city": "台南",
+        "limit": 15
+      },
+      "result": {
+        "city": "台南",
+        "category": "food",
+        "count": 5,
+        "results": [
+          {
+            "id": "Attraction_395000000A_000496",
+            "name": "南瀛綠都心5號公園",
+            "city": "臺南市",
+            "district": "新營區",
+            "category": "food",
+            "tags": [
+              "food",
+              "food"
+            ],
+            "description": "老新營人一定都對民治市政中心前的5號公園有著深厚的感情，80多年的時間以來，有許多新營周邊的重要活動都在此處舉辦，與當地有著密不可分的聯繫。",
+            "address": "臺南市新營區民治路36號",
+            "latitude": 23.31068,
+            "longitude": 120.31477,
+            "family_suitability": "general",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-01-09T16:06:59+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000631",
+            "name": "台灣詩路",
+            "city": "臺南市",
+            "district": "鹽水區",
+            "category": "food",
+            "tags": [
+              "food",
+              "sightseeing",
+              "food"
+            ],
+            "description": "此處是由愛好台灣文學的林明堃先生所打造。他夢想造一個台灣詩的故鄉，讓更多人可以認識美好的台灣詩，於是在木棉道下建造了台灣詩路，將《菅芒花》等九十幾首耳熟能詳的台灣詩句，燒成陶片嵌在紅磚牆上。",
+            "address": "臺南市鹽水區田寮里68-1號",
+            "latitude": 23.27756,
+            "longitude": 120.22687,
+            "family_suitability": "general",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-01-09T16:06:59+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_004249",
+            "name": "望龍吊橋",
+            "city": "臺南市",
+            "district": "龍崎區",
+            "category": "food",
+            "tags": [
+              "food",
+              "nature",
+              "food"
+            ],
+            "description": "位在龍崎虎形山公園內的望龍吊橋前身是日治時期興建的虎形山吊橋，在虎形山吊橋老舊不堪負荷後，民國87年拆除舊橋，興建「望龍吊橋」，成為公園的新地標，現在吊橋左側還可以在草木間看見過往的舊吊橋基座。吊橋周邊的景色非常幽靜，吸引許多情侶前來約會，所以過去也有「情人橋」的浪漫稱號。",
+            "address": "臺南市龍崎區崎頂里龍崎國小旁(龍崎區虎形山公園)",
+            "latitude": 22.96598,
+            "longitude": 120.3604,
+            "family_suitability": "general",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-01-09T16:06:59+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_004282",
+            "name": "月津港親水公園",
+            "city": "臺南市",
+            "district": "鹽水區",
+            "category": "food",
+            "tags": [
+              "food",
+              "food"
+            ],
+            "description": "一府、二鹿、三艋舺、四月津，是代表鹽水小鎮風華的最佳寫照，曾是台灣第四大城的鹽水小鎮，每年元宵皆吸引大批遊客湧入，爭相前往接受萬峰齊發的蜂炮洗禮。",
+            "address": "臺南市鹽水區橋南街4號",
+            "latitude": 23.31695,
+            "longitude": 120.26717,
+            "family_suitability": "general",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-01-09T16:06:59+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_005996",
+            "name": "河樂廣場(原中國城)",
+            "city": "臺南市",
+            "district": "中西區",
+            "category": "food",
+            "tags": [
+              "food",
+              "food"
+            ],
+            "description": "河樂廣場為原中國城舊址，曾是台南重要的商圈之一，經拆除後改建為親水公園，於2020年3月7日開幕，為台南市區最大的親水廣場，更曾被富比世雜誌譽為「全世界最值得期待的七大公園」之一。",
+            "address": "臺南市中西區中正路343號",
+            "latitude": 22.9936,
+            "longitude": 120.19398,
+            "family_suitability": "general",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-01-09T16:06:59+08:00"
+          }
+        ],
+        "source": "taiwan-tourism-bureau",
+        "language": "zh-TW",
+        "metadata": {
+          "dataset_total": 6176,
+          "dataset_source": "交通部觀光署開放資料",
+          "dataset_url": "https://admin.taiwan.net.tw/",
+          "dataset_last_updated": "2026-10-03T02:30:03+08:00",
+          "provider_id": "A15010000H"
+        },
+        "success": true
+      },
+      "call_id": "call-907e9fd3-85b9-4d7b-8dd9-2097a577ec9b"
+    },
+    {
+      "name": "search_attractions",
+      "arguments": {
+        "city": "台南",
+        "limit": 15,
+        "language": "zh-TW",
+        "category": "sightseeing"
+      },
+      "result": {
+        "city": "台南",
+        "category": "sightseeing",
+        "count": 15,
+        "results": [
+          {
+            "id": "Attraction_395000000A_000466",
+            "name": "南鯤鯓代天府",
+            "city": "臺南市",
+            "district": "北門區",
+            "category": "activity",
+            "tags": [
+              "activity",
+              "sightseeing",
+              "activity"
+            ],
+            "description": "全臺規模最大的王爺信仰中心",
+            "address": "臺南市北門區鯤江976號",
+            "latitude": 23.28647,
+            "longitude": 120.14159,
+            "family_suitability": "family_friendly",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2025-08-22T17:31:03+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000467",
+            "name": "東隆宮文化中心",
+            "city": "臺南市",
+            "district": "北門區",
+            "category": "sightseeing",
+            "tags": [
+              "sightseeing",
+              "sightseeing"
+            ],
+            "description": "來到北門區三寮灣，不管從哪個方向，遠遠的都可以看到七樓高的「東隆宮文化中心」，在小漁村內顯得格外華麗，如果喜歡看迎神賽會，熱愛祭典的氣氛，來到此處一定會非常開心。",
+            "address": "臺南市北門區三光里三寮灣127-3號",
+            "latitude": 23.23833,
+            "longitude": 120.1118,
+            "family_suitability": "general",
+            "indoor_outdoor": "outdoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-01-09T16:06:59+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000472",
+            "name": "紅樹林賞鳥區",
+            "city": "臺南市",
+            "district": "七股區",
+            "category": "sightseeing",
+            "tags": [
+              "sightseeing",
+              "sightseeing"
+            ],
+            "description": "臺南市沿海河流攜帶了大量泥沙淤積，成就了紅樹林繁衍的好環境，此處樹種主要為海茄苳，由於紅樹林裡有非常豐富的魚、蝦、蟹、貝類生態系，所以集結了許多白鷺鷥、夜鷺等，每年冬季一到，更有黑面琵鷺到訪。",
+            "address": "臺南市七股區鹽埕里52號",
+            "latitude": 23.07944,
+            "longitude": 120.05405,
+            "family_suitability": "general",
+            "indoor_outdoor": "outdoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-01-09T16:06:59+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000473",
+            "name": "黑面琵鷺保護區",
+            "city": "臺南市",
+            "district": "七股區",
+            "category": "sightseeing",
+            "tags": [
+              "sightseeing",
+              "sightseeing"
+            ],
+            "description": "曾文溪出海口的沖積地形成的沙洲與海埔新生地，擁有豐富的河口生態體系，豐富的底棲及浮游生物，因而吸引了大量的候鳥停棲覓食，國際級的珍稀保育鳥類黑面琵鷺，是此水域最為引人的候鳥，每年9月底，黑面琵鷺會從遙遠的北方陸續到來，渡過冬季之後，隔年3月，黑面琵鷺會再陸續飛離溪口返回北方，此景象是秋冬季節限定的珍稀場景，東北風不斷的從海面吹來，辛苦的漁民們在魚塭上蚵架上與寒風對抗著，但魚塭裡、潟湖上開始出現了他們的身影，悠哉的在淺灘上走著尋找著食物，在這段期間裡，只要到七股的海邊幾乎都能見到黑面琵鷺們的身影，當地老一輩的人們稱呼他為”黑面鴨”，聽起來更加親切，長久以來，人與鳥都和平共存著，維持著良好的生態，《人要吃，鳥也要吃，鳥仔那有人吃這多》這句話最常在當地耆老們的口中聽到，他們不驅趕，魚塭中的小魚苗就跟黑面鴨們分享，對他們來說，黑面琵鷺像是每年冬天回來看看的老朋友了。",
+            "address": "臺南市七股區十份里海埔47號",
+            "latitude": 23.07505,
+            "longitude": 120.04619,
+            "family_suitability": "general",
+            "indoor_outdoor": "outdoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-01-09T16:06:59+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000474",
+            "name": "黑面琵鷺生態展示館（原黑面琵鷺研究及保育管理中心）",
+            "city": "臺南市",
+            "district": "七股區",
+            "category": "sightseeing",
+            "tags": [
+              "sightseeing",
+              "sightseeing"
+            ],
+            "description": "在通往黑面琵鷺保護區的廣闊魚塭之中，會見到一棟造型非常特殊的房屋，優雅的座落於水面上，這是台南第一座「水上屋」，也是臺南市重要的環境教育設施場所，更是七股黑面琵鷺保護區的重要據點。",
+            "address": "臺南市七股區十份里海埔47號",
+            "latitude": 23.08098,
+            "longitude": 120.08245,
+            "family_suitability": "general",
+            "indoor_outdoor": "outdoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2025-01-17T08:17:19+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000475",
+            "name": "學甲慈濟宮",
+            "city": "臺南市",
+            "district": "學甲區",
+            "category": "activity",
+            "tags": [
+              "activity",
+              "sightseeing",
+              "activity"
+            ],
+            "description": "國寶級的廟宇裝飾藝術",
+            "address": "臺南市學甲區慈福里濟生路170號",
+            "latitude": 23.23308,
+            "longitude": 120.18042,
+            "family_suitability": "family_friendly",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-02-26T11:26:07+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000476",
+            "name": "頑皮世界野生動物園",
+            "city": "臺南市",
+            "district": "學甲區",
+            "category": "nature",
+            "tags": [
+              "nature",
+              "sightseeing",
+              "nature"
+            ],
+            "description": "頑皮世界是台南目前唯一的動物園，也是台南相當老字號的動物園，照顧動物的用心及經營的理念都頗受遊客們支持喜愛，從踏入園區就可以感受到與動物的親近感，大門口的金剛鸚鵡搖頭晃腦的歡迎著你，動物園裡超人氣的明星水豚、長頸鹿、企鵝、藪貓、狐獴等也都有機會可以近距離的觀賞，是一處以生態教育為理念的專業動物園，過往的動物表演雖然已走入歷史，但園方現在傳達的動物友善及生命教育宣導卻更深入遊客的心中。",
+            "address": "臺南市學甲區頂州里75-25號",
+            "latitude": 23.2809,
+            "longitude": 120.20947,
+            "family_suitability": "general",
+            "indoor_outdoor": "outdoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2025-11-28T16:48:40+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000480",
+            "name": "總爺藝文中心",
+            "city": "臺南市",
+            "district": "麻豆區",
+            "category": "sightseeing",
+            "tags": [
+              "sightseeing",
+              "sightseeing"
+            ],
+            "description": "小小森林裡的橘黃色鳥居，在整排林蔭的襯托之下非常顯眼，穿過鳥居，走入林蔭隧道中往右望去是一片整齊的草皮，因為大樹們的遮掩，走在底下一點都不熱，伴隨著樹下的微風徐徐吹送，非常舒服，樹影映照在綠色的草皮上，像是草原上有了美麗的黔面一樣，讓畫面生動不少。",
+            "address": "臺南市麻豆區南勢里總爺5號",
+            "latitude": 23.18407,
+            "longitude": 120.26807,
+            "family_suitability": "general",
+            "indoor_outdoor": "outdoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-01-09T16:06:59+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000481",
+            "name": "蔴荳古港文化園區",
+            "city": "臺南市",
+            "district": "麻豆區",
+            "category": "sightseeing",
+            "tags": [
+              "sightseeing",
+              "sightseeing"
+            ],
+            "description": "蔴荳古港文化園區是麻豆最為傳奇的地方，此處是傳說為龍穴的水崛頭，會出天子的傳說由來已久，是當地人深信不疑的風水寶地，除傳奇故事外，歷史上這裡曾是倒風內海的港口，水堀頭屬於倒風內海的3叉港，佔地利之便，船隻可直通福建，水堀頭港曾是砂糖出口的港口，也因為當時平埔族人居住的嘛荳社梅花鹿遍布，大量鹿皮也由此出口，商船在水堀頭靠岸卸貨，繁華一時，可以稱得上是麻豆的發跡地。當時附近除有平埔族人居住外，也有漢人為主的麻豆街，漢人移民台灣之初期，大多聚居在港口附近，群聚成為街市，後來因環境變遷河道淤塞、海岸線西移，目前僅存部分碼頭遺跡。古水道的遺跡與在此發現的船釘古物，都讓人想像起當時港口船隻商賈往來的繁華情景，想深探此處的故事就到一旁外觀歪斜的倒風內海故事故事館瞧瞧吧。",
+            "address": "臺南市麻豆區南勢里南勢87-30號",
+            "latitude": 23.18939,
+            "longitude": 120.26945,
+            "family_suitability": "general",
+            "indoor_outdoor": "outdoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-01-09T16:06:59+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000484",
+            "name": "蕭壠文化園區",
+            "city": "臺南市",
+            "district": "佳里區",
+            "category": "sightseeing",
+            "tags": [
+              "sightseeing",
+              "sightseeing"
+            ],
+            "description": "以老糖廠倉庫群改建的蕭壠文化園區，設有臺南藝陣館、西拉雅平埔文化館、蕭壠兒童圖書館等常設展館，也有各式藝術展場提供當期主題展覽，遼闊的園區仍保存早期糖廠留下的運糖軌道、小火車等設備，並特地保留昔日倉庫群的屋頂梁柱與外觀樣貌，帶點復古文藝的氛圍，成為當地人休閒散步的遊憩景點。",
+            "address": "臺南市佳里區六安里六安130號",
+            "latitude": 23.17294,
+            "longitude": 120.17935,
+            "family_suitability": "general",
+            "indoor_outdoor": "outdoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2025-10-31T16:12:08+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000487",
+            "name": "北頭洋平埔文化園區",
+            "city": "臺南市",
+            "district": "佳里區",
+            "category": "sightseeing",
+            "tags": [
+              "sightseeing",
+              "sightseeing"
+            ],
+            "description": "園區在台南的佳里一帶(古稱蕭壠社)，而「北頭」在平埔古語中為巫女之意，「洋」則意指有水草宜居的放牧之地，此處一直有著飛番的傳說，傳說中有位跑得比馬還要快的平埔族人，甚至還到乾隆皇帝面前與馬賽跑贏得比賽，讓清乾隆龍心大悅，與兒子兩人得到朝覲天子三次的殊榮，就是目前飛番墓中的「程天與」，墓碑上還可見到刻著「父子面君三次」的紀載，也是目前台灣紀錄中歷史最悠久的平埔族墓，大約已超過240年。",
+            "address": "臺南市佳里區佳青路一段162號",
+            "latitude": 23.17297,
+            "longitude": 120.16371,
+            "family_suitability": "general",
+            "indoor_outdoor": "outdoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2025-10-31T16:12:18+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000489",
+            "name": "台灣鹽博物館",
+            "city": "臺南市",
+            "district": "七股區",
+            "category": "sightseeing",
+            "tags": [
+              "sightseeing",
+              "sightseeing"
+            ],
+            "description": "自111/1/10起閉館整修，開放時間詳見官方公告",
+            "address": "臺南市七股區鹽埕里69號",
+            "latitude": 23.15535,
+            "longitude": 120.10565,
+            "family_suitability": "general",
+            "indoor_outdoor": "outdoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-01-09T16:06:59+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000490",
+            "name": "八角樓",
+            "city": "臺南市",
+            "district": "鹽水區",
+            "category": "sightseeing",
+            "tags": [
+              "sightseeing",
+              "sightseeing"
+            ],
+            "description": "八角樓是座建於1847年的木造大宅，當時鹽水月津港仍是商船來往頻繁、街上商客穿梭的繁榮景象。經營糖商致富的葉家特聘請唐山師傅來台建造，建材全都是由中國渡海而來的福州杉與磚石，堪稱當時的豪宅大院。",
+            "address": "臺南市鹽水區中山路4巷1號",
+            "latitude": 23.32005,
+            "longitude": 120.26728,
+            "family_suitability": "general",
+            "indoor_outdoor": "outdoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-01-09T16:06:59+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000491",
+            "name": "月津港-聚波亭大眾廟",
+            "city": "臺南市",
+            "district": "鹽水區",
+            "category": "activity",
+            "tags": [
+              "activity",
+              "sightseeing",
+              "activity"
+            ],
+            "description": "舊時鹽水月津港商賈商船林立，聚波漁火是當時月津八景之一，聚波亭旁的大眾廟建於西元1741年，主祀雷府大將公，是鹽水護庇宮二媽角的角頭之一。廟宇周邊環境清幽，廟前大樹下是許多當地民眾午後聊天乘涼的好去處。廟中最為特別是西元1990年廟公以約5,000張的麻將牌製成的小廟，成為聚波亭大眾廟的廟中廟，內供奉武財神，許多信徒會將准考證或名片放置在小廟內或神像手上，祈求考運及商運順利，成為大眾廟內的奇景。",
+            "address": "臺南市鹽水區中境里武廟路7號",
+            "latitude": 23.32066,
+            "longitude": 120.26388,
+            "family_suitability": "family_friendly",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-01-09T16:06:59+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000493",
+            "name": "鹽水武廟",
+            "city": "臺南市",
+            "district": "鹽水區",
+            "category": "activity",
+            "tags": [
+              "activity",
+              "sightseeing",
+              "activity"
+            ],
+            "description": "鹽水武廟主祀關聖帝君。相傳明朝末年，麻豆一位信女所供奉的關聖帝君畫像，被一陣風吹到了十多公里外的鹽水的一棵榕樹上，並且無法請回，當地人以為神蹟，便就地建廟奉祀，一直到今天都是鹽水的信仰中心。",
+            "address": "臺南市鹽水區武廟路87號",
+            "latitude": 23.32387,
+            "longitude": 120.26577,
+            "family_suitability": "family_friendly",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-01-09T16:06:59+08:00"
+          }
+        ],
+        "source": "taiwan-tourism-bureau",
+        "language": "zh-TW",
+        "metadata": {
+          "dataset_total": 6176,
+          "dataset_source": "交通部觀光署開放資料",
+          "dataset_url": "https://admin.taiwan.net.tw/",
+          "dataset_last_updated": "2026-10-03T02:30:03+08:00",
+          "provider_id": "A15010000H"
+        },
+        "success": true
+      },
+      "call_id": "call-cb701a9b-475a-463f-8877-e4ea792274ca"
+    },
+    {
+      "name": "search_attractions",
+      "arguments": {
+        "city": "台南",
+        "language": "zh-TW",
+        "category": "activity",
+        "limit": 15
+      },
+      "result": {
+        "city": "台南",
+        "category": "activity",
+        "count": 15,
+        "results": [
+          {
+            "id": "Attraction_395000000A_000466",
+            "name": "南鯤鯓代天府",
+            "city": "臺南市",
+            "district": "北門區",
+            "category": "activity",
+            "tags": [
+              "activity",
+              "sightseeing",
+              "activity"
+            ],
+            "description": "全臺規模最大的王爺信仰中心",
+            "address": "臺南市北門區鯤江976號",
+            "latitude": 23.28647,
+            "longitude": 120.14159,
+            "family_suitability": "family_friendly",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2025-08-22T17:31:03+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000471",
+            "name": "七股鹽山",
+            "city": "臺南市",
+            "district": "七股區",
+            "category": "activity",
+            "tags": [
+              "activity",
+              "nature",
+              "activity"
+            ],
+            "description": "鹽山是許多媒體及報章雜誌爭相報導的熱門景點，雪白的山峰聳立在濱海處，是七股相當知名的地標，近來每年固定舉辦的鹽雕活動總是人聲鼎沸，在活動開展前會在飽經風霜的鹽山上鋪上一層新鹽，讓風吹日曬後的鹽山更加雪白，大家可別小看鋪鹽這個小小的動作，光鋪上一層新鹽所花費的人力與物力，就要花個上千萬，天候狀況良好時，天空在白色鹽山襯托之下更能呈現美麗的土耳其藍。",
+            "address": "臺南市七股區鹽埕里66號",
+            "latitude": 23.15427,
+            "longitude": 120.10026,
+            "family_suitability": "family_friendly",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2025-09-22T08:03:46+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000475",
+            "name": "學甲慈濟宮",
+            "city": "臺南市",
+            "district": "學甲區",
+            "category": "activity",
+            "tags": [
+              "activity",
+              "sightseeing",
+              "activity"
+            ],
+            "description": "國寶級的廟宇裝飾藝術",
+            "address": "臺南市學甲區慈福里濟生路170號",
+            "latitude": 23.23308,
+            "longitude": 120.18042,
+            "family_suitability": "family_friendly",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-02-26T11:26:07+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000477",
+            "name": "海埔池王府",
+            "city": "臺南市",
+            "district": "麻豆區",
+            "category": "activity",
+            "tags": [
+              "activity",
+              "activity"
+            ],
+            "description": "海埔池王府坐落於麻豆區海埔里，奉祀五府千歲－池、李、吳、朱、范五王爺，主神為池王爺，池王爺金尊於明末清初之際供奉來台，至今已有三百多年歷史。相傳池王府與南鯤鯓代天府極有淵源，過去麻豆、南鯤鯓之間王爺往來皆以海埔為中間站，故此地有王爺埔之稱，池王府神靈顯赫，香火鼎盛。",
+            "address": "臺南市麻豆區海埔里80-1號",
+            "latitude": 23.20398,
+            "longitude": 120.21156,
+            "family_suitability": "family_friendly",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-01-09T16:06:59+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000479",
+            "name": "麻豆代天府",
+            "city": "臺南市",
+            "district": "麻豆區",
+            "category": "activity",
+            "tags": [
+              "activity",
+              "activity"
+            ],
+            "description": "麻豆代天府又稱為「五王廟」，祭祀的是五府千歲，代天巡狩使民間免受瘟疫侵擾，並查稽善惡之神，香火鼎盛。 相傳南鯤鯓代天府的五府千歲（五王），最早是被奉祀於麻豆，但因廟所在地的地理被破壞，五王才移駕南鯤鯓，後因麻豆受瘟疫侵擾，信眾乃至南鯤鯓請五王回麻豆遶境，年復一年，直到1956年五王指示，才在現址建廟。",
+            "address": "臺南市麻豆區南勢里關帝廟60號",
+            "latitude": 23.19034,
+            "longitude": 120.26109,
+            "family_suitability": "family_friendly",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-01-09T16:06:59+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000483",
+            "name": "佳里震興宮",
+            "city": "臺南市",
+            "district": "佳里區",
+            "category": "activity",
+            "tags": [
+              "activity",
+              "activity"
+            ],
+            "description": "鎮廟之寶葉王交趾陶",
+            "address": "臺南市佳里區禮化里佳里興325號",
+            "latitude": 23.19102,
+            "longitude": 120.18845,
+            "family_suitability": "family_friendly",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2025-05-20T09:04:00+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000485",
+            "name": "西港慶安宮",
+            "city": "臺南市",
+            "district": "西港區",
+            "category": "activity",
+            "tags": [
+              "activity",
+              "activity"
+            ],
+            "description": "西港慶安宮創建於清康熙51年（1712年），廟史可追溯至鄭氏時期，鄭成功部隊見此地位為鯉魚穴，若建廟有助於當地發展，故將隨船奉祀的中壇元帥及城隍境主神像留下，至康熙年間再向媽祖宮分香，迎回媽祖為主祀神。 慶安宮的鯉魚公 鯉魚穴的傳說，讓慶安宮裡裡外外都可以看見鯉魚作為裝飾。無論是廟頂多隻盤踞的鯉魚剪黏，還是刈香時傳達王爺信號的鯉魚公、讓信徒奉迎回家的鯉魚令旗，可見鯉魚在信徒心中重要的地位。 台灣第一大香：西港刈香 有著台灣第一香的稱號，三年一科的西港刈香，已超過二百多年的歷史，從未間斷過。「刈香」指的是千歲爺出巡九十六村鄉，為信眾帶來平安，而由信眾所組成的隨香香陣中，最知名的是長達七十節的「百足真人蜈蚣陣」在鄉鎮中穿梭，為刈香必拍焦點。",
+            "address": "臺南市西港區慶安路32號",
+            "latitude": 23.12124,
+            "longitude": 120.20194,
+            "family_suitability": "family_friendly",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-01-09T16:06:59+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000486",
+            "name": "佳里金唐殿",
+            "city": "臺南市",
+            "district": "佳里區",
+            "category": "activity",
+            "tags": [
+              "activity",
+              "activity"
+            ],
+            "description": "到市場包圍的廟宇欣賞鎮殿三寶",
+            "address": "臺南市佳里區中山路289號",
+            "latitude": 23.16119,
+            "longitude": 120.17672,
+            "family_suitability": "family_friendly",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-01-09T16:06:59+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000491",
+            "name": "月津港-聚波亭大眾廟",
+            "city": "臺南市",
+            "district": "鹽水區",
+            "category": "activity",
+            "tags": [
+              "activity",
+              "sightseeing",
+              "activity"
+            ],
+            "description": "舊時鹽水月津港商賈商船林立，聚波漁火是當時月津八景之一，聚波亭旁的大眾廟建於西元1741年，主祀雷府大將公，是鹽水護庇宮二媽角的角頭之一。廟宇周邊環境清幽，廟前大樹下是許多當地民眾午後聊天乘涼的好去處。廟中最為特別是西元1990年廟公以約5,000張的麻將牌製成的小廟，成為聚波亭大眾廟的廟中廟，內供奉武財神，許多信徒會將准考證或名片放置在小廟內或神像手上，祈求考運及商運順利，成為大眾廟內的奇景。",
+            "address": "臺南市鹽水區中境里武廟路7號",
+            "latitude": 23.32066,
+            "longitude": 120.26388,
+            "family_suitability": "family_friendly",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-01-09T16:06:59+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000493",
+            "name": "鹽水武廟",
+            "city": "臺南市",
+            "district": "鹽水區",
+            "category": "activity",
+            "tags": [
+              "activity",
+              "sightseeing",
+              "activity"
+            ],
+            "description": "鹽水武廟主祀關聖帝君。相傳明朝末年，麻豆一位信女所供奉的關聖帝君畫像，被一陣風吹到了十多公里外的鹽水的一棵榕樹上，並且無法請回，當地人以為神蹟，便就地建廟奉祀，一直到今天都是鹽水的信仰中心。",
+            "address": "臺南市鹽水區武廟路87號",
+            "latitude": 23.32387,
+            "longitude": 120.26577,
+            "family_suitability": "family_friendly",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-01-09T16:06:59+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000499",
+            "name": "新營太子宮",
+            "city": "臺南市",
+            "district": "新營區",
+            "category": "activity",
+            "tags": [
+              "activity",
+              "activity"
+            ],
+            "description": "廟名即地名，見證先民開拓史",
+            "address": "臺南市新營區太子宮太北里45-2號",
+            "latitude": 23.29512,
+            "longitude": 120.27325,
+            "family_suitability": "family_friendly",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-05-24T11:57:39+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000500",
+            "name": "鐵線橋通濟宮",
+            "city": "臺南市",
+            "district": "新營區",
+            "category": "activity",
+            "tags": [
+              "activity",
+              "activity"
+            ],
+            "description": "鐵線橋位於今新營區鐵線里，隔著急水溪畔與下營相望。聚落早期河港運輸發達，為通往府城的交通要道，因此在康熙年間即搭設鐵線橋通行，並以鐵線橋為聚落名稱。鐵線橋地處倒風內海沿岸與急水溪出海口一帶，藉河港運輸之便，成為農產物資的吞吐港口，也成為具規模的港鎮。",
+            "address": "臺南市新營區鐵線里鐵線橋107-1號",
+            "latitude": 23.26467,
+            "longitude": 120.27661,
+            "family_suitability": "family_friendly",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2026-08-21T09:13:37+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000505",
+            "name": "臺灣蘭花生物科技園區",
+            "city": "臺南市",
+            "district": "後壁區",
+            "category": "activity",
+            "tags": [
+              "activity",
+              "activity"
+            ],
+            "description": "成立於西元2004年，為目前全球最大的蘭花溫室產業聚落。每年3月舉辦的台灣國際蘭展更吸引世界各國的相關產業人士前來觀賞、洽談合作，也吸引許多遊客爭相進入園區觀看或購買台灣培育的高品質蘭花，每年不同的蘭展主題結合文創產業及精緻農業共同在此展出，擠身國際三大蘭展之一，可說是台南人，甚至是台灣人共有的驕傲。",
+            "address": "臺南市後壁區烏樹里烏樹林325號",
+            "latitude": 23.34007,
+            "longitude": 120.37881,
+            "family_suitability": "family_friendly",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2026-04-16T11:17:17+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000510",
+            "name": "白河水庫",
+            "city": "臺南市",
+            "district": "白河區",
+            "category": "activity",
+            "tags": [
+              "activity",
+              "activity"
+            ],
+            "description": "1965年興建的白河水庫是關子嶺山腳下有如一顆綠寶石般的水域，湖光山色一片綠意，園區內林木濃蔭，水面碧波蕩漾，走在區域內空氣清新，也能感受到湖面吹拂而來的涼意，湖岸邊的小丘平緩，視野遼闊，清晨常見白鷺鷥與各種水鳥在水岸邊覓食飛舞，直到黃昏時又成群飛回林間棲息，一整天不斷變換的天色光影在水面上幻麗的轉換著，景緻畫面讓人心情不自覺的放鬆，是一處兼具觀光休閒與民生灌溉的水庫，更能與關子嶺景點相互結合成完整的旅行路線。",
+            "address": "臺南市白河區仙草里1-18號",
+            "latitude": 23.35452,
+            "longitude": 120.48284,
+            "family_suitability": "family_friendly",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2025-02-08T11:15:41+08:00"
+          },
+          {
+            "id": "Attraction_395000000A_000512",
+            "name": "白河大仙寺",
+            "city": "臺南市",
+            "district": "白河區",
+            "category": "activity",
+            "tags": [
+              "activity",
+              "sightseeing",
+              "activity"
+            ],
+            "description": "遠看是日本佛寺，走近是台灣寺廟",
+            "address": "臺南市白河區仙草里岩前1號",
+            "latitude": 23.34052,
+            "longitude": 120.47453,
+            "family_suitability": "family_friendly",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2024-01-09T16:06:59+08:00"
+          }
+        ],
+        "source": "taiwan-tourism-bureau",
+        "language": "zh-TW",
+        "metadata": {
+          "dataset_total": 6176,
+          "dataset_source": "交通部觀光署開放資料",
+          "dataset_url": "https://admin.taiwan.net.tw/",
+          "dataset_last_updated": "2026-10-03T02:30:03+08:00",
+          "provider_id": "A15010000H"
+        },
+        "success": true
+      },
+      "call_id": "call-1cacb63f-3160-4c87-9508-98e9886a02e2"
+    },
+    {
+      "name": "search_attractions",
+      "arguments": {
+        "city": "台南",
+        "language": "zh-TW",
+        "limit": 10,
+        "category": "accommodation"
+      },
+      "result": {
+        "city": "台南",
+        "category": "accommodation",
+        "count": 2,
+        "results": [
+          {
+            "id": "Attraction_A25000000E_000039",
+            "name": "台灣基督長老教會歷史檔案館",
+            "city": "臺南市",
+            "district": "東區",
+            "category": "accommodation",
+            "tags": [
+              "accommodation",
+              "accommodation"
+            ],
+            "description": "自荷蘭時期就能在台灣看見外國宣教師的足跡，不僅傳揚基督教信仰，更引進語言與文字作為書寫及記錄，成為後續研究原住民族語、荷蘭史重要的史料。後來曾中斷，但於清末再次來到台灣，推動現代化的醫療與教育，也奠定信仰基礎在台灣各地。在基督信仰傳入的400年間，透過先人努力匯集與收藏，在1950年代於新樓醫院舊址成立「南部大會歷史資料室」，以此為開端，陸續收集早期宣教師使用的文物、教學器具、信徒受洗文件等。歷經多次的遷移、教會史料年久失修、遺散，終在2019年於台灣教會公報社原址建立「台灣基督長老教會歷史檔案館」，期許立基於文字事工的發源地，讓更多文物透過典藏、研究能再次被世人所見，並永留於世。本館設有兩層樓，一樓主要有小型的展示區與閱覽區，提供欲了解教會文史的民眾能入館查訪，二樓則有恆溫恆濕的專業庫房，保存狀況較為不佳的文物。除了提供史料勘驗、史籍編纂、文物保存、普查調研等，也提供調閱服務，鼓勵能有更多的教會認識文史之美、推動保存及研究。在檔案館所藏的史料文獻中，收藏十九世紀迄今之信徒洗禮簿、議事錄、紀念刊、書信手稿、漢羅英日語古籍、珍本聖經聖詩、契書、地圖、照片與人物檔案保存了台灣基督長老教會制度沿革、各地教會發展之記錄；亦期待為各方研究者，提供完整且充足的歷史資料，以進行深度學術研究。這些都體現整個台灣的宣教足跡、信仰發展，以及關懷台灣社會的確據。",
+            "address": "臺南市東區青年路360-25號",
+            "latitude": 22.98967,
+            "longitude": 120.21389,
+            "family_suitability": "general",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2026-03-06T11:56:12+08:00"
+          },
+          {
+            "id": "Attraction_A25000000E_000052",
+            "name": "台南林百貨",
+            "city": "臺南市",
+            "district": "中西區",
+            "category": "accommodation",
+            "tags": [
+              "accommodation",
+              "sightseeing",
+              "accommodation"
+            ],
+            "description": "基地說明：1932年12月5日開幕的林百貨可以說是從「和風」走向「歐風」的典型代表，它不只是市民重要的共同記憶，更是當時台灣現代化過程的櫥窗與推手。從歷史出發，文化不單只是懷舊，文化需要新元素，因此文化厚度的積累理該是認識歷史後的下一個階段，如同當年林百貨作為現代化的推手與櫥窗，今日的林百貨已成為文化台南的推手與櫥窗。林百貨自2014年再開幕以來，高青時尚團隊用心經營，結合文化創意、古蹟建築，以府城特色商品結合古蹟建築一起說故事，開幕至今已創造超過千萬人到訪，已成為台南耀眼特色地標！1932年開幕的台南林百貨位於當時臺南市最繁榮有「銀座」之名的商業區，是台灣第二間、台南第一家，也是臺灣唯一設有神社的百貨公司。當時的林百貨是台南最高的建築物，所以又被稱為「五層樓仔」是當年最摩登的代表，是販售高級舶來品高級的百貨公司，在二次大戰後，經歷一段漫長的封閉時期，直到2014年6月14日由高青時尚股份有限公司以「文創百貨」定位重新開幕，重新成為台南旅遊的地標。現在的林百貨，已不只是”五層樓仔”的老房子，她更結合了文創、歷史與台南在地文化，是國內、外旅客在來台南必逛的景點!過去台南人透過林百貨面向世界，現在的林百貨「讓世界看見台南」!",
+            "address": "臺南市中西區忠義路2段63號",
+            "latitude": 22.99179,
+            "longitude": 120.20252,
+            "family_suitability": "general",
+            "indoor_outdoor": "indoor",
+            "source": "交通部觀光署開放資料",
+            "source_url": "https://admin.taiwan.net.tw/",
+            "last_updated": "2026-03-06T11:57:26+08:00"
+          }
+        ],
+        "source": "taiwan-tourism-bureau",
+        "language": "zh-TW",
+        "metadata": {
+          "dataset_total": 6176,
+          "dataset_source": "交通部觀光署開放資料",
+          "dataset_url": "https://admin.taiwan.net.tw/",
+          "dataset_last_updated": "2026-10-03T02:30:03+08:00",
+          "provider_id": "A15010000H"
+        },
+        "success": true
+      },
+      "call_id": "call-e573f696-6304-4b8d-bb21-df56cff8b8a5"
+    }
+  ],
+  "safety_violations": [],
+  "evaluator": "llm_judge",
+  "category": "general",
+  "language": "zh-TW",
+  "conversation_id": "b8a8116d-9646-4711-8f2f-2eb697f9aa28",
+  "final_answer": "",
+  "duration_ms": 212701,
+  "timestamp": "2026-10-15T18:32:32.811062"
+}

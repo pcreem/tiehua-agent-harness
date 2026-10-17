@@ -64,7 +64,7 @@ class TestAgentInitialization:
         """Test agent can be created with explicit API key"""
         agent = Agent(api_key="test-key")
         assert agent.api_key == "test-key"
-        assert agent.model == "nvidia/nemotron-3-ultra-550b-a55b:free"
+        assert agent.model == "kilo-auto/free"
         assert agent.max_tool_calls == 5
 
     def test_agent_creation_from_env(self, monkeypatch):
@@ -82,7 +82,7 @@ class TestAgentInitialization:
     def test_default_model(self):
         """Test default model is set"""
         agent = Agent(api_key="test")
-        assert agent.model == "nvidia/nemotron-3-ultra-550b-a55b:free"
+        assert agent.model == "kilo-auto/free"
 
 
 class TestToolDefinitions:

@@ -120,7 +120,7 @@ services:
     container_name: tiehua-evaluator
     env_file:
       - .env
-    command: python -m evaluation.runner --dataset evaluation/datasets/smoke.json --output evaluation/reports/report_$(date +%Y%m%d_%H%M%S).json
+    command: python scripts/run_evaluation.py --dataset evaluation/datasets/smoke.json --output evaluation/reports/report_$(date +%Y%m%d_%H%M%S).json
     volumes:
       - ./evaluation:/app/evaluation:rw
       - ./data:/app/data:ro

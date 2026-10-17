@@ -210,7 +210,7 @@ def initialize_state(query: str, max_retries: int = 2) -> AgentState:
     Returns:
         Initialized AgentState with system prompt in messages
     """
-    from src.agent import SYSTEM_PROMPT
+    from src.agent_core import SYSTEM_PROMPT
     import uuid
 
     state = AgentState(

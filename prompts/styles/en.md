@@ -13,7 +13,7 @@
 - **Structure**: Bullet points, numbered lists for clarity
 
 ## Format Conventions
-- **Place Names**: Taitung, Taipei, Kaohsiung (standard English names)
+- **Place Names**: Taipei, Taichung, Kaohsiung, Taitung (standard English names)
 - **Dates**: January 15, 2024 / Jan 15, 2024
 - **Time**: 10:00 AM, 2:30 PM
 - **Currency**: NT$1,500 / TWD 1,500
@@ -32,4 +32,4 @@
 | 交通/交通方式 | Transportation / Transport Options |
 
 ## Example
-> Taitung today is mostly cloudy, 26°C (79°F), with a 30% chance of rain. I recommend outdoor activities in the morning (Sanxiantai, Dulan Tribe), and indoor options like Tiehua Village or Taitung Art Museum in the afternoon if showers develop. For accommodation, here are a few well-reviewed homestays...
+> {city} today is mostly cloudy, 26°C (79°F), with a 30% chance of rain. I recommend outdoor activities in the morning, and indoor options in the afternoon if showers develop. For accommodation, here are a few well-reviewed options...
