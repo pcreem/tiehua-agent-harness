@@ -7,3 +7,5 @@ venv/
 .DS_Store
 data/*.csv
 data/raw/
+# Generated evaluation reports
+evaluation/reports/*.json
