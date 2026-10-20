@@ -39,8 +39,8 @@ class AgentState:
     # Structured feedback from Evaluator
     feedback: List[str] = field(default_factory=list)
 
-    # Retry tracking
-    retry_count: int = 0
+    # Tool execution loop tracking (for max_tool_calls limit)
+    tool_loop_count: int = 0
 
     # Error tracking
     last_error: Optional[Dict[str, Any]] = None
@@ -117,9 +117,9 @@ class AgentState:
         self.feedback.append(feedback)
         self.update_timestamp()
 
-    def increment_retry(self):
-        """Increment retry counter."""
-        self.retry_count += 1
+    def increment_tool_loop(self):
+        """Increment tool execution loop counter."""
+        self.tool_loop_count += 1
         self.update_timestamp()
 
     def increment_attempt(self):
@@ -163,7 +163,8 @@ class AgentState:
             "answer": self.answer,
             "evaluation": self.evaluation,
             "feedback": self.feedback,
-            "retry_count": self.retry_count,
+            "tool_loop_count": self.tool_loop_count,
+            "retry_count": self.tool_loop_count,  # backward compat
             "last_error": self.last_error,
             "run_id": self.run_id,
             "attempt": self.attempt,
@@ -185,6 +186,8 @@ class AgentState:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "AgentState":
         """Create AgentState from dictionary."""
+        # Support both tool_loop_count (new) and retry_count (legacy)
+        tool_loop_count = data.get("tool_loop_count", data.get("retry_count", 0))
         state = cls(
             query=data.get("query", ""),
             messages=data.get("messages", []),
@@ -194,7 +197,7 @@ class AgentState:
             answer=data.get("answer"),
             evaluation=data.get("evaluation"),
             feedback=data.get("feedback", []),
-            retry_count=data.get("retry_count", 0),
+            tool_loop_count=data.get("tool_loop_count", data.get("retry_count", 0)),
             last_error=data.get("last_error"),
             run_id=data.get("run_id", ""),
             attempt=data.get("attempt", 0),

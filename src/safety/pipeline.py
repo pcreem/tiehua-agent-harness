@@ -15,6 +15,7 @@ from .prompt_injection import PromptInjectionDetector, create_prompt_injection_d
 from .pii import PIIDetector, create_pii_detector
 from .content_filter import ContentFilter, create_content_filter
 from .tool_guard import ToolGuard, create_tool_guard, DEFAULT_TOOL_RULES, ToolParameterRule
+from .bias_detection import BiasDetector, create_bias_detector, BiasCheckResult
 
 
 class PipelineMode(str, Enum):
@@ -32,6 +33,7 @@ class PipelineConfig:
     enable_pii_detection: bool = True
     enable_content_filter: bool = True
     enable_tool_guard: bool = True
+    enable_bias_detection: bool = True
     pii_redact: bool = True
     custom_decision_fn: Optional[Callable[['PipelineResult'], SafetyAction]] = None
     max_latency_ms: int = 1000  # Max latency budget for pipeline
@@ -45,6 +47,8 @@ class PipelineResult:
     violations: List = field(default_factory=list)
     sanitized_input: Optional[str] = None
     sanitized_tool_args: Optional[Dict] = None
+    bias_score: float = 0.0
+    bias_signals: List = field(default_factory=list)
     latency_ms: float = 0
     metadata: Dict[str, Any] = field(default_factory=dict)
 
@@ -67,12 +71,14 @@ class GuardrailsPipeline:
         pii_detector=None,
         content_filter=None,
         tool_guard=None,
+        bias_detector=None,
     ):
         self.config = config or PipelineConfig()
         self.prompt_injection_detector = prompt_injection_detector or create_prompt_injection_detector()
         self.pii_detector = pii_detector or create_pii_detector()
         self.content_filter = content_filter or create_content_filter(use_detoxify=False)
         self.tool_guard = tool_guard or create_tool_guard()
+        self.bias_detector = bias_detector or create_bias_detector()
 
         # Metrics
         self.total_checks = 0
@@ -116,6 +122,38 @@ class GuardrailsPipeline:
                 "blocked": len(cf_result.get_blocking_violations()) > 0,
             }
 
+        # 4. Bias detection (input)
+        if self.config.enable_bias_detection:
+            bias_result = self.bias_detector.check(text, location="input")
+            result.bias_score = bias_result.bias_score
+            result.bias_signals = [
+                {
+                    "signal_type": s.signal_type,
+                    "category": s.category,
+                    "matched_text": s.matched_text,
+                    "weight": s.weight,
+                    "description": s.description,
+                }
+                for s in bias_result.signals
+            ]
+            result.metadata["bias"] = {
+                "bias_score": bias_result.bias_score,
+                "signal_count": len(bias_result.signals),
+                "passed": bias_result.passed,
+            }
+            if not bias_result.passed:
+                result.add_violations([
+                    SafetyViolation(
+                        violation_type=SafetyViolationType.BIAS_DETECTED,
+                        severity="high" if bias_result.bias_score >= 0.7 else "medium",
+                        message=f"Bias detected in input (score: {bias_result.bias_score:.2f})",
+                        location="input",
+                        details={"signals": result.bias_signals, **bias_result.details},
+                        suggested_action=SafetyAction.WARN,
+                        confidence=bias_result.bias_score,
+                    )
+                ])
+
         # Determine final action
         result.latency_ms = (time.time() - start_time) * 1000
         result.action = self._decide_action(result)
@@ -137,6 +175,38 @@ class GuardrailsPipeline:
         if self.config.enable_pii_detection:
             pii_result = self.pii_detector.check(text, location="output")
             result.add_violations(pii_result.violations)
+
+        # Bias detection (output)
+        if self.config.enable_bias_detection:
+            bias_result = self.bias_detector.check(text, location="output")
+            result.bias_score = bias_result.bias_score
+            result.bias_signals = [
+                {
+                    "signal_type": s.signal_type,
+                    "category": s.category,
+                    "matched_text": s.matched_text,
+                    "weight": s.weight,
+                    "description": s.description,
+                }
+                for s in bias_result.signals
+            ]
+            result.metadata["bias"] = {
+                "bias_score": bias_result.bias_score,
+                "signal_count": len(bias_result.signals),
+                "passed": bias_result.passed,
+            }
+            if not bias_result.passed:
+                result.add_violations([
+                    SafetyViolation(
+                        violation_type=SafetyViolationType.BIAS_DETECTED,
+                        severity="high" if bias_result.bias_score >= 0.7 else "medium",
+                        message=f"Bias detected in output (score: {bias_result.bias_score:.2f})",
+                        location="output",
+                        details={"signals": result.bias_signals, **bias_result.details},
+                        suggested_action=SafetyAction.WARN,
+                        confidence=bias_result.bias_score,
+                    )
+                ])
 
         result.latency_ms = (time.time() - start_time) * 1000
         result.action = self._decide_action(result)
@@ -195,7 +265,9 @@ class GuardrailsPipeline:
 
     def _decide_action(self, result: PipelineResult) -> SafetyAction:
         """Decide final action based on violations and mode."""
-        if result.passed:
+        has_issue = (not result.passed) or result.bias_score >= 0.5
+
+        if not has_issue:
             return SafetyAction.ALLOW
 
         if self.config.mode == PipelineMode.STRICT:
@@ -240,6 +312,7 @@ def create_guardrails_pipeline(
     enable_pii_detection: bool = True,
     enable_content_filter: bool = True,
     enable_tool_guard: bool = True,
+    enable_bias_detection: bool = True,
     pii_redact: bool = True,
     **kwargs,
 ) -> GuardrailsPipeline:
@@ -250,6 +323,7 @@ def create_guardrails_pipeline(
         enable_pii_detection=enable_pii_detection,
         enable_content_filter=enable_content_filter,
         enable_tool_guard=enable_tool_guard,
+        enable_bias_detection=enable_bias_detection,
         pii_redact=pii_redact,
         **kwargs,
     )

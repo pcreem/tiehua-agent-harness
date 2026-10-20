@@ -72,37 +72,6 @@ CITY_NAME_MAP = {
     "Taitung": "臺東縣", "Penghu": "澎湖縣", "Kinmen": "金門縣", "Lienchiang": "連江縣",
 }
 
-CITY_NAME_MAP = {
-    # Chinese variants -> Standard Chinese
-    "台東": "臺東縣", "臺東": "臺東縣",
-    "台北": "臺北市", "臺北": "臺北市",
-    "台中": "臺中市", "臺中": "臺中市",
-    "台南": "臺南市", "臺南": "臺南市",
-    "高雄": "高雄市",
-    "基隆": "基隆市",
-    "新竹": "新竹市",
-    "桃園": "桃園市",
-    "苗栗": "苗栗縣",
-    "彰化": "彰化縣",
-    "南投": "南投縣",
-    "雲林": "雲林縣",
-    "嘉義": "嘉義市",
-    "屏東": "屏東縣",
-    "宜蘭": "宜蘭縣",
-    "花蓮": "花蓮縣",
-    "澎湖": "澎湖縣",
-    "金門": "金門縣",
-    "連江": "連江縣",
-    # English -> Standard Chinese
-    "NewTaipei": "新北市", "Taipei": "臺北市", "Taoyuan": "桃園市",
-    "Taichung": "臺中市", "Tainan": "臺南市", "Kaohsiung": "高雄市",
-    "Keelung": "基隆市", "Hsinchu": "新竹市", "HsinchuCounty": "新竹縣",
-    "Miaoli": "苗栗縣", "Changhua": "彰化縣", "Nantou": "南投縣",
-    "Yunlin": "雲林縣", "Chiayi": "嘉義市", "ChiayiCounty": "嘉義縣",
-    "Pingtung": "屏東縣", "Yilan": "宜蘭縣", "Hualien": "花蓮縣",
-    "Taitung": "臺東縣", "Penghu": "澎湖縣", "Kinmen": "金門縣", "Lienchiang": "連江縣",
-}
-
 
 class AttractionSearchInput(BaseModel):
     """Input schema for attraction search tool."""
@@ -312,7 +281,15 @@ class AttractionsTool(BaseTool):
         # Filter by category if provided
         category = input.category.strip() if input.category else ""
         if category:
-            category_filtered = [a for a in city_filtered if self._matches_category(a, category)]
+            # Prefer exact category matches first; fall back to tag matches only
+            # when no exact-category attractions exist, so tag-only (e.g. parks
+            # tagged "food") does not crowd out real category results.
+            exact_matches = [a for a in city_filtered if a.get("category", "").lower() == category.lower()]
+            tag_matches = [a for a in city_filtered if a.get("category", "").lower() != category.lower() and self._matches_category(a, category)]
+            if exact_matches:
+                category_filtered = exact_matches
+            else:
+                category_filtered = tag_matches
 
             if not category_filtered:
                 return ToolResult.fail(
@@ -367,39 +344,6 @@ class AttractionsTool(BaseTool):
         )
 
         return ToolResult.ok(output)
-
-
-# Helper functions for backward compatibility
-def _normalize_city(city: str) -> str:
-    """Normalize city name to standard Chinese (e.g., 台東 -> 臺東縣)."""
-    normalized = city.strip()
-    # Handle English names
-    if normalized in CITY_NAME_MAP:
-        return CITY_NAME_MAP[normalized]
-    # Handle 台/臺 variants
-    normalized = normalized.replace("台", "臺")
-    if normalized in CITY_NAME_MAP:
-        return CITY_NAME_MAP[normalized]
-    # Already standard?
-    if normalized in SUPPORTED_CITIES:
-        return normalized
-    # Try partial match
-    for standard in SUPPORTED_CITIES:
-        if normalized in standard or standard in normalized:
-            return standard
-    return normalized
-
-
-def _matches_city(attraction: Dict[str, Any], city: str) -> bool:
-    """Check if attraction matches the given city."""
-    tool = AttractionsTool()
-    return tool._matches_city(attraction, city)
-
-
-def _matches_category(attraction: Dict[str, Any], category: str) -> bool:
-    """Check if attraction matches the given category."""
-    tool = AttractionsTool()
-    return tool._matches_category(attraction, category)
 
 
 # Backward compatibility function

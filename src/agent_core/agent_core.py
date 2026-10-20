@@ -5,7 +5,7 @@ import json
 import time
 from typing import List, Dict, Any, Optional, Literal
 
-from src.agent_core.llm_client import LLMClient, ModelExhaustedError
+from src.llm.types import ModelExhaustedError
 from src.agent_core.tool_executor import ToolExecutor
 from src.agent_core.message_formatter import MessageFormatter
 from src.state import AgentState, initialize_state
@@ -126,10 +126,6 @@ class AgentCore:
         self.tools = list(registry._tools.values())
         self._tool_map = {tool.name: tool for tool in registry._tools.values()}
 
-        # Safety pipeline
-        from src.safety import create_guardrails_pipeline
-        self.safety_pipeline = create_guardrails_pipeline()
-
         # Components
         from src.agent_core.tool_executor import ToolExecutor
         from src.tools import get_tool_registry
@@ -211,6 +207,58 @@ class AgentCore:
                 return city
         return None
 
+    def _infer_category_from_query(self, query: str) -> Optional[str]:
+        """Infer attraction category from natural language query.
+
+        Maps accommodation/sleep-related queries to category=accommodation so
+        that search_attractions returns relevant lodging results instead of
+        general sightseeing spots.
+        """
+        q = query.lower()
+
+        # Accommodation / sleep-related (Traditional Chinese + English + Japanese)
+        accommodation_keywords = [
+            "住宿", "飯店", "民宿", "旅館", "露營",
+            "睡覺", "住一晚", "過夜", "歇宿", "住宿處",
+            "睡哪", "住哪", "住的地方", "可以睡", "好睡",
+            "睡的地方", "安頓", "落腳", "棲身",
+            "accommodation", "hotel", "hostel", "sleep", "stay", "overnight",
+            "lodging", "where to stay", "place to sleep",
+            "宿泊", "ホテル", "宿", "宿泊施設",
+        ]
+        for kw in accommodation_keywords:
+            if kw.lower() in q:
+                return "accommodation"
+
+        # Food / dining
+        food_keywords = [
+            "美食", "餐廳", "小吃", "宵夜", "好吃", "吃", "夜市",
+            "food", "restaurant", "dining", "eat", "meal",
+            "グルメ", "レストラン", "食べる",
+        ]
+        for kw in food_keywords:
+            if kw.lower() in q:
+                return "food"
+
+        # Activity
+        activity_keywords = [
+            "活動", "activity", "アクティビティ", "体験",
+        ]
+        for kw in activity_keywords:
+            if kw.lower() in q:
+                return "activity"
+
+        # Nature
+        nature_keywords = [
+            "自然", "森林", "nature", "森林浴",
+        ]
+        for kw in nature_keywords:
+            if kw.lower() in q:
+                return "nature"
+
+        # Sightseeing (default for general attraction queries)
+        return None
+
     def _build_tool_instructions(self) -> str:
         """Build tool usage instructions."""
         tool_descriptions = []
@@ -264,7 +312,8 @@ class AgentCore:
             "messages": state.messages,
             "tool_calls": state.tool_calls,
             "tool_results": state.tool_results,
-            "retry_count": state.retry_count,
+            "tool_loop_count": state.tool_loop_count,
+            "retry_count": state.tool_loop_count,  # backward compat
             "feedback": state.feedback,
             "evaluation": state.evaluation,
             "success": True,
@@ -333,17 +382,14 @@ class AgentCore:
                 if "language" not in args and state.language:
                     args["language"] = state.language
 
-                # Safety check
-                tool_safety = self.safety_pipeline.check_tool_args(name, args)
-                if not tool_safety.passed and tool_safety.action == "block":
-                    result = {
-                        "success": False,
-                        "error_type": "tool_safety_violation",
-                        "message": f"工具參數安全檢查失敗: {'; '.join(v.message for v in tool_safety.violations)}"
-                    }
-                else:
-                    # Execute tool
-                    result = self._execute_tool(name, args)
+                # Infer category for search_attractions when not specified by LLM
+                if name == "search_attractions" and "category" not in args:
+                    inferred = self._infer_category_from_query(state.query)
+                    if inferred:
+                        args["category"] = inferred
+
+                # Execute tool (safety check is done inside ToolExecutor)
+                result = self._execute_tool(name, args)
 
                 # Record tool call/result in state
                 state.add_tool_call(name, args, tool_call_id)
@@ -352,9 +398,78 @@ class AgentCore:
 
                 tool_call_count += 1
 
-            state.increment_retry()
+            state.increment_tool_loop()
+
+        # --- Fallback: if we exhausted tool calls without a final answer,
+        # produce a best-effort answer from the tool results we already have
+        # instead of returning an empty response. ---
+        if not state.answer:
+            state.answer = self._build_fallback_answer(state)
+            state.add_message("assistant", state.answer)
 
         return state
+
+    def _build_fallback_answer(self, state) -> str:
+        """Build a best-effort answer from accumulated tool results when
+        the agent exhausted its tool-call budget without producing a final
+        answer. Never returns an empty string."""
+        parts = []
+
+        # Weather info
+        if state.has_called_tool("get_weather"):
+            wd = state.get_latest_tool_result("get_weather")
+            if wd and wd.get("success"):
+                city = wd.get("city", "")
+                temp = wd.get("temperature")
+                weather = wd.get("weather_description") or wd.get("weather")
+                precip = wd.get("precipitation_probability")
+                parts.append(
+                    f"{city}目前天氣：{weather}，溫度 {temp}°C"
+                    + (f"，降雨機率 {precip}%" if precip is not None else "")
+                )
+
+        # Attraction info
+        if state.has_called_tool("search_attractions"):
+            ad = state.get_latest_tool_result("search_attractions")
+            if ad and ad.get("success"):
+                results = ad.get("results", [])
+                city = ad.get("city", "")
+                category = ad.get("category", "")
+                if results:
+                    lines = [f"{city} {category} 相關地點："]
+                    for r in results[:5]:
+                        name = r.get("name", "未知")
+                        dist = r.get("district", "")
+                        cat = r.get("category", "")
+                        line = f"- {name}"
+                        if dist:
+                            line += f"（{dist}）"
+                        if cat:
+                            line += f" [{cat}]"
+                        lines.append(line)
+                    parts.append("\n".join(lines))
+                else:
+                    parts.append(f"{city} 目前沒有找到符合「{category}」的地點。")
+
+        # Knowledge base info
+        if state.has_called_tool("search_knowledge"):
+            kd = state.get_latest_tool_result("search_knowledge")
+            if kd and kd.get("success"):
+                results = kd.get("results", [])
+                if results:
+                    lines = ["相關資訊："]
+                    for r in results[:3]:
+                        text = (r.get("text") or "").strip()
+                        meta = r.get("meta", {}) or {}
+                        name = meta.get("name") or "未知"
+                        if text:
+                            lines.append(f"- {name}: {text[:120]}")
+                    parts.append("\n".join(lines))
+
+        if not parts:
+            return "抱歉，我目前沒有足夠的資訊來回答您的問題。請嘗試換個方式詢問，或提供更詳細的地點與需求。"
+
+        return "\n\n".join(parts)
 
     def _prepare_messages(self, state):
         """Convert state messages to OpenAI format with dynamic system prompt."""
@@ -374,8 +489,7 @@ class AgentCore:
 
     def _call_llm(self, messages, tools):
         from src.observability import trace_llm_call, get_logger
-        from src.agent_core.llm_client import ModelExhaustedError
-        from src.llm.types import LLMMessage, LLMTool
+        from src.llm.types import LLMMessage, LLMTool, ModelExhaustedError
 
         logger = get_logger(__name__)
 
@@ -475,10 +589,6 @@ class AgentCore:
 
     def _execute_tool(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         return self._tool_executor.execute(name, args)
-
-    def _get_safety_pipeline(self):
-        from src.safety import get_guardrails_pipeline
-        return get_guardrails_pipeline()
 
 
 # Backward compatibility

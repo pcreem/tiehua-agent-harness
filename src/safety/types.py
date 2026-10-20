@@ -12,6 +12,8 @@ class SafetyViolationType(str, Enum):
     TOXIC_CONTENT = "toxic_content"
     TOOL_VIOLATION = "tool_violation"
     SENSITIVE_TOPIC = "sensitive_topic"
+    BIAS_DETECTED = "bias_detected"
+    HALLUCINATION = "hallucination"
 
 
 class SafetyAction(str, Enum):

@@ -83,14 +83,18 @@ class KiloClient(LLMClient):
         for model in models_to_try:
             client = self._get_client_for_model(model)
             try:
-                response = client.chat.completions.create(
-                    model=model,
-                    messages=openai_messages,
-                    tools=openai_tools,
-                    tool_choice=tool_choice,
-                    temperature=temperature,
-                    max_tokens=max_tokens or self.config.max_tokens,
-                )
+                # Only include tools parameter when we have tools
+                kwargs = {
+                    "model": model,
+                    "messages": openai_messages,
+                    "temperature": temperature,
+                    "max_tokens": max_tokens or self.config.max_tokens,
+                }
+                if openai_tools:
+                    kwargs["tools"] = openai_tools
+                    kwargs["tool_choice"] = tool_choice
+                
+                response = client.chat.completions.create(**kwargs)
 
                 if not response.choices or not response.choices[0].message:
                     raise RuntimeError(f"LLM 回傳異常 (無 choices 或 message): {response}")

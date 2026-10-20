@@ -234,6 +234,16 @@ async def stream_query(request: QueryRequest) -> StreamingResponse:
     if not request.use_langgraph:
         raise HTTPException(status_code=400, detail="Streaming only available with LangGraph")
 
+    # Input safety check before passing to LangGraph
+    from src.safety import get_guardrails_pipeline
+    safety_pipeline = get_guardrails_pipeline()
+    safety_result = safety_pipeline.check_input(request.query)
+    if not safety_result.passed and safety_result.action == "block":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Input blocked by safety policy: {'; '.join(v.message for v in safety_result.violations)}"
+        )
+
     async def generate() -> AsyncGenerator[str, None]:
         events: "queue.Queue" = queue.Queue()
         sentinel = object()

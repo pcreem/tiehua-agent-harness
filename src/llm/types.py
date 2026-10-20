@@ -5,6 +5,13 @@ from typing import Any, Dict, List, Optional
 from abc import ABC, abstractmethod
 
 
+class ModelExhaustedError(Exception):
+    """Raised when all models in the fallback chain have been exhausted."""
+    def __init__(self, tried_models: List[str]):
+        self.tried_models = tried_models
+        super().__init__(f"All models exhausted: {tried_models}")
+
+
 @dataclass
 class LLMResponse:
     """Standardized LLM response."""

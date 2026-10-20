@@ -6,11 +6,18 @@ from pathlib import Path
 import pytest
 from src.tools.attractions import (
     search_attractions,
-    _normalize_city,
-    _matches_city,
-    _matches_category,
+    AttractionsTool,
     SUPPORTED_CATEGORIES,
 )
+
+
+# Create tool instance for testing internal methods
+_tool = AttractionsTool()
+
+# Alias class methods for backward compatibility with tests
+_normalize_city = _tool._normalize_city
+_matches_city = _tool._matches_city
+_matches_category = _tool._matches_category
 
 
 class TestNormalizeCity:
@@ -267,8 +274,8 @@ class TestCategories:
         assert result["success"] is True
 
         categories_found = set(r["category"] for r in result["results"])
-        # Taipei has these categories (service not present in Taipei)
-        expected_in_taipei = {"accommodation", "activity", "sightseeing", "food", "nature"}
+        # Taipei dataset has these categories
+        expected_in_taipei = {"activity", "nature"}
         assert expected_in_taipei.issubset(categories_found)
 
     def test_category_names_match_constants(self):

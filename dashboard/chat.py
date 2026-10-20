@@ -576,14 +576,20 @@ def format_result_for_display(result_dict: Dict) -> str:
         category = result_dict.get("category", "all")
         lines = [f"找到 {count} 個 {category} 景點:"]
         for i, r in enumerate(result_dict["results"][:5], 1):
-            name = r.get("name", "未知")
-            dist = r.get("district", "")
-            cat = r.get("category", "")
+            # RAG search results use "meta" for name; direct tool results use top-level fields
+            meta = r.get("meta", {}) or {}
+            name = r.get("name") or meta.get("name", "未知")
+            dist = r.get("district") or meta.get("district", "")
+            cat = r.get("category") or meta.get("category", "")
             info = f"{i}. {name}"
             if dist:
                 info += f" ({dist})"
             if cat:
                 info += f" [{cat}]"
+            # RAG results carry a text snippet; show it when available
+            text = (r.get("text") or "").strip()
+            if text:
+                info += f" — {text[:100]}"
             lines.append(info)
         if count > 5:
             lines.append(f"... 還有 {count - 5} 個")
@@ -621,8 +627,8 @@ def mask_sensitive_data(data: Any) -> Any:
 # === Main App ===
 
 def main():
-    st.title("🏮 Taiwan Tourism Agent - Chat")
-    st.caption("台灣觀光代理人 • 多語言支援 (zh-TW / en / ja) • 工具增強 RAG")
+    st.title("Taiwan Tourism Agent - Chat")
+    st.caption("Taiwan tourism (sightseeing / nature / activity) • multilingual (zh-TW / en / ja)")
     
     init_session_state()
     render_sidebar()

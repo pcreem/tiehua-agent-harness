@@ -11,6 +11,7 @@ from .base import (
 )
 from .weather import WeatherTool, WeatherInput, WeatherOutput, get_weather
 from .attractions import AttractionsTool, AttractionSearchInput, AttractionSearchOutput, search_attractions
+from .rag_search import RAGSearchTool, RAGSearchInput, RAGSearchOutput, search_knowledge
 
 
 def register_default_tools() -> ToolRegistry:
@@ -19,7 +20,7 @@ def register_default_tools() -> ToolRegistry:
     Idempotent: safe to call multiple times.
     """
     registry = get_tool_registry()
-    defaults = [WeatherTool(), AttractionsTool()]
+    defaults = [WeatherTool(), AttractionsTool(), RAGSearchTool()]
     for tool in defaults:
         if tool.name not in registry._tools:
             registry.register(tool)
@@ -45,5 +46,8 @@ __all__ = [
     "AttractionsTool",
     "AttractionSearchInput",
     "AttractionSearchOutput",
-    "search_attractions",
+    "RAGSearchTool",
+    "RAGSearchInput",
+    "RAGSearchOutput",
+    "search_knowledge",
 ]

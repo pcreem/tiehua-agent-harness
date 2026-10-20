@@ -2,6 +2,39 @@
 
 Composes prompt modules based on AgentState (language, role, attempt, etc.).
 Implements Prompt Composition over Monolithic Prompt architecture.
+
+=== Design Rationale ===
+
+Why modular prompts instead of a single system prompt?
+
+1. **Separation of Concerns**: Role (persona), Style (language/tone), Format (output structure),
+   and Safety (guardrails) change independently. A single prompt conflates these.
+
+2. **Combinatorial Explosion Avoidance**: With 3 roles × 3 languages × 3 formats × 1 safety =
+   27 combinations. Maintaining 27 monolithic prompts is infeasible. Modular = 3+3+3+1 = 10 files.
+
+3. **Runtime Flexibility**: Role/language/format can be selected per-request via state.metadata
+   without code changes. Example: same agent serves zh-TW tourists (local_guide) and en
+   business travelers (professional_cs) with different output formats.
+
+4. **Traceability**: Each module has a content hash recorded in state.metadata["prompt_version"].
+   Enables exact reproduction of any agent run's prompt for debugging/eval.
+
+5. **Hot Reload**: Cache can be cleared at runtime (clear_cache()) for prompt iteration
+   without restarting the service.
+
+6. **Testing**: Individual modules can be unit tested. Composed prompt can be inspected
+   via get_prompt_preview().
+
+=== When to Simplify ===
+
+If you have only 1 role, 1 language, 1 format, and no plans to extend:
+- Delete this module
+- Use a single prompts/system.md with {city} placeholder
+- AgentCore._build_system_prompt() reads and formats it directly
+
+Current status: 1 role (local_guide), 3 languages, 1 format, 1 safety. Modular is justified
+for language support and future role/format expansion.
 """
 
 import hashlib
@@ -13,7 +46,10 @@ from src.state import AgentState
 
 
 class PromptManager:
-    """Manages and composes modular prompt templates."""
+    """Manages and composes modular prompt templates.
+
+    See module docstring for design rationale.
+    """
 
     def __init__(self, prompts_dir: Optional[Path] = None):
         self.prompts_dir = prompts_dir or Path(__file__).resolve().parent.parent.parent / "prompts"

@@ -4,56 +4,46 @@ import json
 from unittest.mock import patch, MagicMock, PropertyMock
 import pytest
 from src.agent_core import Agent, TOOLS, SYSTEM_PROMPT
+from src.llm.types import LLMResponse, LLMMessage, LLMTool
 
 
-class MockToolCall:
-    def __init__(self, call_id, name, arguments):
-        self.id = call_id
-        self.type = "function"
-        self.function = MagicMock()
-        self.function.name = name
-        self.function.arguments = json.dumps(arguments)
+def create_mock_llm_response(content=None, tool_calls=None):
+    """Create a mock LLMResponse compatible with the new LLM client."""
+    return LLMResponse(
+        content=content,
+        tool_calls=tool_calls or [],
+        finish_reason="tool_calls" if tool_calls else "stop",
+        model="mock-model",
+    )
 
 
-class MockMessage:
-    def __init__(self, content=None, tool_calls=None):
-        self.content = content
-        self.tool_calls = tool_calls or []
+def create_mock_tool_call(call_id, name, arguments):
+    """Create a mock tool call dict."""
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {
+            "name": name,
+            "arguments": json.dumps(arguments)
+        }
+    }
 
 
-class MockChoice:
-    def __init__(self, message):
-        self.message = message
-
-
-class MockChatCompletion:
-    def __init__(self, choices, usage=None):
-        self.choices = choices
-        self.usage = usage or MagicMock()
-        self.usage.prompt_tokens = getattr(usage, 'prompt_tokens', 0) if usage else 0
-        self.usage.completion_tokens = getattr(usage, 'completion_tokens', 0) if usage else 0
-        self.usage.total_tokens = getattr(usage, 'total_tokens', 0) if usage else 0
-
-
-def create_mock_client(responses):
-    """Create a properly structured mock OpenAI client"""
+def create_mock_kilo_client(responses):
+    """Create a mock KiloClient for testing."""
     mock_client = MagicMock()
-    mock_chat = MagicMock()
-    mock_completions = MagicMock()
+    mock_client.get_model_name.return_value = "mock-model"
     
     call_count = [0]
     
-    def side_effect(*args, **kwargs):
+    def mock_complete(messages, tools=None, temperature=0.3, max_tokens=None, tool_choice="auto"):
         call_count[0] += 1
         print(f"DEBUG: LLM call #{call_count[0]}")
         if call_count[0] <= len(responses):
             return responses[call_count[0] - 1]
-        # If more calls than responses, return last response
         return responses[-1]
     
-    mock_completions.create.side_effect = side_effect
-    mock_chat.completions = mock_completions
-    mock_client.chat = mock_chat
+    mock_client.complete.side_effect = mock_complete
     return mock_client
 
 
@@ -123,15 +113,13 @@ class TestAgentRun:
 
     def test_simple_query_no_tools(self):
         """Test query that doesn't need tools"""
-        mock_msg = MockMessage(content="您好！我是台灣觀光代理人。有什麼可以幫您？")
-        mock_choice = MockChoice(mock_msg)
-        mock_response = MockChatCompletion([mock_choice])
+        responses = [
+            create_mock_llm_response(content="您好！我是台灣觀光代理人。有什麼可以幫您？")
+        ]
+        mock_client = create_mock_kilo_client(responses)
 
-        mock_client = create_mock_client([mock_response])
-
-        with patch("src.agent_core.llm_client.OpenAI", return_value=mock_client):
-            agent = Agent(api_key="test-key")
-            result = agent.run("你好")
+        agent = Agent(api_key="test-key", llm_client=mock_client)
+        result = agent.run("你好")
 
         assert result["success"] is True
         assert "您好" in result["final_answer"]
@@ -141,22 +129,16 @@ class TestAgentRun:
     def test_single_tool_call_weather(self):
         """Test single get_weather tool call"""
         # First LLM call: decides to call get_weather
-        tool_call = MockToolCall("call_1", "get_weather", {"city": "Taitung"})
-        mock_msg1 = MockMessage(content="我來查詢台東天氣", tool_calls=[tool_call])
-        mock_choice1 = MockChoice(mock_msg1)
-        mock_response1 = MockChatCompletion([mock_choice1])
+        tool_call = create_mock_tool_call("call_1", "get_weather", {"city": "Taitung"})
+        responses = [
+            create_mock_llm_response(content="我來查詢台東天氣", tool_calls=[tool_call]),
+            create_mock_llm_response(content="台東今天多雲，溫度 28°C，降雨機率 20%。"),
+        ]
+        mock_client = create_mock_kilo_client(responses)
 
-        # Second LLM call: returns final answer
-        mock_msg2 = MockMessage(content="台東今天多雲，溫度 28°C，降雨機率 20%。")
-        mock_choice2 = MockChoice(mock_msg2)
-        mock_response2 = MockChatCompletion([mock_choice2])
-
-        mock_client = create_mock_client([mock_response1, mock_response2])
-
-        with patch("src.agent_core.llm_client.OpenAI", return_value=mock_client):
-            agent = Agent(api_key="test-key")
-            with patch.object(agent, '_execute_tool', return_value={"success": True, "city": "Taitung", "temperature": 28, "weather": "多雲", "precipitation_probability": 20}):
-                result = agent.run("台東今天天氣如何？")
+        agent = Agent(api_key="test-key", llm_client=mock_client)
+        with patch.object(agent, '_execute_tool', return_value={"success": True, "city": "Taitung", "temperature": 28, "weather": "多雲", "precipitation_probability": 20}):
+            result = agent.run("台東今天天氣如何？")
 
         assert result["success"] is True
         assert len(result["tool_calls"]) == 1
@@ -167,21 +149,16 @@ class TestAgentRun:
 
     def test_single_tool_call_attractions(self):
         """Test single search_attractions tool call"""
-        tool_call = MockToolCall("call_1", "search_attractions", {"city": "Taitung", "category": "accommodation"})
-        mock_msg1 = MockMessage(content="我來找台東住宿", tool_calls=[tool_call])
-        mock_choice1 = MockChoice(mock_msg1)
-        mock_response1 = MockChatCompletion([mock_choice1])
+        tool_call = create_mock_tool_call("call_1", "search_attractions", {"city": "Taitung", "category": "accommodation"})
+        responses = [
+            create_mock_llm_response(content="我來找台東住宿", tool_calls=[tool_call]),
+            create_mock_llm_response(content="台東有 56 間住宿，推薦蘭舍民宿、背包倉庫肆零居..."),
+        ]
+        mock_client = create_mock_kilo_client(responses)
 
-        mock_msg2 = MockMessage(content="台東有 56 間住宿，推薦蘭舍民宿、背包倉庫肆零居...")
-        mock_choice2 = MockChoice(mock_msg2)
-        mock_response2 = MockChatCompletion([mock_choice2])
-
-        mock_client = create_mock_client([mock_response1, mock_response2])
-
-        with patch("src.agent_core.llm_client.OpenAI", return_value=mock_client):
-            agent = Agent(api_key="test-key")
-            with patch.object(agent, '_execute_tool', return_value={"success": True, "count": 56, "results": [{"name": "蘭舍民宿"}]}):
-                result = agent.run("台東有什麼住宿推薦？")
+        agent = Agent(api_key="test-key", llm_client=mock_client)
+        with patch.object(agent, '_execute_tool', return_value={"success": True, "count": 56, "results": [{"name": "蘭舍民宿"}]}):
+            result = agent.run("台東有什麼住宿推薦？")
 
         assert result["success"] is True
         assert len(result["tool_calls"]) == 1
@@ -192,28 +169,23 @@ class TestAgentRun:
     def test_two_tool_calls_weather_then_attractions(self):
         """Test sequential tool calls: weather then attractions"""
         # Call 1: get_weather
-        tc1 = MockToolCall("call_1", "get_weather", {"city": "Taitung"})
-        msg1 = MockMessage(content="先查天氣", tool_calls=[tc1])
-        resp1 = MockChatCompletion([MockChoice(msg1)])
-
+        tc1 = create_mock_tool_call("call_1", "get_weather", {"city": "Taitung"})
         # Call 2: search_attractions (after seeing weather)
-        tc2 = MockToolCall("call_2", "search_attractions", {"city": "Taitung", "category": "accommodation"})
-        msg2 = MockMessage(content="根據天氣找住宿", tool_calls=[tc2])
-        resp2 = MockChatCompletion([MockChoice(msg2)])
+        tc2 = create_mock_tool_call("call_2", "search_attractions", {"city": "Taitung", "category": "accommodation"})
+        
+        responses = [
+            create_mock_llm_response(content="先查天氣", tool_calls=[tc1]),
+            create_mock_llm_response(content="根據天氣找住宿", tool_calls=[tc2]),
+            create_mock_llm_response(content="台東今天多雲，適合住宿。推薦 56 間住宿..."),
+        ]
+        mock_client = create_mock_kilo_client(responses)
 
-        # Call 3: final answer
-        msg3 = MockMessage(content="台東今天多雲，適合住宿。推薦 56 間住宿...")
-        resp3 = MockChatCompletion([MockChoice(msg3)])
-
-        mock_client = create_mock_client([resp1, resp2, resp3])
-
-        with patch("src.agent_core.llm_client.OpenAI", return_value=mock_client):
-            agent = Agent(api_key="test-key")
-            with patch.object(agent, '_execute_tool', side_effect=[
-                {"success": True, "city": "Taitung", "temperature": 25, "weather": "多雲"},
-                {"success": True, "count": 56, "results": [{"name": "蘭舍民宿"}]}
-            ]):
-                result = agent.run("台東今天會下雨嗎？下雨適合去哪裡住宿？")
+        agent = Agent(api_key="test-key", llm_client=mock_client)
+        with patch.object(agent, '_execute_tool', side_effect=[
+            {"success": True, "city": "Taitung", "temperature": 25, "weather": "多雲"},
+            {"success": True, "count": 56, "results": [{"name": "蘭舍民宿"}]}
+        ]):
+            result = agent.run("台東今天會下雨嗎？下雨適合去哪裡住宿？")
 
         assert result["success"] is True
         assert len(result["tool_calls"]) == 2
@@ -222,19 +194,16 @@ class TestAgentRun:
 
     def test_tool_result_passed_to_llm(self):
         """Test that tool results are passed back to LLM"""
-        tool_call = MockToolCall("call_1", "get_weather", {"city": "Taitung"})
-        msg1 = MockMessage(content="查天氣", tool_calls=[tool_call])
-        resp1 = MockChatCompletion([MockChoice(msg1)])
+        tool_call = create_mock_tool_call("call_1", "get_weather", {"city": "Taitung"})
+        responses = [
+            create_mock_llm_response(content="查天氣", tool_calls=[tool_call]),
+            create_mock_llm_response(content="最終回答"),
+        ]
+        mock_client = create_mock_kilo_client(responses)
 
-        msg2 = MockMessage(content="最終回答")
-        resp2 = MockChatCompletion([MockChoice(msg2)])
-
-        mock_client = create_mock_client([resp1, resp2])
-
-        with patch("src.agent_core.llm_client.OpenAI", return_value=mock_client):
-            agent = Agent(api_key="test-key")
-            with patch.object(agent, '_execute_tool', return_value={"success": True, "city": "Taitung", "temperature": 25}):
-                result = agent.run("台東天氣")
+        agent = Agent(api_key="test-key", llm_client=mock_client)
+        with patch.object(agent, '_execute_tool', return_value={"success": True, "city": "Taitung", "temperature": 25}):
+            result = agent.run("台東天氣")
 
             # Verify tool was called and result passed back
             assert len(result["tool_calls"]) == 1
@@ -246,19 +215,16 @@ class TestAgentRun:
         # Create 3 tool call responses (within limit)
         responses = []
         for i in range(3):
-            tc = MockToolCall(f"call_{i}", "get_weather", {"city": "Taitung"})
-            msg = MockMessage(content=f"呼叫 {i}", tool_calls=[tc])
-            responses.append(MockChatCompletion([MockChoice(msg)]))
+            tc = create_mock_tool_call(f"call_{i}", "get_weather", {"city": "Taitung"})
+            responses.append(create_mock_llm_response(content=f"呼叫 {i}", tool_calls=[tc]))
         # Final answer
-        responses.append(MockChatCompletion([MockChoice(MockMessage(content="完成"))]))
+        responses.append(create_mock_llm_response(content="完成"))
+        mock_client = create_mock_kilo_client(responses)
 
-        mock_client = create_mock_client(responses)
-
-        with patch("src.agent_core.llm_client.OpenAI", return_value=mock_client):
-            agent = Agent(api_key="test-key", max_tool_calls=3)
-            # Mock tool execution to avoid real API calls
-            with patch.object(agent, '_execute_tool', return_value={"success": True, "city": "Taitung", "temperature": 25}):
-                result = agent.run("測試限制")
+        agent = Agent(api_key="test-key", max_tool_calls=3, llm_client=mock_client)
+        # Mock tool execution to avoid real API calls
+        with patch.object(agent, '_execute_tool', return_value={"success": True, "city": "Taitung", "temperature": 25}):
+            result = agent.run("測試限制")
 
         # Should stop at max_tool_calls (3)
         assert len(result["tool_calls"]) == 3
@@ -266,18 +232,15 @@ class TestAgentRun:
     def test_unknown_tool_error_handling(self):
         """Test handling of unknown tool"""
         # Mock LLM to call unknown tool
-        tool_call = MockToolCall("call_1", "unknown_tool", {})
-        msg1 = MockMessage(content="試試未知工具", tool_calls=[tool_call])
-        resp1 = MockChatCompletion([MockChoice(msg1)])
+        tool_call = create_mock_tool_call("call_1", "unknown_tool", {})
+        responses = [
+            create_mock_llm_response(content="試試未知工具", tool_calls=[tool_call]),
+            create_mock_llm_response(content="該工具不存在"),
+        ]
+        mock_client = create_mock_kilo_client(responses)
 
-        msg2 = MockMessage(content="該工具不存在")
-        resp2 = MockChatCompletion([MockChoice(msg2)])
-
-        mock_client = create_mock_client([resp1, resp2])
-
-        with patch("src.agent_core.llm_client.OpenAI", return_value=mock_client):
-            agent = Agent(api_key="test-key")
-            result = agent.run("測試")
+        agent = Agent(api_key="test-key", llm_client=mock_client)
+        result = agent.run("測試")
 
         # Tool result should contain error
         assert len(result["tool_results"]) == 1
@@ -290,31 +253,29 @@ class TestAgentState:
 
     def test_state_reset_on_new_run(self):
         """Test state is reset between runs"""
-        mock_msg = MockMessage(content="回答")
-        mock_response = MockChatCompletion([MockChoice(mock_msg)])
-        # Need 2 responses (one for each run)
-        mock_client = create_mock_client([mock_response, mock_response])
+        responses = [
+            create_mock_llm_response(content="回答"),
+            create_mock_llm_response(content="回答"),
+        ]
+        mock_client = create_mock_kilo_client(responses)
 
-        with patch("src.agent_core.llm_client.OpenAI", return_value=mock_client):
-            agent = Agent(api_key="test-key")
-            result1 = agent.run("第一次")
-            first_calls = len(result1["tool_calls"])
-            result2 = agent.run("第二次")
-            second_calls = len(result2["tool_calls"])
+        agent = Agent(api_key="test-key", llm_client=mock_client)
+        result1 = agent.run("第一次")
+        first_calls = len(result1["tool_calls"])
+        result2 = agent.run("第二次")
+        second_calls = len(result2["tool_calls"])
 
-            # State should be independent
-            assert first_calls == 0
-            assert second_calls == 0
+        # State should be independent
+        assert first_calls == 0
+        assert second_calls == 0
 
     def test_returned_state_contains_all_fields(self):
         """Test returned state has all required fields"""
-        mock_msg = MockMessage(content="測試回答")
-        mock_response = MockChatCompletion([MockChoice(mock_msg)])
-        mock_client = create_mock_client([mock_response])
+        responses = [create_mock_llm_response(content="測試回答")]
+        mock_client = create_mock_kilo_client(responses)
 
-        with patch("src.agent_core.llm_client.OpenAI", return_value=mock_client):
-            agent = Agent(api_key="test-key")
-            result = agent.run("測試查詢")
+        agent = Agent(api_key="test-key", llm_client=mock_client)
+        result = agent.run("測試查詢")
 
         required_fields = {"query", "final_answer", "messages", "tool_calls", "tool_results", "success"}
         assert required_fields.issubset(result.keys())
@@ -365,34 +326,30 @@ class TestToolCallTracking:
 
     def test_tool_call_id_tracking(self):
         """Tool call IDs should be tracked correctly"""
-        tc = MockToolCall("unique_id_123", "get_weather", {"city": "Taitung"})
-        msg1 = MockMessage(content="呼叫", tool_calls=[tc])
-        resp1 = MockChatCompletion([MockChoice(msg1)])
+        tool_call = create_mock_tool_call("unique_id_123", "get_weather", {"city": "Taitung"})
+        responses = [
+            create_mock_llm_response(content="呼叫", tool_calls=[tool_call]),
+            create_mock_llm_response(content="完成"),
+        ]
+        mock_client = create_mock_kilo_client(responses)
 
-        msg2 = MockMessage(content="完成")
-        resp2 = MockChatCompletion([MockChoice(msg2)])
-
-        mock_client = create_mock_client([resp1, resp2])
-
-        with patch("src.agent_core.llm_client.OpenAI", return_value=mock_client):
-            agent = Agent(api_key="test-key")
-            result = agent.run("測試")
+        agent = Agent(api_key="test-key", llm_client=mock_client)
+        result = agent.run("測試")
 
         assert result["tool_calls"][0]["call_id"] == "unique_id_123"
         assert result["tool_results"][0]["call_id"] == "unique_id_123"
 
     def test_system_prompt_in_messages(self):
         """System prompt should be first in messages"""
-        mock_msg = MockMessage(content="回答")
-        mock_response = MockChatCompletion([MockChoice(mock_msg)])
-        mock_client = create_mock_client([mock_response])
+        responses = [create_mock_llm_response(content="回答")]
+        mock_client = create_mock_kilo_client(responses)
 
-        with patch("src.agent_core.llm_client.OpenAI", return_value=mock_client):
-            agent = Agent(api_key="test-key")
-            agent.run("測試")
+        agent = Agent(api_key="test-key", llm_client=mock_client)
+        agent.run("測試")
 
-            # Check first call had system prompt
-            call_args = mock_client.chat.completions.create.call_args_list[0]
-            messages = call_args[1]["messages"]
-            assert messages[0]["role"] == "system"
-            assert "台灣觀光代理人" in messages[0]["content"]
+        # Check first call had system prompt
+        call_args = mock_client.complete.call_args_list[0]
+        messages = call_args[1]["messages"]
+        # The new client receives LLMMessage objects, check the first one
+        assert messages[0].role == "system"
+        assert "台灣觀光代理人" in messages[0].content

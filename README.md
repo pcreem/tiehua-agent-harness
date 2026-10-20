@@ -68,43 +68,13 @@ search_attractions(city, category)
 
 ### Tourism
 
-從結構化旅遊資料 / RAG Knowledge Base 搜尋景點。
+從 `data/processed/attractions.json` 結構化資料搜尋景點，支援城市過濾與名稱關鍵字搜尋（例如「台北圖書館」）。RAG 模組（`src/rag/`）目前未整合至主要路徑，僅作為可選模組存在。
 
 ---
 
 ## 📚 RAG
 
-旅遊資料經過：
-
-```text
-Raw Data
- ↓
-Cleaning
- ↓
-Chunking
- ↓
-Embedding
- ↓
-Vector Store
- ↓
-Retrieval
- ↓
-Agent
-```
-
-資料包含：
-
-* 景點
-* 美食
-* 住宿
-* 交通
-* 活動
-* 分類與標籤
-* 資料來源
-
-目的：
-
-> **讓 Agent 的回答建立在可檢索的外部資料上。**
+RAG 模組位於 `src/rag/`（embeddings、vector store、hybrid/rerank），目前**未整合至主要執行路徑**。景點搜尋直接使用結構化 JSON 資料集；RAG 僅作為可選功能保留。
 
 ---
 
@@ -209,10 +179,9 @@ tiehua-agent-harness/
 ├── requirements.txt
 │
 ├── src/
-│   ├── agent.py
 │   ├── agent_core/
 │   ├── tools/
-│   ├── rag/
+│   ├── rag/          # 可選模組，目前未整合
 │   ├── evaluation/
 │   ├── harness/
 │   ├── safety/
@@ -235,16 +204,33 @@ Python
 Kilo AI
 Function Calling
 Open-Meteo
-RAG
-Chroma
+RAG (optional)
+Chroma (optional)
 LangGraph
 pytest
-LLM-as-a-Judge
+LLM-as-a-Judge (optional)
 ```
 
 ---
 
-## 💡 Core Principle
+## ✅ Current Implementation Status
+
+**Implemented**
+- Harness Engineering (LangGraph + retry/fallback/feedback)
+- Function Calling (weather, attractions)
+- Intent routing
+- Safety pipeline (input/output checks)
+- Deterministic evaluation + optional LLM Judge
+- Dashboard (overview, quality/safety, history, settings)
+- Daily data update script (`scripts/update_data.py`)
+- Structured data (attractions, events, restaurants)
+
+**Not Yet Implemented**
+- RAG (vector retrieval) integration
+- Full safety audit (hallucination detection, sensitive query handling)
+- Automation workflows (content review, quality reports)
+- Technical docs & prompt templates
+- Multilingual NLP (beyond UI language)
 
 傳統 Prompt Engineering：
 
