@@ -128,8 +128,6 @@ class AgentCore:
 
         # Components
         from src.agent_core.tool_executor import ToolExecutor
-        from src.tools import get_tool_registry
-        registry = get_tool_registry()
         self._tool_executor = ToolExecutor(
             tools=list(registry._tools.values()),
             max_tool_calls=max_tool_calls
@@ -182,6 +180,15 @@ class AgentCore:
         # Append tool usage instructions (dynamic based on available tools)
         tool_instructions = self._build_tool_instructions()
         system_prompt += f"\n\n{tool_instructions}"
+
+        # Inject retry prompt if this is a retry attempt with feedback
+        if state.attempt > 0 and state.feedback:
+            # Convert feedback list to error dict format for compose_retry_prompt
+            errors = [{"error_type": fb.get("code", "EVALUATION_FAILURE").lower().replace("_", " ")}
+                      for fb in state.feedback if isinstance(fb, dict)]
+            if errors:
+                retry_prompt = self.prompt_manager.compose_retry_prompt(state, errors)
+                system_prompt += f"\n\n{retry_prompt}"
 
         return system_prompt
 

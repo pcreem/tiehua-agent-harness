@@ -13,10 +13,9 @@ class ToolExecutor:
     """Executes tools with safety checks and observability."""
 
     def __init__(self, tools: list, max_tool_calls: int = 5):
-        self.tools = {tool.name: tool for tool in tools}
+        self._tool_map = {tool.name: tool for tool in tools}
         self.max_tool_calls = max_tool_calls
         self._safety_pipeline = None  # Lazy init
-        self._tool_map = {tool.name: tool for tool in tools}
 
     def _get_safety_pipeline(self):
         if not hasattr(self, '_safety_pipeline') or self._safety_pipeline is None:

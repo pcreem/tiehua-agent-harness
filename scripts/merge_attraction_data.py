@@ -7,6 +7,7 @@ Updated: 2026-10-03
 """
 
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 from dataclasses import dataclass, asdict
@@ -67,6 +68,37 @@ def map_class_codes(codes: List[int]) -> Dict[str, Any]:
     }
 
 
+def correct_misclassified_food(
+    name: str,
+    primary_category: str,
+    all_categories: List[str],
+) -> tuple[str, List[str]]:
+    """Correct attractions misclassified as 'food' when the name indicates
+    they are actually parks, forests, plazas, trails, or nature areas.
+
+    Upstream 觀光署 data sometimes assigns class code 15 (餐飲/Food) to
+    parks and nature areas. These should be reclassified to 'nature' so
+    food searches do not return non-dining locations.
+    """
+    if primary_category != "food":
+        return primary_category, all_categories
+
+    # Keywords that indicate the item is NOT a food/dining venue
+    nature_keywords = [
+        "公園", "森林", "廣場", "步道", "遊樂區", "遊憩區", "風景區", "濕地",
+        "植物園", "動物園", "農場", "牧場", "溫泉", "海灘", "沙灘", "島嶼",
+        "自行車道", "園區", "樂園", "遊戲場", "滑梯", "綠地", "劇場",
+    ]
+    if any(k in name for k in nature_keywords):
+        # Reclassify to nature; keep food in all_categories as secondary tag
+        corrected = ["nature"]
+        if "food" in all_categories:
+            corrected.append("food")
+        return "nature", corrected
+
+    return primary_category, all_categories
+
+
 def parse_fee_info(fee_info_text: Optional[str]) -> List[Dict[str, Any]]:
     """Parse inline FeeInfo text into structured format."""
     if not fee_info_text:
@@ -122,6 +154,7 @@ def build_unified_record(
     attr: Dict[str, Any],
     fee_map: Dict[str, Any],
     st_map: Dict[str, Any],
+    retrieved_at: str = "",
 ) -> Dict[str, Any]:
     """Build unified schema v2 record from merged data."""
 
@@ -132,6 +165,11 @@ def build_unified_record(
     # Class mapping
     class_codes = attr.get("AttractionClasses", [])
     class_info = map_class_codes(class_codes)
+
+    # Correct food->nature misclassifications for park/nature-named items
+    corrected_category, corrected_all_cats = correct_misclassified_food(
+        name, class_info["primary_category"], class_info["all_categories"]
+    )
 
     # Address
     addr = attr.get("PostalAddress", {})
@@ -223,8 +261,8 @@ def build_unified_record(
             "ja": "",  # TODO: merge from Ja version
         },
         "class_names": class_info["class_names"],
-        "category": class_info["primary_category"],
-        "all_categories": class_info["all_categories"],
+        "category": corrected_category,
+        "all_categories": corrected_all_cats,
         "location": {
             "address": {
                 "zh-TW": full_address,
@@ -261,7 +299,7 @@ def build_unified_record(
             "source_url": source_url,
             "provider_id": "A15010000H",
             "license": "政府資料開放授權條款第1版",
-            "retrieved_at": "2026-10-03T04:30:00+08:00",
+            "retrieved_at": retrieved_at,
             "upstream_updated_at": last_updated,
             "collector_version": "v2.0.0",
         },
@@ -305,9 +343,11 @@ def main():
     print(f"  Loaded {len(st_map)} service time records")
 
     print("\nMerging records...")
+    upstream_update_time = list_data.get("UpdateTime") or ""
+    retrieved_at = datetime.now().astimezone().isoformat(timespec="seconds")
     unified = []
     for i, attr in enumerate(attractions):
-        unified.append(build_unified_record(attr, fee_map, st_map))
+        unified.append(build_unified_record(attr, fee_map, st_map, retrieved_at=retrieved_at))
         if (i + 1) % 1000 == 0:
             print(f"  Processed {i + 1}/{len(attractions)}")
 
@@ -347,8 +387,8 @@ def main():
             "source_url": "https://admin.taiwan.net.tw/",
             "provider_id": "A15010000H",
             "license": "政府資料開放授權條款第1版",
-            "retrieved_at": "2026-10-03T04:30:00+08:00",
-            "upstream_update_time": list_data.get("UpdateTime"),
+            "retrieved_at": retrieved_at,
+            "upstream_update_time": upstream_update_time,
             "total_records": len(unified),
             "schema_version": "v2.0.0",
             "language": "Zh_tw",
@@ -358,6 +398,7 @@ def main():
     }
 
     out_path = base / "processed" / "attractions_v2.json"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(output, f, ensure_ascii=False, indent=2)
 
@@ -371,8 +412,8 @@ def main():
         "attractions": []
     }
     for r in unified:
-        # Build tags from all_categories
-        tags = r["all_categories"] + [r["category"]]
+        # Build tags from all_categories (deduplicated; category is already included)
+        tags = list(dict.fromkeys(r["all_categories"]))
         # Family suitability: infer from class_names
         family_suit = "family_friendly" if "activity" in r["all_categories"] or "family" in str(r["class_names"]).lower() else "general"
         # Indoor/outdoor: infer from category

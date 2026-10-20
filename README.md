@@ -11,7 +11,7 @@ Taiwan Tourism Agent Harness 是一個以 **Harness Engineering** 為核心的�
 與一般 Chatbot 不同，本專案讓 Agent 能夠：
 
 * 使用 Tools 執行任務
-* 使用 RAG 取得旅遊知識
+* 使用語意搜尋取得旅遊知識
 * 評估自己的執行結果
 * 根據 Structured Feedback 修正
 * 在限制次數內 Retry
@@ -27,27 +27,27 @@ Taiwan Tourism Agent Harness 是一個以 **Harness Engineering** 為核心的�
 
 ```text
 User
- ↓
+  ↓
 Agent Harness
- ↓
+  ↓
 LLM
- ↓
-Tools / RAG
- ↓
+  ↓
+Tools / Semantic Search
+  ↓
 Result
- ↓
+  ↓
 Evaluator
- ↓
+  ↓
 Structured Feedback
- ↓
+  ↓
 Error Classification
- ↓
+  ↓
 Retry Policy
- ↓
+  ↓
 Updated State
- ↓
+  ↓
 Re-plan / Re-tool / Re-retrieve
- ↓
+  ↓
 Final Answer
 ```
 
@@ -60,6 +60,7 @@ Final Answer
 ```text
 get_weather(city)
 search_attractions(city, category)
+search_knowledge(query)  # 語意搜尋景點知識
 ```
 
 ### Weather
@@ -68,13 +69,13 @@ search_attractions(city, category)
 
 ### Tourism
 
-從 `data/processed/attractions.json` 結構化資料搜尋景點，支援城市過濾與名稱關鍵字搜尋（例如「台北圖書館」）。RAG 模組（`src/rag/`）目前未整合至主要路徑，僅作為可選模組存在。
+從 `data/processed/attractions.json` 結構化資料搜尋景點，支援城市過濾與名稱關鍵字搜尋（例如「台北圖書館」）。
 
 ---
 
-## 📚 RAG
+## 🔍 Semantic Search
 
-RAG 模組位於 `src/rag/`（embeddings、vector store、hybrid/rerank），目前**未整合至主要執行路徑**。景點搜尋直接使用結構化 JSON 資料集；RAG 僅作為可選功能保留。
+語意搜尋工具 `search_knowledge` 預計採用 **Chroma**（開發環境）與 **PGVector**（生產環境）實作 RAG 流程（Ingestion → Chunking → Embedding → Retrieval → Rerank），將於 **P4** 階段規劃與整合。現階段主要以 `search_attractions` 的結構化搜尋為主。
 
 ---
 
@@ -84,21 +85,21 @@ Agent 產生結果後，不直接視為成功。
 
 ```text
 Agent Result
- ↓
+  ↓
 Evaluator
- ↓
+  ↓
 PASS → Final Answer
 
 FAIL
- ↓
+  ↓
 Structured Feedback
- ↓
+  ↓
 Error Classification
- ↓
+  ↓
 Retry Policy
- ↓
+  ↓
 Updated State
- ↓
+  ↓
 Retry
 ```
 
@@ -145,7 +146,7 @@ Retry 不是重新開始，而是：
 * Tool Routing
 * Weather
 * Tourism
-* RAG
+* Semantic Search
 * Groundedness
 * Completeness
 * Safety
@@ -181,7 +182,6 @@ tiehua-agent-harness/
 ├── src/
 │   ├── agent_core/
 │   ├── tools/
-│   ├── rag/          # 可選模組，目前未整合
 │   ├── evaluation/
 │   ├── harness/
 │   ├── safety/
@@ -199,38 +199,57 @@ tiehua-agent-harness/
 
 ## 🛠️ Tech Stack
 
+### Core (In Use)
 ```text
-Python
-Kilo AI
+Python 3.11+
+Kilo AI (kilo-auto/free)
 Function Calling
-Open-Meteo
-RAG (optional)
-Chroma (optional)
-LangGraph
+Open-Meteo API
+Pydantic
 pytest
-LLM-as-a-Judge (optional)
+```
+
+### In Progress / Planned
+```text
+LangGraph        # Harness workflow orchestration (src/harness/graph.py)
+Chroma / PGVector # Vector store for RAG (P4)
+structlog        # Structured logging (P3)
+prometheus-client # Metrics (P3)
+opentelemetry    # Distributed tracing (P3)
+LLM-as-a-Judge   # Quality evaluation (P1)
 ```
 
 ---
 
 ## ✅ Current Implementation Status
 
-**Implemented**
-- Harness Engineering (LangGraph + retry/fallback/feedback)
-- Function Calling (weather, attractions)
-- Intent routing
-- Safety pipeline (input/output checks)
-- Deterministic evaluation + optional LLM Judge
-- Dashboard (overview, quality/safety, history, settings)
-- Daily data update script (`scripts/update_data.py`)
-- Structured data (attractions, events, restaurants)
+**Implemented (Baseline)**
+- Agent core with Function Calling (`weather`, `attractions`)
+- Tool dispatch & structured results
+- AgentState (history, tool calls/results, retry metadata, intent/language)
+- Weather tool (Open-Meteo, geocoding, WMO mapping)
+- Attractions tool (6,176 records, 22 cities, 6 categories, provenance)
+- Deterministic Evaluator v0.2 + evaluator tests
+- Intent classification & language detection
+- Dashboard (chat UI)
+- Data update script (`scripts/update_data.py`)
+- Test suite: **93 tests passing** (agent/weather/attractions/evaluator)
 
-**Not Yet Implemented**
-- RAG (vector retrieval) integration
-- Full safety audit (hallucination detection, sensitive query handling)
-- Automation workflows (content review, quality reports)
-- Technical docs & prompt templates
-- Multilingual NLP (beyond UI language)
+**In Progress (per DEVELOPMENT_GUIDE)**
+- LangGraph harness (`src/harness/graph.py`) — safety routing, retry/feedback loop, human review, fallback
+- Modular prompt system (`src/harness/prompt_manager.py`, `prompts/roles/styles/formats/system`)
+- Error classification / Retry policy / Feedback builder
+- Safety pipeline expansion (input/output/tool guardrails)
+- Observability scaffolding (logging/metrics/tracing)
+
+**Planned (P0–P6)**
+- Full stateful retry closed-loop (P0)
+- Evaluator Registry + Dataset + LLM Judge CI integration (P1)
+- Standardized Tool API (`BaseTool`, `ToolRegistry`, LLM client abstraction) (P2)
+- Structured logging / Prometheus / OpenTelemetry (P3)
+- RAG pipeline with Chroma/PGVector (`search_knowledge`) (P4)
+- Full guardrails & safety audit (P5)
+- Docker/Compose/K8s, health/readiness, secrets/config (P6)
 
 傳統 Prompt Engineering：
 

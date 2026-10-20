@@ -26,7 +26,7 @@ class RAGSearchOutput(BaseModel):
 
 class RAGSearchTool(BaseTool):
     name = "search_knowledge"
-    description = "Semantic search over tourism knowledge base (attractions, events, restaurants)"
+    description = "Semantic search over tourism attractions knowledge base"
     input_schema = RAGSearchInput
     output_schema = RAGSearchOutput
 
@@ -36,27 +36,13 @@ class RAGSearchTool(BaseTool):
 
     def _build_documents(self):
         docs = []
-        # attractions
+        # attractions only (events/restaurants data not available)
         p = PROCESSED_DIR / "attractions.json"
         if p.exists():
             data = json.load(open(p, encoding="utf-8"))
             for a in data.get("attractions", []):
                 text = f"{a.get('name','')} {a.get('city','')} {a.get('district','')} {a.get('category','')} {' '.join(a.get('tags',[]))} {a.get('description','')}"
                 docs.append({"id": f"attr_{a.get('id')}", "text": text, "meta": {"type": "attraction", "name": a.get("name"), "city": a.get("city")}})
-        # events
-        p = PROCESSED_DIR / "events.json"
-        if p.exists():
-            data = json.load(open(p, encoding="utf-8"))
-            for i, e in enumerate(data.get("events", [])):
-                text = f"{e.get('name','')} {e.get('city','')} {e.get('town','')} {e.get('description','')} {' '.join(e.get('tags',[]))}"
-                docs.append({"id": f"event_{i}", "text": text, "meta": {"type": "event", "name": e.get("name"), "city": e.get("city")}})
-        # restaurants
-        p = PROCESSED_DIR / "restaurants.json"
-        if p.exists():
-            data = json.load(open(p, encoding="utf-8"))
-            for i, r in enumerate(data.get("restaurants", [])):
-                text = f"{r.get('name','')} {r.get('city','')} {r.get('town','')} {r.get('address','')} {r.get('description','')}"
-                docs.append({"id": f"rest_{i}", "text": text, "meta": {"type": "restaurant", "name": r.get("name"), "city": r.get("city")}})
         return docs
 
     def _get_collection(self):
@@ -75,8 +61,6 @@ class RAGSearchTool(BaseTool):
                 texts = [d["text"] for d in docs]
                 embs = model.encode(texts).tolist()
                 ids = [d["id"] for d in docs]
-                texts = [d["text"] for d in docs]
-                embs = model.encode(texts).tolist()
                 metas = [d["meta"] for d in docs]
                 batch = 5000
                 for i in range(0, len(docs), batch):

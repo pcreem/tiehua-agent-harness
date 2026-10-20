@@ -242,11 +242,6 @@ class AttractionsTool(BaseTool):
 
         # Derive an optional name keyword from the raw input (e.g. "台北圖書館" -> "圖書館")
         keyword = ""
-        try:
-            for cand in (search_city if False else [],):
-                pass
-        except Exception:
-            pass
         # Remove known city tokens from the raw input to isolate the keyword
         _city_tokens = [search_city, search_city.replace("市", "").replace("縣", "")]
         # also common variants
