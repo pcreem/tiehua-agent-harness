@@ -4,7 +4,7 @@ from typing import Optional, Callable
 import time
 import logging
 
-from src.state import AgentState, initialize_state
+from src.state import AgentState
 from src.harness.graph import HarnessGraphRunner
 from src.harness.result import HarnessResult
 from src.agent_core import create_agent
@@ -37,17 +37,16 @@ class HarnessRunner:
         # Create agent
         agent = self.agent_factory()
 
-        # Initialize state
-        state = initialize_state(query, max_retries=self.max_retries)
-
         # Observability
         metrics = get_metrics()
         tracer = get_tracer()
         start_time = time.time()
 
-        with trace_agent_run(query, state.run_id) as span:
+        import uuid
+        run_id = str(uuid.uuid4())[:8]
+        with trace_agent_run(query, run_id) as span:
             try:
-                final_state = self._run_with_graph(agent, state)
+                final_state = self._run_with_graph(agent, run_id, query)
 
                 duration = time.time() - start_time
 
@@ -85,15 +84,15 @@ class HarnessRunner:
                 harness_logger.error("harness_failed", query=query[:100], error=str(e), duration=duration)
                 raise
 
-    def _run_with_graph(self, agent, state: AgentState) -> AgentState:
+    def _run_with_graph(self, agent, run_id: str, query: str) -> AgentState:
         """Execute using LangGraph-based harness."""
         graph_runner = HarnessGraphRunner(
             agent_fn=lambda s: agent.run_with_state(s),
             evaluator_fn=self.evaluator_fn,
             max_retries=self.max_retries,
-            thread_id=state.run_id,
+            thread_id=run_id,
         )
-        return graph_runner.run(state.query, max_retries=self.max_retries)
+        return graph_runner.run(query, max_retries=self.max_retries)
 
     def run_streaming(self, query: str, max_retries: Optional[int] = None):
         """Run harness with streaming results for real-time monitoring.
@@ -107,14 +106,16 @@ class HarnessRunner:
         """
         effective_max_retries = max_retries if max_retries is not None else self.max_retries
 
+        import uuid
+        run_id = str(uuid.uuid4())[:8]
+
         agent = self.agent_factory()
-        state = initialize_state(query, max_retries=effective_max_retries)
 
         graph_runner = HarnessGraphRunner(
             agent_fn=lambda s: agent.run_with_state(s),
             evaluator_fn=self.evaluator_fn,
             max_retries=effective_max_retries,
-            thread_id=state.run_id,
+            thread_id=run_id,
         )
 
         for step in graph_runner.run_streaming(query, max_retries=effective_max_retries):

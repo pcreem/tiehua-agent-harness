@@ -21,49 +21,6 @@ from src.observability import (
 from src.llm.client import create_llm_client as create_kilo_llm_client
 
 
-# Tool definitions for function calling
-TOOLS = [
-    {
-        "type": "function",
-        "function": {
-            "name": "get_weather",
-            "description": "Get current weather for a city",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "city": {
-                        "type": "string",
-                        "description": "City name (e.g., Taitung, Taipei, 台東, 台北)"
-                    }
-                },
-                "required": ["city"]
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "search_attractions",
-            "description": "Search attractions in a city by category",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "city": {
-                        "type": "string",
-                        "description": "City name (e.g., Taitung, Taipei, 台東, 台北)"
-                    },
-                    "category": {
-                        "type": "string",
-                        "description": "Category: accommodation, activity, sightseeing, food, nature, service",
-                        "enum": ["accommodation", "activity", "sightseeing", "food", "nature", "service"]
-                    }
-                },
-                "required": ["city"]
-            }
-        }
-    }
-]
-
 
 SYSTEM_PROMPT = """你是台灣觀光代理人，協助使用者查詢天氣、景點、住宿、餐飲與活動等台灣觀光資訊。
 

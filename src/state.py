@@ -54,8 +54,6 @@ class AgentState:
 
     # Safety fields
     safety_violations: List[Dict[str, Any]] = field(default_factory=list)
-    sanitized_input: Optional[str] = None
-    safety_blocked: bool = False
 
     # Human-in-the-loop review fields
     human_review_decision: Optional[str] = None  # approve | reject | unresolved
@@ -175,8 +173,6 @@ class AgentState:
             "user_intent": self.user_intent,
             "intent_confidence": self.intent_confidence,
             "safety_violations": self.safety_violations,
-            "sanitized_input": self.sanitized_input,
-            "safety_blocked": self.safety_blocked,
             "human_review_decision": self.human_review_decision,
             "review_status": self.review_status,
             "created_at": self.created_at,
@@ -208,8 +204,6 @@ class AgentState:
             user_intent=data.get("user_intent", "unknown"),
             intent_confidence=data.get("intent_confidence", 0.0),
             safety_violations=data.get("safety_violations", []),
-            sanitized_input=data.get("sanitized_input"),
-            safety_blocked=data.get("safety_blocked", False),
             human_review_decision=data.get("human_review_decision"),
             review_status=data.get("review_status", "none"),
             created_at=data.get("created_at", datetime.now().isoformat()),

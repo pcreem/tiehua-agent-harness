@@ -3,7 +3,7 @@
 import json
 from unittest.mock import patch, MagicMock, PropertyMock
 import pytest
-from src.agent_core import Agent, TOOLS, SYSTEM_PROMPT
+from src.agent_core import Agent, SYSTEM_PROMPT
 from src.llm.types import LLMResponse, LLMMessage, LLMTool
 
 
@@ -73,39 +73,6 @@ class TestAgentInitialization:
         """Test default model is set"""
         agent = Agent(api_key="test")
         assert agent.model == "kilo-auto/free"
-
-
-class TestToolDefinitions:
-    """Tests for tool schema definitions"""
-
-    def test_tools_count(self):
-        """Should have 2 tools defined"""
-        assert len(TOOLS) == 2
-
-    def test_get_weather_tool(self):
-        """Verify get_weather tool schema"""
-        weather_tool = next(t for t in TOOLS if t["function"]["name"] == "get_weather")
-        assert weather_tool["type"] == "function"
-        assert "city" in weather_tool["function"]["parameters"]["properties"]
-        assert weather_tool["function"]["parameters"]["required"] == ["city"]
-
-    def test_search_attractions_tool(self):
-        """Verify search_attractions tool schema"""
-        attr_tool = next(t for t in TOOLS if t["function"]["name"] == "search_attractions")
-        assert attr_tool["type"] == "function"
-        props = attr_tool["function"]["parameters"]["properties"]
-        assert "city" in props
-        assert "category" in props
-        assert attr_tool["function"]["parameters"]["required"] == ["city"]
-        # Check enum for category
-        assert "enum" in props["category"]
-        assert "accommodation" in props["category"]["enum"]
-        assert "activity" in props["category"]["enum"]
-
-    def test_system_prompt_contains_tools(self):
-        """System prompt should mention both tools"""
-        assert "get_weather" in SYSTEM_PROMPT
-        assert "search_attractions" in SYSTEM_PROMPT
 
 
 class TestAgentRun:

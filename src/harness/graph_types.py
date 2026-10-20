@@ -20,12 +20,6 @@ class HarnessGraphState(TypedDict):
     current_node: str
     execution_path: List[str]
 
-    # Safety routing signals set by the input/output safety nodes.
-    # One of: "allow" | "block" | "error" | None
-    safety_action: Optional[str]
-    # Structured safety decision metadata (violations, severity, actions) for auditing.
-    safety_decision: Optional[dict]
-
     # Per-node safety decisions (one of: "allow" | "block" | "error" | None).
     input_safety_decision: Optional[dict]
     output_safety_decision: Optional[dict]

@@ -25,7 +25,6 @@ _logger = get_logger("api")
 
 # Default settings for the global runner
 _DEFAULT_MAX_RETRIES = 1  # Reduced from 2 to 1 for faster execution
-_DEFAULT_USE_LANGGRAPH = True
 
 # Maximum allowed retry count to prevent abuse
 MAX_RETRY_LIMIT = 10
@@ -45,12 +44,6 @@ class QueryRequest(BaseModel):
         le=MAX_RETRY_LIMIT,
         description="Maximum number of retry attempts",
     )
-    use_langgraph: bool = Field(
-        default=_DEFAULT_USE_LANGGRAPH,
-        description="Use LangGraph-based execution",
-    )
-
-
 class QueryResponse(BaseModel):
     """Response model for agent query."""
     query: str
@@ -66,11 +59,10 @@ class QueryResponse(BaseModel):
     duration_ms: int
 
 
-def _create_runner(max_retries: int, use_langgraph: bool) -> HarnessRunner:
+def _create_runner(max_retries: int) -> HarnessRunner:
     """Create a HarnessRunner with validated settings."""
     return HarnessRunner(
         max_retries=max_retries,
-        use_langgraph=use_langgraph,
     )
 
 
@@ -78,13 +70,13 @@ def _get_runner(request: QueryRequest) -> HarnessRunner:
     """Return the global runner or create a custom one based on request settings.
 
     Since QueryRequest now uses non-Optional types with defaults,
-    request.max_retries and request.use_langgraph are always concrete values.
+    request.max_retries is always a concrete value.
     """
-    if request.max_retries == _DEFAULT_MAX_RETRIES and request.use_langgraph == _DEFAULT_USE_LANGGRAPH:
+    if request.max_retries == _DEFAULT_MAX_RETRIES:
         if _runner is None:
             raise HTTPException(status_code=503, detail="Service not ready")
         return _runner
-    return _create_runner(request.max_retries, request.use_langgraph)
+    return _create_runner(request.max_retries)
 
 
 def _sanitize_error(exc: Exception) -> str:
@@ -125,7 +117,7 @@ async def lifespan(app: FastAPI):
     global _runner, _mermaid_graph
     # Startup
     setup_logging(level=os.getenv("LOG_LEVEL", "INFO"))
-    _runner = _create_runner(_DEFAULT_MAX_RETRIES, _DEFAULT_USE_LANGGRAPH)
+    _runner = _create_runner(_DEFAULT_MAX_RETRIES)
     _logger.info("api_started", version="1.0.0")
     yield
     # Shutdown
@@ -231,19 +223,6 @@ async def stream_query(request: QueryRequest) -> StreamingResponse:
 
     Requires use_langgraph=True.
     """
-    if not request.use_langgraph:
-        raise HTTPException(status_code=400, detail="Streaming only available with LangGraph")
-
-    # Input safety check before passing to LangGraph
-    from src.safety import get_guardrails_pipeline
-    safety_pipeline = get_guardrails_pipeline()
-    safety_result = safety_pipeline.check_input(request.query)
-    if not safety_result.passed and safety_result.action == "block":
-        raise HTTPException(
-            status_code=400,
-            detail=f"Input blocked by safety policy: {'; '.join(v.message for v in safety_result.violations)}"
-        )
-
     async def generate() -> AsyncGenerator[str, None]:
         events: "queue.Queue" = queue.Queue()
         sentinel = object()
@@ -252,7 +231,7 @@ async def stream_query(request: QueryRequest) -> StreamingResponse:
         def _worker():
             """Run the synchronous LangGraph stream in a background thread."""
             try:
-                runner = _create_runner(request.max_retries, use_langgraph=True)
+                runner = _create_runner(request.max_retries)
                 for step in runner.run_streaming(request.query, max_retries=request.max_retries):
                     events.put(("step", step))
             except Exception as exc:
