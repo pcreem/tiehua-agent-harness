@@ -141,7 +141,7 @@ def create_llm_client(
     timeout: float = 10.0,  # Reduced from 15s to 10s for faster fallback
     max_retries: int = 0,   # Reduced from 1 to 0 for faster fallback (no retry on same model)
     temperature: float = 0.3,
-    max_tokens: int = None,
+    max_tokens: int = 2048,
     kilo_api_key: str = None,
 ) -> "KiloClient":
     """Factory function to create Kilo client with specified models only."""

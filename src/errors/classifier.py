@@ -165,10 +165,28 @@ class ErrorClassifier:
         return errors
 
     def _classify_evaluation(self, evaluation_result: dict, context: ErrorContext) -> List[ClassifiedError]:
-        """Classify evaluation failure."""
+        """Classify evaluation failure or evaluator outage."""
         errors = []
 
-        if evaluation_result.get("status") == "fail":
+        status = evaluation_result.get("status")
+
+        # Evaluator outage / exception: transient infrastructure failure,
+        # NOT proof that the agent's answer is incorrect. Retryable.
+        if status == "error":
+            error_type_str = evaluation_result.get("error_type", "evaluation_failure")
+            errors.append(ClassifiedError(
+                error_type=ErrorType.EVALUATION_FAILURE,
+                message=evaluation_result.get("feedback", ["Evaluator failure"])[0] if evaluation_result.get("feedback") else "Evaluator failure",
+                recoverable=True,
+                retryable=True,
+                source="evaluator",
+                severity=ErrorSeverity.ERROR,
+                suggested_strategy=RecoveryStrategy.RETRY_EVALUATION,
+                metadata={"evaluator_error": True},
+            ))
+            return errors
+
+        if status == "fail":
             error_type_str = evaluation_result.get("error_type", "evaluation_failure")
 
             error_type_map = {

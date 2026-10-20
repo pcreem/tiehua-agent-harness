@@ -117,7 +117,7 @@ class LLMConfig:
     timeout: float = 30.0
     max_retries: int = 2
     temperature: float = 0.3
-    max_tokens: Optional[int] = None
+    max_tokens: int = 2048
     kilo_api_key: Optional[str] = None
 
     def __repr__(self) -> str:

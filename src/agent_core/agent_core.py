@@ -88,10 +88,11 @@ class AgentCore:
     def __init__(
         self,
         api_key: Optional[str] = None,
-        model: str = "kilo-auto/free",  # Default to kilo-auto for better reliability
+        model: str = "kilo-auto/free",
         base_url: str = "https://api.kilo.ai/api/gateway",
         max_tool_calls: int = 5,
         temperature: float = 0.3,
+        max_tokens: int = 2048,
         llm_client=None,
         fallback_models: Optional[List[str]] = None,
         prompt_manager=None,  # Lazy import to avoid circular dependency
@@ -99,6 +100,7 @@ class AgentCore:
     ):
         self.max_tool_calls = max_tool_calls
         self.temperature = temperature
+        self.max_tokens = max_tokens
         self.model = model
         self.api_key = api_key or os.getenv("KILO_API_KEY")
 
@@ -114,6 +116,7 @@ class AgentCore:
                 timeout=10.0,  # Reduced from 60s to 10s for faster fallback
                 max_retries=0,  # Reduced from 2 to 0 for faster fallback
                 temperature=temperature,
+                max_tokens=max_tokens,
                 kilo_api_key=kilo_key,
             )
 
@@ -416,6 +419,7 @@ class AgentCore:
                     messages=llm_messages,
                     tools=llm_tools,
                     temperature=self.temperature,
+                    max_tokens=self.max_tokens,
                 )
                 # Convert LLMResponse to OpenAI-compatible format for rest of code
                 from types import SimpleNamespace

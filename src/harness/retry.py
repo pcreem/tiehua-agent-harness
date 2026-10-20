@@ -15,6 +15,7 @@ class RetryDecision(str, Enum):
     RETRY = "retry"
     STOP = "stop"
     FALLBACK = "fallback"
+    HUMAN_REVIEW = "human_review"
 
 
 @dataclass
@@ -39,8 +40,8 @@ class RetryPolicy:
             ]:
                 return RetryDecision.STOP
 
-        # Check retry exhaustion
-        if state.attempt >= self.max_retries:
+        # Check retry exhaustion: max_retries = retries after initial attempt
+        if state.attempt > self.max_retries:
             return RetryDecision.FALLBACK
 
         # Check if any error is retryable

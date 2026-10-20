@@ -49,8 +49,17 @@ class AgentState:
     run_id: str = field(default_factory=lambda: "")
     attempt: int = 0
     max_retries: int = 2
-    status: str = "running"  # running, passed, failed, fallback
+    status: str = "running"  # running, passed, failed, fallback, rejected, review_pending
     metadata: Dict[str, Any] = field(default_factory=dict)
+
+    # Safety fields
+    safety_violations: List[Dict[str, Any]] = field(default_factory=list)
+    sanitized_input: Optional[str] = None
+    safety_blocked: bool = False
+
+    # Human-in-the-loop review fields
+    human_review_decision: Optional[str] = None  # approve | reject | unresolved
+    review_status: str = "none"  # none, pending, approved, rejected, unresolved
 
     # Multilingual & Intent fields (P1)
     language: str = "zh-TW"          # Detected/selected language: zh-TW, en, ja
@@ -164,6 +173,11 @@ class AgentState:
             "language": self.language,
             "user_intent": self.user_intent,
             "intent_confidence": self.intent_confidence,
+            "safety_violations": self.safety_violations,
+            "sanitized_input": self.sanitized_input,
+            "safety_blocked": self.safety_blocked,
+            "human_review_decision": self.human_review_decision,
+            "review_status": self.review_status,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -190,6 +204,11 @@ class AgentState:
             language=data.get("language", "zh-TW"),
             user_intent=data.get("user_intent", "unknown"),
             intent_confidence=data.get("intent_confidence", 0.0),
+            safety_violations=data.get("safety_violations", []),
+            sanitized_input=data.get("sanitized_input"),
+            safety_blocked=data.get("safety_blocked", False),
+            human_review_decision=data.get("human_review_decision"),
+            review_status=data.get("review_status", "none"),
             created_at=data.get("created_at", datetime.now().isoformat()),
             updated_at=data.get("updated_at", datetime.now().isoformat()),
         )
