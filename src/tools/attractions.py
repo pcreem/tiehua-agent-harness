@@ -260,8 +260,47 @@ class AttractionsTool(BaseTool):
                 retryable=False,
             )
 
+        search_city = self._normalize_city(city)
+        if search_city not in SUPPORTED_CITIES:
+            for standard in SUPPORTED_CITIES:
+                short = standard.replace("市", "").replace("縣", "")
+                if short in city or standard in city or short in city.replace("台", "臺"):
+                    search_city = standard
+                    break
+
         # Filter by city
-        city_filtered = [a for a in attractions if self._matches_city(a, city)]
+        city_filtered = [a for a in attractions if self._matches_city(a, search_city)]
+
+        # Derive an optional name keyword from the raw input (e.g. "台北圖書館" -> "圖書館")
+        keyword = ""
+        try:
+            for cand in (search_city if False else [],):
+                pass
+        except Exception:
+            pass
+        # Remove known city tokens from the raw input to isolate the keyword
+        _city_tokens = [search_city, search_city.replace("市", "").replace("縣", "")]
+        # also common variants
+        _city_tokens += ["台北", "臺北", "台東", "臺東", "台中", "臺中", "台南", "臺南", "高雄", "台", "臺"]
+        remainder = city
+        for tok in sorted(set(_city_tokens), key=len, reverse=True):
+            remainder = remainder.replace(tok, "")
+        remainder = remainder.strip()
+        if remainder and remainder != city:
+            keyword = remainder
+        # fallback: if raw city itself contains a known facility keyword, use it
+        if not keyword:
+            for kw in ["圖書館", "博物館", "公園", "夜市", "寺廟", "溫泉"]:
+                if kw in city:
+                    keyword = kw
+                    break
+
+        if keyword:
+            city_filtered = [a for a in city_filtered if keyword in str(a.get("name", ""))]
+
+        if not city_filtered:
+            # If keyword filtering removed everything, fall back to city-only results
+            city_filtered = [a for a in attractions if self._matches_city(a, search_city)]
 
         if not city_filtered:
             return ToolResult.fail(

@@ -176,7 +176,7 @@ def render_overview_section(filtered_data: Dict[str, Any]):
         return
 
     # Key metrics row
-    col1, col2, col3, col4, col5 = st.columns(5)
+    col1, col2, col3, col4 = st.columns(4)
 
     with col1:
         st.metric("Total Runs", summary.get("total_runs", 0))
@@ -192,25 +192,14 @@ def render_overview_section(filtered_data: Dict[str, Any]):
 
     with col3:
         avg_score = summary.get("avg_score", 0)
-        valid_scores = summary.get("valid_scores_count", 0)
         st.metric(
             "Avg Score",
             f"{avg_score:.2f}",
-            delta=f"Target: ≥ {pass_threshold} ({valid_scores} valid)",
+            delta=f"Target: ≥ {pass_threshold}",
             delta_color="normal" if avg_score >= pass_threshold else "inverse",
         )
 
     with col4:
-        avg_retry = summary.get("avg_retry", 0)
-        valid_retries = summary.get("valid_retry_count", 0)
-        st.metric(
-            "Avg Retries",
-            f"{avg_retry:.1f}",
-            delta=f"Max: {max_retries} ({valid_retries} valid)",
-            delta_color="normal" if avg_retry <= max_retries else "inverse",
-        )
-
-    with col5:
         safety_violations = summary.get("safety_violations", 0)
         st.metric(
             "Safety Violations",
@@ -226,7 +215,6 @@ def render_overview_section(filtered_data: Dict[str, Any]):
         # Status distribution
         status_counts = summary.get("status_counts", {})
         if not status_counts and reports:
-            # Fallback: calculate from reports directly
             status_counts = {}
             for r in reports:
                 status = normalize_status(r.get("status"))
@@ -255,11 +243,7 @@ def render_quality_safety_section(filtered_data: Dict[str, Any], raw_data: Dict[
     # === Tool Usage Analytics ===
     st.subheader("🔧 Tool Usage Analytics")
     if tool_usage:
-        col1, col2 = st.columns(2)
-        with col1:
-            render_bar_chart(tool_usage, "Tool Usage Frequency", x_label="Count")
-        with col2:
-            render_pie_chart(tool_usage, "Tool Usage Distribution")
+        render_bar_chart(tool_usage, "Tool Usage Frequency", x_label="Count")
         df_tools = (
             pd.DataFrame([{"Tool": t, "Usage Count": c} for t, c in tool_usage.items()])
             .sort_values("Usage Count", ascending=False)
@@ -279,18 +263,11 @@ def render_quality_safety_section(filtered_data: Dict[str, Any], raw_data: Dict[
         with col3:
             st.metric("Reports Without Safety Data", summary.get("reports_without_safety_data", 0))
 
-        col1, col2 = st.columns(2)
-        with col1:
-            violation_types = summary.get("violation_types", {})
-            render_bar_chart(violation_types, "Safety Violations by Type", x_label="Count")
-
-        with col2:
-            violation_severities = summary.get("violation_severities", {})
-            render_pie_chart(violation_severities, "Violations by Severity", SEVERITY_COLOR_MAP)
+        violation_types = summary.get("violation_types", {})
+        render_bar_chart(violation_types, "Safety Violations by Type", x_label="Count")
 
         # Violations detail table
         if summary.get("safety_violations", 0) > 0:
-            st.subheader("Safety Violations Detail")
             violations_data = []
             for r in reports:
                 report_id = r.get("_file", "unknown").replace(".json", "")
@@ -302,7 +279,6 @@ def render_quality_safety_section(filtered_data: Dict[str, Any], raw_data: Dict[
                         "Type": safe_text(v.get("type")),
                         "Severity": safe_text(v.get("severity")),
                         "Message": safe_text(v.get("message"), default="")[:100],
-                        "Action": safe_text(v.get("suggested_action"), default="")[:80],
                     })
             if violations_data:
                 st.dataframe(pd.DataFrame(violations_data), width="stretch", hide_index=True)
@@ -333,13 +309,8 @@ def render_quality_safety_section(filtered_data: Dict[str, Any], raw_data: Dict[
         st.metric("Failed/Review", llm_status_counts.get("fail", 0) + llm_status_counts.get("review", 0))
 
     # LLM Judge charts
-    col1, col2 = st.columns(2)
-    with col1:
-        llm_scores = [float(r.get("score")) for r in llm_judge_reports if is_valid_score(r.get("score"))]
-        render_histogram(llm_scores, "LLM Judge Score Distribution", pass_threshold=pass_threshold, nbins=10)
-
-    with col2:
-        render_pie_chart(llm_status_counts, "LLM Judge Status Distribution")
+    llm_scores = [float(r.get("score")) for r in llm_judge_reports if is_valid_score(r.get("score"))]
+    render_histogram(llm_scores, "LLM Judge Score Distribution", pass_threshold=pass_threshold, nbins=10)
 
     # Judge feedback
     st.subheader("LLM Judge Feedback")
@@ -461,14 +432,6 @@ def render_history_section(filtered_data: Dict[str, Any]):
         .set_properties(**{"text-align": "left"})
     )
     st.dataframe(styled_df, width="stretch", height=400)
-
-    # Score trend chart
-    st.subheader("Scores Over Time")
-    chart_data = df[df["Score"].notna()].copy()
-    render_scatter_timeline(
-        chart_data, x="Time", y="Score", color="Status",
-        title="Evaluation Scores Over Time", color_map=status_colors,
-    )
 
 
 def render_settings_section(raw_data: Dict[str, Any], data_dir: str):
