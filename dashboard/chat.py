@@ -440,21 +440,6 @@ def render_sidebar():
         st.markdown("---")
         st.subheader("⚙️ 設定")
         
-        languages = ["zh-TW", "en", "ja"]
-        # Safe index lookup with fallback to 0
-        try:
-            lang_index = languages.index(st.session_state.current_language)
-        except ValueError:
-            lang_index = 0
-            st.session_state.current_language = languages[0]
-        
-        st.session_state.current_language = st.selectbox(
-            "回應語言 / Language",
-            languages,
-            index=lang_index,
-            help="模型回應語言；查詢語言會自動偵測"
-        )
-        
         st.session_state.max_retries = st.slider(
             "最大重試次數",
             0, 3, st.session_state.max_retries,  # Reduced max from 5 to 3
@@ -627,8 +612,8 @@ def mask_sensitive_data(data: Any) -> Any:
 # === Main App ===
 
 def main():
-    st.title("Taiwan Tourism Agent - Chat")
-    st.caption("Taiwan tourism (sightseeing / nature / activity) • multilingual (zh-TW / en / ja)")
+    st.title("Taiwan Attractions Guide - Chat")
+    st.caption("Taiwan tourism (sightseeing / nature / activity)")
     
     init_session_state()
     render_sidebar()

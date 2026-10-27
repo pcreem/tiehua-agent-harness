@@ -9,3 +9,7 @@ data/*.csv
 data/raw/
 # Generated evaluation reports
 evaluation/reports/*.json
+
+# Vector stores
+/data/vectorstore/
+/vectorstore/

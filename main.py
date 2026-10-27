@@ -103,11 +103,24 @@ def _get_mermaid_graph() -> str:
     from src.harness.graph import create_harness_graph
     from src.agent_core import create_agent
 
-    agent = create_agent()
+    # Use dummy key to avoid requiring real API key just for graph visualization
+    agent = create_agent(api_key=os.getenv("KILO_API_KEY") or "dummy-key-for-visualization")
     graph = create_harness_graph(
         agent_fn=lambda s: agent.run_with_state(s)
     )
-    _mermaid_graph = graph.draw_mermaid()
+    mermaid = graph.get_graph().draw_mermaid()
+    # Strip YAML front-matter if present (causes issues with some mermaid renderers)
+    if mermaid.strip().startswith("---"):
+        # Find the second --- that ends the front-matter
+        parts = mermaid.split("---")
+        if len(parts) >= 3:
+            mermaid = "---".join(parts[2:]).strip()
+        else:
+            # Fallback: try to find graph TD start
+            idx = mermaid.find("graph ")
+            if idx >= 0:
+                mermaid = mermaid[idx:].strip()
+    _mermaid_graph = mermaid
     return _mermaid_graph
 
 
