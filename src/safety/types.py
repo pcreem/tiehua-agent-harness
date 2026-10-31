@@ -1,7 +1,9 @@
 """Safety types and data structures."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Callable
+from typing import Any, Callable, Dict, List, Optional
 from enum import Enum
 
 
@@ -28,33 +30,47 @@ class SafetyAction(str, Enum):
 
 class PipelineMode(str, Enum):
     """Pipeline execution mode."""
-    STRICT = "strict"
-    PERMISSIVE = "permissive"
-    CUSTOM = "custom"
+    STRICT = "strict"      # Block on any BLOCK-level violation
+    PERMISSIVE = "permissive"  # Warn but allow (risk is NOT eliminated)
+    CUSTOM = "custom"      # Use caller-supplied decision function
 
 
 @dataclass
 class PipelineConfig:
     """Configuration for the safety pipeline."""
-    mode: str = "strict"  # strict, permissive, custom
+
+    mode: PipelineMode = PipelineMode.STRICT
     enable_prompt_injection: bool = True
     enable_pii_detection: bool = True
     enable_content_filter: bool = True
     enable_tool_guard: bool = True
+    enable_bias_detection: bool = True
     pii_redact: bool = True
-    custom_decision_fn: Optional[Callable] = None
-    max_latency_ms: int = 1000
+    custom_decision_fn: Optional[Callable[['PipelineResult'], SafetyAction]] = None
+    max_latency_ms: int = 1000  # Max latency budget for pipeline (milliseconds)
+    bias_score_threshold: float = 0.5  # Bias score at or above this is an issue
+    latency_warning_ratio: float = 0.8  # Warn when elapsed exceeds this ratio of budget
+    fail_closed_on_detector_error: bool = True  # Detector failure never yields ALLOW
 
 
 @dataclass
 class PipelineResult:
     """Result of the entire safety pipeline."""
+
     passed: bool
-    action: str
+    action: SafetyAction
     violations: List = field(default_factory=list)
     sanitized_input: Optional[str] = None
+    sanitized_output: Optional[str] = None
     sanitized_tool_args: Optional[Dict] = None
-    latency_ms: float = 0
+    bias_score: float = 0.0
+    bias_signals: List = field(default_factory=list)
+    latency_ms: float = 0.0
+    timeout: bool = False
+    latency_warning: bool = False
+    entrypoint: str = ""
+    checks_run: List[str] = field(default_factory=list)
+    decision_reason: str = ""
     metadata: Dict[str, Any] = field(default_factory=dict)
 
     def add_violations(self, violations: List) -> None:
@@ -63,7 +79,11 @@ class PipelineResult:
             self.passed = False
 
     def has_blocking_violations(self) -> bool:
-        return any(v.suggested_action == "block" for v in self.violations)
+        return any(
+            getattr(v, "suggested_action", None) == SafetyAction.BLOCK
+            or getattr(v, "suggested_action", None) == "block"
+            for v in self.violations
+        )
 
 
 @dataclass
@@ -83,6 +103,7 @@ class RiskAssessment:
 @dataclass
 class SafetyViolation:
     """A detected safety violation."""
+
     violation_type: str
     severity: str  # low, medium, high, critical
     message: str
@@ -95,20 +116,26 @@ class SafetyViolation:
 @dataclass
 class SafetyCheckResult:
     """Result of a safety check."""
+
     passed: bool
     violations: List = field(default_factory=list)
     sanitized_content: Optional[str] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
+    action: Any = None
 
     def add_violation(self, violation) -> None:
         self.violations.append(violation)
         self.passed = False
 
     def has_critical(self) -> bool:
-        return any(v.severity == "critical" for v in self.violations)
+        return any(getattr(v, "severity", None) == "critical" for v in self.violations)
 
     def get_blocking_violations(self) -> List:
-        return [v for v in self.violations if v.suggested_action == "block"]
+        return [
+            v for v in self.violations
+            if getattr(v, "suggested_action", None) == "block"
+            or getattr(v, "suggested_action", None) == SafetyAction.BLOCK
+        ]
 
 
 class PIIEntityType(str, Enum):
@@ -127,6 +154,7 @@ class PIIEntityType(str, Enum):
 @dataclass
 class PIIEntity:
     """Detected PII entity."""
+
     entity_type: str
     value: str
     start: int

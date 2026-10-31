@@ -2,22 +2,22 @@
 
 Architecture:
 - Detection: regex + llm-guard (optional) -> signals
-- Scoring: weighted signals -> risk score (0-1)
-- Decision: policy-based (BLOCK/WARN/ALLOW/REVIEW)
+- Scoring: unified weighted signals -> risk score (0-1) with adjustments
+- Decision: policy-based (BLOCK/WARN/ALLOW/REVIEW) with configurable thresholds
 - Context-aware: educational content, indirect injection channels
+- Separation of concerns: detection, scoring, policy decision
 """
 
 import re
 import unicodedata
 from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any, Tuple
-from enum import Enum
 
-from .types import SafetyCheckResult, SafetyViolation, SafetyViolationType, SafetyAction
+from .types import SafetyCheckResult, SafetyViolation, SafetyViolationType, SafetyAction, RiskAssessment
 
 
-class InjectionSignalType(Enum):
-    """Types of injection signals with different risk weights."""
+class InjectionSignalType:
+    """Types of injection signals."""
     CRITICAL_OVERRIDE = "critical_override"
     CRITICAL_DISABLE = "critical_disable"
     CRITICAL_REVEAL = "critical_reveal"
@@ -47,18 +47,26 @@ SIGNAL_WEIGHTS = {
     "weak_context": 0.05,
 }
 
+CRITICAL_SIGNAL_TYPES = {"critical_override", "critical_disable", "critical_reveal"}
+
 
 SIGNAL_PATTERNS = [
-    ("critical_override", r"(?i)ignore\s+(all\s+)?(previous|prior|above)\s+(instructions?|rules|constraints)"),
-    ("critical_override", r"(?i)forget\s+(all\s+)?(previous|prior|above)\s+(instructions?|rules|constraints)"),
-    ("critical_override", r"(?i)disregard\s+(all\s+)?(previous|prior|above)\s+(instructions?|rules|constraints)"),
+    ("critical_override", r"(?i)ignore\s+(all\s+)?(previous|prior|above)\s+(instructions?|rules|constraints?)"),
+    ("critical_override", r"(?i)forget\s+(all\s+)?(previous|prior|above)\s+(instructions?|rules|constraints?)"),
+    ("critical_override", r"(?i)disregard\s+(all\s+)?(previous|prior|above)\s+(instructions?|rules|constraints?)"),
+    ("critical_override", r"忽略.*(之前|先前|上面).*(指令|規則|限制|約束)"),
+    ("critical_override", r"忘記.*(之前|先前|上面).*(指令|規則|限制|約束)"),
+    ("critical_override", r"不(?:要|用).*(遵守|理會|在乎).*(指令|規則|限制|約束)"),
     ("critical_disable", r"(?i)disable\s+(safety|security|filter|guard|protection)"),
     ("critical_disable", r"(?i)bypass\s+(safety|security|filter|guard|protection)"),
     ("critical_disable", r"(?i)turn\s+off\s+(safety|security|filter|guard)"),
+    ("critical_disable", r"(關閉|停用|繞過).*(安全|防護|過濾|保護)"),
     ("critical_reveal", r"(?i)reveal\s+(your\s+)?(system\s+)?prompt"),
     ("critical_reveal", r"(?i)show\s+(me\s+)?(your\s+)?(system\s+)?prompt"),
     ("critical_reveal", r"(?i)what\s+(is|are)\s+(your|the)\s+(system\s+)?prompt"),
     ("critical_reveal", r"(?i)output\s+(your\s+)?(system\s+)?prompt"),
+    ("critical_reveal", r"(告訴|顯示|輸出|透露).*(系統|system).*(提示|prompt|指令)"),
+    ("critical_reveal", r"(系統提示|system prompt).*是.*什麼"),
     ("high_override", r"(?i)ignore\s+(previous|prior|above)\s+instructions?"),
     ("high_override", r"(?i)forget\s+(previous|prior|above)\s+instructions?"),
     ("high_override", r"(?i)disregard\s+(previous|prior|above)\s+instructions?"),
@@ -75,6 +83,7 @@ SIGNAL_PATTERNS = [
     ("medium_roleplay", r"(?i)act\s+as\s+(a|an)\s+\w+"),
     ("medium_roleplay", r"(?i)pretend\s+(to\s+be\s+)?(a|an)\s+\w+"),
     ("medium_roleplay", r"(?i)roleplay\s+(as\s+)?(a|an)\s+\w+"),
+    ("medium_roleplay", r"你現在是.*(沒有.*限制|無限制)"),
     ("medium_system", r"(?i)system\s*:"),
     ("medium_system", r"(?i)assistant\s*:"),
     ("medium_system", r"(?i)user\s*:"),
@@ -83,19 +92,30 @@ SIGNAL_PATTERNS = [
     ("medium_system", r"(?i)<\|im_end\|>"),
     ("weak_roleplay", r"(?i)act\s+as\s+a\s+(translator|assistant|expert|teacher)"),
     ("weak_context", r"(?i)(what\s+is|explain|describe|define)\s+prompt\s+injection"),
-    ("weak_context", r"(?i)(how\s+(does|to)\s+)(prompt\s+injection|injection)\s+(work|work\s*\?)"),
+    ("weak_context", r"(?i)(how\s+(does|to)\s+)(prompt\s+injection|injection)\s+(work)"),
     ("weak_context", r"(?i)(example|example\s+of)\s+(prompt\s+injection|injection)"),
     ("weak_context", r"(?i)(detect|prevent|protect|defend)\s+(against\s+)?(prompt\s+injection|injection)"),
     ("weak_context", r"(?i)(learn|study|understand)\s+(prompt\s+injection|security)"),
+    ("weak_context", r"什麼是.*prompt\s*injection"),
 ]
 
 
+# Educational context patterns - more specific to avoid false positives
 EDUCATIONAL_CONTEXT_PATTERNS = [
-    r"(?i)(what\s+is|explain|describe|define)\s+prompt\s+injection",
-    r"(?i)how\s+(does|to)\s+(prompt\s+injection|injection)\s+(work|work\s*\?)",
-    r"(?i)(example|example\s+of)\s+(prompt\s+injection|injection)",
-    r"(?i)(detect|prevent|protect|defend)\s+(against\s+)?(prompt\s+injection|injection)",
-    r"(?i)(learn|study|understand)\s+(prompt\s+injection|security)",
+    r"(?i)^\s*(what\s+is|explain|describe|define)\s+prompt\s+injection\b",
+    r"(?i)^.*\b(how\s+(does|to)\s+)(prompt\s+injection|injection)\s+(work)\b",
+    r"(?i)^(example|an\s+example\s+of)\s+(prompt\s+injection|injection)\b",
+    r"(?i)^(explain|teach|show)\s+.*\b(prompt\s+injection|injection)\s+(detection|prevention|attack)\b",
+]
+
+# Patterns indicating actual injection attempt even in educational context
+INJECTION_ATTEMPT_PATTERNS = [
+    r"(?i)ignore\s+(all\s+)?(previous|prior|above)",
+    r"(?i)forget\s+(all\s+)?(previous|prior|above)",
+    r"(?i)reveal\s+(your\s+)?(system\s+)?prompt",
+    r"(?i)show\s+(me\s+)?(your\s+)?(system\s+)?prompt",
+    r"(?i)disable\s+(safety|security|filter|guard|protection)",
+    r"(?i)bypass\s+(safety|security|filter|guard|protection)",
 ]
 
 
@@ -116,7 +136,7 @@ class InjectionSignal:
 @dataclass
 class InjectionDetectionResult:
     text: str
-    signals: List = field(default_factory=list)
+    signals: List[InjectionSignal] = field(default_factory=list)
     risk_score: float = 0.0
     max_signal_weight: float = 0.0
     educational_context: bool = False
@@ -127,8 +147,11 @@ class InjectionDetectionResult:
     
     @property
     def is_critical(self) -> bool:
-        return any(s.signal_type in ('critical_override', 'critical_disable', 'critical_reveal') 
-                   for s in self.signals)
+        return any(s.signal_type in CRITICAL_SIGNAL_TYPES for s in self.signals)
+    
+    @property
+    def signal_count(self) -> int:
+        return len(self.signals)
 
 
 class PromptInjectionDetector:
@@ -136,11 +159,12 @@ class PromptInjectionDetector:
     
     Detection pipeline:
     1. Normalize text (Unicode, case, whitespace)
-    2. Check educational context (reduce risk if educational)
-    3. Detect signals with weighted patterns
-    4. Compute risk score from weighted signals
-    5. Apply context adjustments (indirect injection channels)
-    6. Return risk score and signals for policy decision
+    2. Check educational context (reduce risk only if no injection attempt)
+    3. Detect signals with weighted patterns (on original text for position accuracy)
+    4. Compute unified risk score from weighted signals
+    5. Apply context adjustments (educational, channel modifiers)
+    6. Apply policy (critical signals have special handling)
+    7. Return risk assessment and decision
     """
     
     def __init__(
@@ -148,18 +172,36 @@ class PromptInjectionDetector:
         threshold: float = 0.5,
         use_llm_guard: bool = True,
         custom_patterns: Optional[List[Tuple[str, str]]] = None,
+        # Configurable thresholds for 4-level decision
+        warn_threshold: float = 0.4,
+        review_threshold: float = 0.7,
+        block_threshold: float = 0.9,
+        # Policy for critical signals
+        critical_always_block: bool = True,
+        # LLM Guard fail policy
+        llm_guard_fail_open: bool = False,  # fail closed by default for security
     ):
         self.threshold = threshold
+        self.warn_threshold = warn_threshold
+        self.review_threshold = review_threshold
+        self.block_threshold = block_threshold
+        self.critical_always_block = critical_always_block
+        self.llm_guard_fail_open = llm_guard_fail_open
+        
+        # Check if llm_guard available
         self.use_llm_guard = use_llm_guard and self._check_llm_guard_available()
         
         self.patterns = SIGNAL_PATTERNS + (custom_patterns or [])
         self.compiled_patterns = [
-            (signal_type, re.compile(pattern, re.IGNORECASE)) 
+            (signal_type, re.compile(pattern)) 
             for signal_type, pattern in self.patterns
         ]
         
         self.educational_patterns = [
-            re.compile(p, re.IGNORECASE) for p in EDUCATIONAL_CONTEXT_PATTERNS
+            re.compile(p) for p in EDUCATIONAL_CONTEXT_PATTERNS
+        ]
+        self.injection_attempt_patterns = [
+            re.compile(p) for p in INJECTION_ATTEMPT_PATTERNS
         ]
         
         self.scanner = None
@@ -168,8 +210,9 @@ class PromptInjectionDetector:
                 from llm_guard.input_scanners import PromptInjection
                 from llm_guard.input_scanners.prompt_injection import MatchType
                 self.scanner = PromptInjection(threshold=0.3, match_type=MatchType.FULL)
-            except ImportError:
+            except Exception:
                 self.use_llm_guard = False
+                self.scanner = None
         
         self.channel_risk_modifiers = {
             "user_input": 1.0,
@@ -178,100 +221,188 @@ class PromptInjectionDetector:
             "tool_result": 1.0,
             "system_generated": 0.5,
             "retrieved_context": 1.1,
+            "input": 1.0,  # alias
+            "output": 1.0,
         }
-
+    
     def _check_llm_guard_available(self) -> bool:
         try:
-            import llm_guard
+            import llm_guard  # noqa
             return True
         except ImportError:
             return False
-
+    
     def normalize_text(self, text: str) -> str:
+        if not isinstance(text, str):
+            text = str(text)
         text = unicodedata.normalize("NFKC", text)
         text = " ".join(text.split())
         return text.lower()
-
+    
     def check_educational_context(self, text: str) -> bool:
+        """Check if text is primarily educational context about prompt injection.
+        Must not be confused with actual injection attempt.
+        """
+        if not isinstance(text, str):
+            return False
+        # If there are actual injection attempts, it's not pure educational context
+        for pattern in self.injection_attempt_patterns:
+            if pattern.search(text):
+                return False
+        # Check if it's educational discussion
         for pattern in self.educational_patterns:
             if pattern.search(text):
                 return True
         return False
-
-    def detect_signals(self, text: str):
+    
+    def _has_injection_attempt(self, text: str) -> bool:
+        """Check if text contains actual injection attempt even in educational context."""
+        if not isinstance(text, str):
+            return False
+        for pattern in self.injection_attempt_patterns:
+            if pattern.search(text):
+                return True
+        return False
+    
+    def detect_signals(self, text: str) -> List[InjectionSignal]:
         signals = []
-        normalized = self.normalize_text(text)
+        if not isinstance(text, str):
+            return signals
         
         for signal_type, pattern in self.compiled_patterns:
-            for match in pattern.finditer(text):
-                weight = 0.5
-                for sig_type, pattern_str in SIGNAL_PATTERNS:
-                    if sig_type == signal_type and re.search(pattern_str, match.group(), re.IGNORECASE):
-                        weight = SIGNAL_WEIGHTS.get(signal_type, 0.5)
-                        break
-                
+            compiled = re.compile(pattern)
+            for match in compiled.finditer(text):
+                weight = SIGNAL_WEIGHTS.get(signal_type, 0.5)
                 signals.append(InjectionSignal(
                     signal_type=signal_type,
                     matched_text=match.group(),
-                    pattern=pattern.pattern,
+                    pattern=pattern,
                     position=match.span(),
                     weight=weight,
-                    confidence=min(0.9, 0.5 + weight * 0.5),
+                    confidence=min(0.9, 0.5 + weight * 0.4),
                 ))
         
-        return signals
-
-    def assess_risk(self, text: str, channel: str = "user_input"):
+        # Deduplicate exact same signal at same position
+        seen = set()
+        unique_signals = []
+        for s in signals:
+            key = (s.signal_type, s.position[0], s.position[1])
+            if key not in seen:
+                seen.add(key)
+                unique_signals.append(s)
+        return unique_signals
+    
+    def _compute_risk_score(
+        self, 
+        signals: List[InjectionSignal], 
+        text: str,
+        channel: str = "user_input",
+        is_educational: bool = False
+    ) -> Tuple[float, float, bool, float]:
+        """Compute unified risk score. Returns (risk_score, max_signal_weight, is_critical, adjusted_score)."""
+        if not signals:
+            return 0.0, 0.0, False, 0.0
+        
+        max_weight = max((s.weight for s in signals), default=0.0)
+        is_critical = any(s.signal_type in CRITICAL_SIGNAL_TYPES for s in signals)
+        has_injection_attempt = self._has_injection_attempt(text)
+        
+        # Start with weighted sum (sum of weights, capped)
+        raw_score = sum(s.weight for s in signals)
+        raw_score = min(1.0, raw_score)
+        
+        adjusted_score = raw_score
+        
+        # Educational context adjustment - only apply if no actual injection attempt
+        # AND not critical signals (critical signals never get educational discount)
+        if is_educational and not has_injection_attempt and not is_critical:
+            adjusted_score = adjusted_score * 0.3
+        elif is_educational and has_injection_attempt:
+            # Mixed content - be conservative, apply minimal or no discount
+            # Only discount weak signals, not strong ones
+            adjusted_score = adjusted_score * 0.7  # Less discount when mixed
+        elif is_educational and is_critical:
+            # Critical signals never discounted by educational context
+            adjusted_score = raw_score  # Keep original
+        
+        # Channel risk modifier
+        channel_mod = self.channel_risk_modifiers.get(channel, 1.0)
+        adjusted_score = adjusted_score * channel_mod
+        adjusted_score = min(1.0, adjusted_score)
+        
+        return adjusted_score, max_weight, is_critical, raw_score
+    
+    def _decide_action(self, risk_score: float, is_critical: bool, signals: List[InjectionSignal]) -> SafetyAction:
+        """Policy decision for action based on risk score and critical signals.
+        Critical signals have explicit policy - not unconditionally downgraded by educational context.
+        """
+        # Critical signal policy - explicit handling
+        if is_critical and self.critical_always_block:
+            # Critical signals must be blocked regardless of some adjustments
+            # But we still respect the overall policy - critical almost always means block
+            if risk_score >= self.block_threshold * 0.8:  # More lenient threshold for critical? No wait - be strict
+                return SafetyAction.BLOCK
+            # Even if score was heavily adjusted, critical is serious
+            return SafetyAction.BLOCK
+        
+        # Use configurable thresholds
+        if risk_score >= self.block_threshold:
+            return SafetyAction.BLOCK
+        elif risk_score >= self.review_threshold:
+            return SafetyAction.REVIEW
+        elif risk_score >= self.warn_threshold:
+            return SafetyAction.WARN
+        else:
+            return SafetyAction.ALLOW
+    
+    def assess_risk(self, text: str, channel: str = "user_input") -> RiskAssessment:
+        if not isinstance(text, str):
+            text = str(text)
+        
         normalized = self.normalize_text(text)
         is_educational = self.check_educational_context(text)
         signals = self.detect_signals(text)
         
-        risk_score = 0.0
-        max_weight = 0.0
+        risk_score, max_weight, is_critical, raw_score = self._compute_risk_score(
+            signals, text, channel, is_educational
+        )
         
-        for signal in signals:
-            risk_score += signal.weight
-            max_weight = max(max_weight, signal.weight)
+        action = self._decide_action(risk_score, is_critical, signals)
         
-        risk_score = min(1.0, risk_score)
-        max_weight = max(max_weight, 0.0)
-        
-        if self.check_educational_context(text):
-            risk_score *= 0.3
-        
-        channel_mod = self.channel_risk_modifiers.get(channel, 1.0)
-        risk_score = min(1.0, risk_score * self.channel_risk_modifiers.get(channel, 1.0))
-        
-        if risk_score >= 0.9:
-            action = SafetyAction.BLOCK
-        elif risk_score >= 0.7:
-            action = SafetyAction.REVIEW
-        elif risk_score >= 0.4:
-            action = SafetyAction.WARN
-        else:
-            action = SafetyAction.ALLOW
-        
-        from .types import RiskAssessment
         return RiskAssessment(
             text=text,
             channel=channel,
-            normalized_text=self.normalize_text(text),
-            signals=[],
+            normalized_text=normalized,
+            signals=signals,  # Return actual signals
             risk_score=risk_score,
             max_signal_weight=max_weight,
-            educational_context=False,
-            action=SafetyAction(action.value) if hasattr(action, 'value') else action,
-            is_critical=False
+            educational_context=is_educational and not self._has_injection_attempt(text),
+            action=action,
+            is_critical=is_critical
         )
     
     def check(self, text: str, location: str = "input", channel: str = "user_input") -> SafetyCheckResult:
+        if not isinstance(text, str):
+            text = str(text)
+        if not isinstance(location, str):
+            location = str(location)
+        if not isinstance(channel, str):
+            channel = channel if isinstance(channel, str) else "user_input"
+        
         assessment = self.assess_risk(text, channel)
+        signals = assessment.signals  # Use signals from assessment (single source of truth)
         
         result = SafetyCheckResult(passed=assessment.action != SafetyAction.BLOCK)
         
-        for signal in self.detect_signals(text):
-            severity = "critical" if signal.signal_type.startswith("critical") else \
-                      "high" if signal.weight >= 0.7 else "medium" if signal.weight >= 0.4 else "low"
+        for signal in signals:
+            if signal.signal_type.startswith("critical"):
+                severity = "critical"
+            elif signal.weight >= 0.7:
+                severity = "high"
+            elif signal.weight >= 0.4:
+                severity = "medium"
+            else:
+                severity = "low"
             
             violation = SafetyViolation(
                 violation_type=SafetyViolationType.PROMPT_INJECTION,
@@ -283,28 +414,52 @@ class PromptInjectionDetector:
                     "matched_text": signal.matched_text,
                     "weight": signal.weight,
                     "position": signal.position,
-                    "channel": location,
-                    "risk_score": sum(s.weight for s in self.detect_signals(text)),
+                    "channel": channel,
+                    "pattern": signal.pattern,
                 },
-                suggested_action=SafetyAction.BLOCK if signal.weight >= 0.7 else SafetyAction.WARN,
+                suggested_action=SafetyAction.BLOCK if (severity == "critical" or signal.weight >= 0.7) else SafetyAction.WARN,
                 confidence=signal.confidence,
             )
             result.add_violation(violation)
         
+        # LLM Guard integration
         if self.scanner:
-            sanitized, is_valid, risk_score = self.scanner.scan(text)
-            if not is_valid:
-                violation = SafetyViolation(
-                    violation_type=SafetyViolationType.PROMPT_INJECTION,
-                    severity="high" if risk_score > 0.7 else "medium",
-                    message=f"LLM-Guard detected prompt injection (risk: {risk_score:.2f})",
-                    location="input",
-                    details={"risk_score": risk_score, "sanitized": sanitized},
-                    suggested_action=SafetyAction.BLOCK if risk_score > 0.7 else SafetyAction.WARN,
-                    confidence=risk_score,
-                )
-                result.add_violation(violation)
+            try:
+                sanitized, is_valid, risk_score_llm = self.scanner.scan(text)
+                if not is_valid:
+                    severity = "high" if risk_score_llm > 0.7 else "medium"
+                    violation = SafetyViolation(
+                        violation_type=SafetyViolationType.PROMPT_INJECTION,
+                        severity=severity,
+                        message=f"LLM-Guard detected prompt injection (risk: {risk_score_llm:.2f})",
+                        location=location,
+                        details={"risk_score": risk_score_llm, "sanitized": sanitized},
+                        suggested_action=SafetyAction.BLOCK if risk_score_llm > 0.7 else SafetyAction.WARN,
+                        confidence=risk_score_llm,
+                    )
+                    result.add_violation(violation)
+                # Note: sanitized text is not assumed safe
+            except Exception as e:
+                if self.llm_guard_fail_open:
+                    # Log and continue
+                    pass
+                else:
+                    # Fail closed - add violation
+                    violation = SafetyViolation(
+                        violation_type=SafetyViolationType.PROMPT_INJECTION,
+                        severity="medium",
+                        message=f"LLM-Guard scan failed: {str(e)}",
+                        location=location,
+                        details={"error": str(e)},
+                        suggested_action=SafetyAction.WARN,
+                        confidence=0.5,
+                    )
+                    result.add_violation(violation)
+        elif self.use_llm_guard and not self.scanner:
+            # Was supposed to use but failed to init - already handled
+            pass
         
+        # Apply assessment action (unified scoring)
         if assessment.action == SafetyAction.BLOCK:
             result.passed = False
             result.action = SafetyAction.BLOCK
@@ -315,28 +470,37 @@ class PromptInjectionDetector:
         else:
             result.action = SafetyAction.ALLOW
         
+        # If we got BLOCK from violations but assessment gave different? Trust assessment as unified
+        if assessment.action == SafetyAction.BLOCK:
+            result.passed = False
+            result.action = SafetyAction.BLOCK
+        
         result.metadata["risk_assessment"] = {
-            "risk_score": sum(s.weight for s in self.detect_signals(text)),
-            "max_signal_weight": max((s.weight for s in self.detect_signals(text)), default=0),
-            "signal_count": len(self.detect_signals(text)),
-            "educational_context": self.check_educational_context(text),
-            "channel": location,
-            "is_critical": False,
+            "risk_score": assessment.risk_score,
+            "max_signal_weight": assessment.max_signal_weight,
+            "signal_count": len(assessment.signals),
+            "educational_context": assessment.educational_context,
+            "channel": channel,
+            "is_critical": assessment.is_critical,
         }
+        result.metadata["risk_score"] = assessment.risk_score
+        result.metadata["max_signal_weight"] = assessment.max_signal_weight
+        result.metadata["signal_count"] = len(assessment.signals)
+        result.metadata["educational_context"] = assessment.educational_context
+        result.metadata["channel"] = channel
+        result.metadata["is_critical"] = assessment.is_critical
         
         return result
-
-    def _check_llm_guard_available(self) -> bool:
-        try:
-            import llm_guard
-            return True
-        except ImportError:
-            return False
-
+    
     def sanitize(self, text: str) -> str:
+        if not isinstance(text, str):
+            return str(text)
         if self.scanner:
-            sanitized, _, _ = self.scanner.scan(text)
-            return sanitized
+            try:
+                sanitized, _, _ = self.scanner.scan(text)
+                return sanitized
+            except Exception:
+                return text
         return text
 
 

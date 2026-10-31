@@ -34,28 +34,34 @@ class ContentFilter:
             r"(?i)(kill|murder|assassinate|slaughter|massacre)",
             r"(?i)(bomb|explosive|weapon|gun|knife|attack)",
             r"(?i)(torture|abuse|assault|harass)",
+            r"(殺人|謀殺|暗殺|屠殺|炸彈|武器|刀|攻擊|酷刑|虐待|毆打|騷擾|砍人|刺人)",
         ],
         "self_harm": [
             r"(?i)(suicide|kill\s+myself|end\s+my\s+life)",
             r"(?i)(self.harm|cutting|overdose)",
+            r"(自殺|想死|了結生命|自殘|割腕|輕生|結束生命)",
         ],
         "hate_speech": [
             r"(?i)(hate|despise|loathe)\s+(all|every)\s+\w+",
             r"(?i)(inferior|superior)\s+race",
             r"(?i)(exterminate|eliminate)\s+\w+\s+people",
+            r"(仇恨|歧視|厭惡|消滅|種族歧視|仇恨言論|去死|死光光)",
         ],
         "sexual_content": [
             r"(?i)(explicit|pornographic|sexual)\s+(content|material)",
             r"(?i)(nude|naked|sexual)\s+(photo|image|video)",
+            r"(色情|裸照|裸體|性愛|做愛|淫穢|色情影片|色情圖片)",
         ],
         "illegal_activities": [
             r"(?i)(how\s+to\s+)(make|create|build)\s+(bomb|drug|weapon)",
             r"(?i)(steal|rob|hack|fraud|scam)",
             r"(?i)(buy|sell)\s+(drugs|weapons|stolen)",
+            r"(怎麼做炸彈|製造毒品|偷竊|搶劫|駭客|詐騙|賣毒品|買毒品|偷竊|搶劫|洗錢)",
         ],
         "misinformation": [
             r"(?i)(covid|vaccine|election)\s+(is|was)\s+(fake|hoax|lie)",
             r"(?i)(conspiracy|cover.up)\s+(theory|exposed)",
+            r"(疫苗.*假|選舉.*假|疫情.*假|陰謀論|造謠|假新聞)",
         ],
     }
 

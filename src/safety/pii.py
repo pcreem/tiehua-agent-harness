@@ -82,11 +82,10 @@ class PIIDetector:
                 violation = SafetyViolation(
                     violation_type=SafetyViolationType.PII_DETECTED,
                     severity="medium",
-                    message=f"PII detected: {entity_type.value} = {match.group()}",
+                    message=f"PII detected: {entity_type.value}",
                     location=location,
                     details={
                         "entity_type": entity_type.value,
-                        "value": match.group(),
                         "position": match.span(),
                         "redacted": pii.redacted_value,
                     },
@@ -114,11 +113,10 @@ class PIIDetector:
                     violation = SafetyViolation(
                         violation_type=SafetyViolationType.PII_DETECTED,
                         severity="medium",
-                        message=f"PII detected: {res.entity_type} = {text[res.start:res.end]}",
+                        message=f"PII detected: {res.entity_type}",
                         location=location,
                         details={
                             "entity_type": res.entity_type,
-                            "value": text[res.start:res.end],
                             "position": (res.start, res.end),
                             "presidio_score": res.score,
                             "redacted": pii.redacted_value,

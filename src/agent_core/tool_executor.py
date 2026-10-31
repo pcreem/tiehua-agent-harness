@@ -5,7 +5,7 @@ import json
 from typing import Dict, Any, List, Optional
 
 from src.tools.base import ToolResult
-from src.safety import create_guardrails_pipeline
+from src.safety import create_guardrails_pipeline, SafetyAction
 from src.observability import get_metrics, trace_tool_call
 
 
@@ -37,19 +37,25 @@ class ToolExecutor:
         safety = self._get_safety_pipeline()
         tool_safety = safety.check_tool_args(name, args)
 
-        if not tool_safety.passed and tool_safety.action == "block":
+        # BLOCK means the tool must not be executed at all (fail-closed).
+        if tool_safety.action == SafetyAction.BLOCK:
             return {
                 "success": False,
                 "error_type": "tool_safety_violation",
                 "message": f"工具參數安全檢查失敗: {'; '.join(v.message for v in tool_safety.violations)}",
             }
 
+        # When sanitized arguments are available and execution is not
+        # blocked, run the tool with the cleaned arguments. The original
+        # arguments must never be used once a cleaner version exists.
+        exec_args = tool_safety.sanitized_tool_args if tool_safety.sanitized_tool_args is not None else args
+
         metrics = get_metrics()
         start_time = time.time()
 
         with trace_tool_call(name, args):
             try:
-                input_obj = tool.validate_input(args)
+                input_obj = tool.validate_input(exec_args)
                 tool_result = tool.execute(input_obj)
             except Exception as e:
                 duration = time.time() - start_time

@@ -15,7 +15,7 @@ import uvicorn
 
 from src.harness.runner import HarnessRunner
 from src.agent_core import create_agent
-from src.observability import get_metrics, get_logger, setup_logging
+from src.observability import get_metrics, get_logger, setup_logging, init_tracing, shutdown_tracing
 
 
 # Global runner instance
@@ -130,10 +130,16 @@ async def lifespan(app: FastAPI):
     global _runner, _mermaid_graph
     # Startup
     setup_logging(level=os.getenv("LOG_LEVEL", "INFO"))
+    init_tracing(
+        service_name="taiwan-tourism-agent-harness",
+        otlp_endpoint=os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT"),
+        enable_console=os.getenv("OTEL_ENABLE_CONSOLE", "").lower() == "true",
+    )
     _runner = _create_runner(_DEFAULT_MAX_RETRIES)
     _logger.info("api_started", version="1.0.0")
     yield
     # Shutdown
+    shutdown_tracing()
     _logger.info("api_shutdown")
 
 
