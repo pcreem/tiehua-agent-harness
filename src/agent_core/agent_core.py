@@ -79,7 +79,7 @@ class AgentCore:
                 model=model,
                 api_key=self.api_key,  # For backwards compat
                 base_url=base_url,
-                timeout=3.0,  # Reduced from 60s to 10s for faster fallback
+                timeout=30.0,
                 max_retries=0,  # Reduced from 2 to 0 for faster fallback
                 temperature=temperature,
                 max_tokens=max_tokens,
@@ -178,18 +178,50 @@ class AgentCore:
                 elif city in ["臺東", "台東"]:
                     return "台東"
                 return city
+        # Taiwan regional queries
+        if "南部" in query or "南台灣" in query:
+            return "高雄"  # Default to Kaohsiung for south
+        if "北部" in query or "北台灣" in query:
+            return "台北"
+        if "中部" in query or "中台灣" in query:
+            return "台中"
+        if "東部" in query or "東台灣" in query:
+            return "花蓮"
+        if "離島" in query or "外島" in query:
+            return "澎湖"
         return None
 
     def _extract_district_from_query(self, query: str) -> Optional[str]:
-        """Extract district name from user query for Taipei."""
-        # Taipei districts
-        districts = [
-            "中正區", "大安區", "信義區", "士林區", "北投區", "內湖區", "南港區", 
-            "文山區", "萬華區", "中山區", "松山區", "大同區"
-        ]
-        for d in districts:
-            if d in query:
-                return d
+        """Extract district name from user query for major cities."""
+        # All major city districts
+        city_districts = {
+            "台北": ["中正區", "大安區", "信義區", "士林區", "北投區", "內湖區", "南港區", 
+                     "文山區", "萬華區", "中山區", "松山區", "大同區"],
+            "新北": ["淡水區", "板橋區", "新莊區", "中和區", "永和區", "土城區", "樹林區", "三峽區", 
+                     "鶯歌區", "三重區", "蘆洲區", "五股區", "泰山區", "林口區", "深坑區", "石碇區", 
+                     "坪林區", "烏來區", "萬里區", "金山區", "三芝區", "石門區", "八里區", "雙溪區", 
+                     "貢寮區", "瑞芳區", "平溪區", "雙溪區", "新店區"],
+            "台中": ["中區", "東區", "南區", "西區", "北區", "北屯區", "西屯區", "南屯區", 
+                     "太平區", "大里區", "霧峰區", "烏日區", "豐原區", "后里區", "石岡區", "東勢區", 
+                     "和平區", "新社區", "潭子區", "大雅區", "神岡區", "大肚區", "沙鹿區", "龍井區", 
+                     "梧棲區", "清水區", "大甲區", "外埔區", "大安區"],
+            "台南": ["中西區", "東區", "南區", "北區", "安平區", "安南區", "永康區", "歸仁區", 
+                     "新化區", "左鎮區", "玉井區", "楠西區", "南化區", "仁德區", "關廟區", "龍崎區", 
+                     "官田區", "麻豆區", "佳里區", "西港區", "七股區", "將軍區", "學甲區", "北門區", 
+                     "新營區", "後壁區", "白河區", "東山區", "六甲區", "下營區", "柳營區", "鹽水區", 
+                     "善化區", "大內區", "山上區", "新市區", "安定區"],
+            "高雄": ["新興區", "前金區", "苓雅區", "鹽埕區", "鼓山區", "旗津區", "前鎮區", "三民區", 
+                     "楠梓區", "小港區", "左營區", "仁武區", "大社區", "岡山區", "路竹區", "阿蓮區", 
+                     "田寮區", "燕巢區", "橋頭區", "梓官區", "彌陀區", "永安區", "湖內區", "鳳山區", 
+                     "大寮區", "林園區", "鳥松區", "大樹區", "旗山區", "美濃區", "六龜區", "內門區", 
+                     "杉林區", "甲仙區", "桃源區", "那瑪夏區", "茂林區", "茄萣區"],
+        }
+        # Check each city's districts
+        for city, districts in city_districts.items():
+            if city in query:
+                for d in districts:
+                    if d in query:
+                        return d
         return None
 
     def _infer_category_from_query(self, query: str) -> Optional[str]:
@@ -233,16 +265,20 @@ class AgentCore:
             if kw.lower() in q:
                 return "activity"
 
-        # Nature
+        # Nature - enhanced with sunset, sea view, whale/bird watching
         nature_keywords = [
             "自然", "森林", "nature", "森林浴", "公園", "綠地",
+            "賞鯨", "賞鳥", "鯨", "鳥", "日落", "看日落", "賞日", "海景", "看海",
+            "海", "山", "森林", "瀑布", "湖", "河", "溪", "步道", "登山", "踏青",
+            "sunset", "sea view", "ocean view", "whale", "bird",
+            "日の出", "日の入り", "海景", "絶景",
         ]
         for kw in nature_keywords:
             if kw.lower() in q:
                 return "nature"
 
         # Sightseeing (default for general attraction queries)
-        if any(k in q for k in ["景點", "推薦", "去哪", "玩", "親子", "古蹟", "歷史", "看海", "海景", "走走", "散步", "逛逛"]):
+        if any(k in q for k in ["景點", "推薦", "去哪", "玩", "親子", "古蹟", "歷史", "走走", "散步", "逛逛"]):
             return "sightseeing"
         return "sightseeing"
 
@@ -307,6 +343,151 @@ class AgentCore:
             "state": state.to_dict()
         }
 
+    def _try_rule_based_tools(self, state) -> bool:
+        """Try to call tools based on simple rules if LLM didn't call them."""
+        query = state.query or ""
+        # Skip if we already have tool results
+        if state.tool_results:
+            return False
+        
+        has_weather = any(k in query for k in ["天氣", "氣溫", "下雨", "雨", "天気"])
+        has_attraction = any(k in query for k in ["景點", "推薦", "去哪", "玩", "親子", "古蹟", "歷史", "看海", "海景", "散步", "公園", "美食", "餐廳", "住宿", "飯店", "民宿", "自然", "賞鯨", "賞鳥", "鯨", "鳥", "日落", "賞日", "賞鳥", "海", "山", "森林", "瀑布", "湖", "河", "溪", "步道", "登山", "踏青", "踏青", "騎腳踏車", "腳踏車", "自行車", "單車", "騎車", "cycling", "bike", "自転車"])
+        
+        # Handle mixed queries (weather + attractions) - call both tools
+        if has_weather and has_attraction:
+            # Call weather first
+            try:
+                city = self._extract_city_from_query(query) or "台北"
+                args = {"city": city, "language": state.language or "zh-TW"}
+                result = self._execute_tool("get_weather", args)
+                res_dict = result
+                if hasattr(result, 'model_dump'):
+                    res_dict = result.model_dump()
+                elif hasattr(result, '__dict__'):
+                    try:
+                        res_dict = dict(result)
+                    except Exception:
+                        pass
+                state.add_tool_call("get_weather", args, "rule_call_weather")
+                state.add_tool_result("get_weather", args, res_dict, "rule_call_weather")
+                state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="rule_call_weather")
+            except Exception:
+                pass
+            # Then call attractions (fall through to attraction logic below)
+        
+        # Weather only
+        elif has_weather:
+            try:
+                city = self._extract_city_from_query(query) or "台北"
+                args = {"city": city, "language": state.language or "zh-TW"}
+                result = self._execute_tool("get_weather", args)
+                res_dict = result
+                if hasattr(result, 'model_dump'):
+                    res_dict = result.model_dump()
+                elif hasattr(result, '__dict__'):
+                    try:
+                        res_dict = dict(result)
+                    except Exception:
+                        pass
+                state.add_tool_call("get_weather", args, "rule_call")
+                state.add_tool_result("get_weather", args, res_dict, "rule_call")
+                state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="rule_call")
+                return True
+            except Exception:
+                pass
+        
+        # Attractions
+        if any(k in query for k in ["景點", "推薦", "去哪", "玩", "親子", "古蹟", "歷史", "看海", "海景", "散步", "公園", "美食", "餐廳", "住宿", "飯店", "民宿", "自然", "賞鯨", "賞鳥", "鯨", "鳥", "日落", "賞日", "賞鳥", "海", "山", "森林", "瀑布", "湖", "河", "溪", "步道", "登山", "踏青", "踏青", "騎腳踏車", "腳踏車", "自行車", "單車", "騎車", "cycling", "bike", "自転車"]):
+            try:
+                city = self._extract_city_from_query(query)
+                # If no specific city but query mentions sea/ocean view, search coastal cities
+                coastal_cities = ["基隆", "新北", "桃園", "新竹", "苗栗", "台中", "彰化", "雲林", "嘉義", "台南", "高雄", "屏東", "宜蘭", "花蓮", "台東", "澎湖", "金門", "馬祖"]
+                if not city and any(k in query for k in ["海景", "看海", "海邊", "海灘", "沙灘", "衝浪", "海"]):
+                    city = "高雄"  # Default to Kaohsiung for sea view queries
+                city = city or "台北"
+                district = self._extract_district_from_query(query)
+                # Apply district for all major cities
+                city_normalized = city
+                if city in ["台北", "臺北"]:
+                    city_normalized = "臺北市"
+                    if district:
+                        city_arg = f"臺北市{district}"
+                    else:
+                        city_arg = "臺北市"
+                elif city in ["台中", "臺中"]:
+                    city_normalized = "臺中市"
+                    if district:
+                        city_arg = f"臺中市{district}"
+                    else:
+                        city_arg = "臺中市"
+                elif city in ["台南", "臺南"]:
+                    city_normalized = "臺南市"
+                    if district:
+                        city_arg = f"臺南市{district}"
+                    else:
+                        city_arg = "臺南市"
+                elif city in ["高雄"]:
+                    city_normalized = "高雄市"
+                    if district:
+                        city_arg = f"高雄市{district}"
+                    else:
+                        city_arg = "高雄市"
+                elif city in ["新北"]:
+                    city_normalized = "新北市"
+                    if district:
+                        city_arg = f"新北市{district}"
+                    else:
+                        city_arg = "新北市"
+                elif city in ["桃園"]:
+                    city_normalized = "桃園市"
+                    if district:
+                        city_arg = f"桃園市{district}"
+                    else:
+                        city_arg = "桃園市"
+                elif city in ["新竹"]:
+                    city_normalized = "新竹市"
+                    if district:
+                        city_arg = f"新竹市{district}"
+                    else:
+                        city_arg = "新竹市"
+                elif city in ["嘉義"]:
+                    city_normalized = "嘉義市"
+                    if district:
+                        city_arg = f"嘉義市{district}"
+                    else:
+                        city_arg = "嘉義市"
+                elif city in ["基隆"]:
+                    city_normalized = "基隆市"
+                    if district:
+                        city_arg = f"基隆市{district}"
+                    else:
+                        city_arg = "基隆市"
+                else:
+                    city_arg = city
+
+                # Use normalized city for category inference if needed
+                city = city_normalized
+                category = self._infer_category_from_query(query) or ""
+                args = {"city": city_arg, "category": category, "language": state.language or "zh-TW"}
+                result = self._execute_tool("search_attractions", args)
+                res_dict = result
+                if hasattr(result, 'model_dump'):
+                    res_dict = result.model_dump()
+                elif hasattr(result, '__dict__'):
+                    try:
+                        res_dict = dict(result)
+                    except Exception:
+                        pass
+                state.add_tool_call("search_attractions", args, "rule_call")
+                state.add_tool_result("search_attractions", args, res_dict, "rule_call")
+                state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="rule_call")
+                return True
+            except Exception as e:
+                import traceback
+                traceback.print_exc()
+                pass
+        return False
+
     def run_with_state(self, state) -> "AgentState":
         """Run agent with pre-initialized state, mutate and return state."""
         tool_call_count = 0
@@ -322,14 +503,22 @@ class AgentCore:
             try:
                 response = self._call_llm(openai_messages, tools)
             except Exception as e:
-                # LLM failed - build fallback answer from accumulated tool results
+                # LLM failed - try rule-based tools first
                 logger = get_logger(__name__)
-                logger.warning("LLM call failed, building fallback from tool results: %s", e)
+                logger.warning("LLM call failed, trying rule-based tools", error=str(e))
+                if not state.tool_results and self._try_rule_based_tools(state):
+                    # Got tool results via rules, continue to build answer
+                    tool_call_count += 1
+                    state.increment_tool_loop()
+                    continue  # Try LLM again with tool results
+                # Build fallback answer from accumulated tool results
                 if not state.answer and state.tool_results:
                     state.answer = self._build_fallback_answer(state)
                     if state.answer:
                         state.add_message("assistant", state.answer)
-                raise
+                    break  # Have fallback answer, exit loop
+                else:
+                    raise
 
             if not response.choices or not response.choices[0].message:
                 raise RuntimeError(f"LLM 回傳異常 (無 choices 或 message): {response}")

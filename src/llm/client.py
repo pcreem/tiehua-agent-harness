@@ -36,8 +36,8 @@ class KiloClient(LLMClient):
         self.config = config
         self.client = OpenAI(
             api_key=config.kilo_api_key or config.api_key,
-            base_url=config.base_url or "https://api.kilo.ai/api/gateway",
-            timeout=5.0,
+            base_url=config.base_url or "https://ai-gateway.kilo.ai/api/v1",
+            timeout=config.timeout,
             max_retries=0,
         )
         self._model = config.model
@@ -138,7 +138,7 @@ def create_llm_client(
 
     config = LLMConfig(
         model=model or os.getenv("KILO_MODEL", "kilo-auto/free"),
-        base_url=base_url or os.getenv("KILO_BASE_URL", "https://api.kilo.ai/api/gateway"),
+        base_url=base_url or os.getenv("KILO_BASE_URL", "https://ai-gateway.kilo.ai/api/v1"),
         api_key=api_key or os.getenv("KILO_API_KEY"),
         timeout=timeout,
         max_retries=max_retries,
