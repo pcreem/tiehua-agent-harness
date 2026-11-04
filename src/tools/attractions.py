@@ -250,6 +250,14 @@ class AttractionsTool(BaseTool):
             )
 
         search_city = self._normalize_city(city)
+        # Handle district queries like "台北市中正區", "中正區"
+        orig = city.strip().replace("台", "臺")
+        district_like = ["中正", "大安", "信義", "士林", "北投", "內湖", "南港", "文山", "萬華", "中山", "松山", "大同"]
+        for dl in district_like:
+            if dl in orig and ("區" in orig or dl == orig):
+                # It's a district query, search in Taipei
+                search_city = "臺北市"
+                break
         if search_city not in SUPPORTED_CITIES:
             for standard in SUPPORTED_CITIES:
                 short = standard.replace("市", "").replace("縣", "")
@@ -282,9 +290,37 @@ class AttractionsTool(BaseTool):
         if keyword:
             city_filtered = [a for a in city_filtered if keyword in str(a.get("name", ""))]
 
+        # If it's a district query for Taipei and no keyword, filter by district
+        district_like = ["中正", "大安", "信義", "士林", "北投", "內湖", "南港", "文山", "萬華", "中山", "松山", "大同"]
+        if search_city == "臺北市":
+            for dl in district_like:
+                if dl in orig:
+                    district_results = [a for a in attractions if a.get('city') == '臺北市' and a.get('district') == dl + '區']
+                    if not district_results:
+                        district_results = [a for a in attractions if a.get('city') == '臺北市' and dl in str(a.get('district',''))]
+                    if district_results:
+                        # If keyword also specified, apply it
+                        if keyword:
+                            city_filtered = [a for a in district_results if keyword in str(a.get("name", ""))]
+                            if not city_filtered:
+                                city_filtered = district_results
+                        else:
+                            city_filtered = district_results
+                        break
+
         if not city_filtered:
             # If keyword filtering removed everything, fall back to city-only results
             city_filtered = [a for a in attractions if self._matches_city(a, search_city)]
+
+        # If still nothing and it's a district-like query, try to find by district across all Taipei
+        if not city_filtered and search_city in ["臺北市", "台北市"]:
+            # try district match
+            orig = city.strip()
+            district_like = ["中正", "大安", "信義", "士林", "北投", "內湖", "南港", "文山", "萬華", "中山", "松山", "大同"]
+            for dl in district_like:
+                if dl in orig:
+                    city_filtered = [a for a in attractions if a.get('city') == '臺北市' and dl in str(a.get('district',''))]
+                    break
 
         if not city_filtered:
             return ToolResult.fail(
