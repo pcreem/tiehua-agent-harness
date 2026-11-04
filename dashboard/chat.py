@@ -561,9 +561,9 @@ def format_result_for_display(result_dict: Dict) -> str:
         category = result_dict.get("category", "all")
         lines = [f"找到 {count} 個 {category} 景點:"]
         for i, r in enumerate(result_dict["results"][:5], 1):
-            # RAG search results use "meta" for name; direct tool results use top-level fields
-            meta = r.get("meta", {}) or {}
-            name = r.get("name") or meta.get("name", "未知")
+            # RAG search results use "metadata" for name; direct tool results use top-level fields
+            meta = r.get("metadata", {}) or {}
+            name = r.get("name") or meta.get("name") or r.get("document_name") or "未知"
             dist = r.get("district") or meta.get("district", "")
             cat = r.get("category") or meta.get("category", "")
             info = f"{i}. {name}"

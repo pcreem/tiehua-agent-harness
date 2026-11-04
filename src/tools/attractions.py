@@ -156,7 +156,7 @@ class AttractionsTool(BaseTool):
         return normalized
 
     def _matches_city(self, attraction: Dict[str, Any], city: str) -> bool:
-        """Check if attraction matches the given city."""
+        """Check if attraction matches the given city or district."""
         if not attraction.get("city"):
             return False
 
@@ -170,12 +170,22 @@ class AttractionsTool(BaseTool):
         if search_city in attraction_city or attraction_city in search_city:
             return True
 
-        # Match against district
+        # Match against district (handles queries like "北投" which is a district of Taipei)
         if attraction_district:
             if search_city == attraction_district:
                 return True
             if search_city in attraction_district or attraction_district in search_city:
                 return True
+
+        # Also check if search term matches a known district within a supported city
+        # e.g., "北投" should match attractions in 北投區 of 臺北市
+        for standard in SUPPORTED_CITIES:
+            if search_city in standard or standard in search_city:
+                if search_city == attraction_district:
+                    return True
+                # Check if search_city is a substring of the district
+                if attraction_district and (search_city in attraction_district or attraction_district in search_city):
+                    return True
 
         return False
 

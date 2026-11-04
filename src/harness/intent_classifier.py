@@ -50,8 +50,8 @@ class IntentClassifier:
         "睡哪": 1.0, "住哪": 1.0, "住的地方": 1.0, "可以睡": 1.0, "好睡": 0.9,
         "睡的地方": 1.0, "安頓": 0.9, "落腳": 0.9, "棲身": 0.8,
         "景點": 1.0, "玩": 0.8, "去哪": 0.9, "推薦": 0.9, "好玩": 0.8,
-        "活動": 0.9, "夜市": 0.9, "美食": 0.9, "餐廳": 0.9, "小吃": 0.8, "宵夜": 0.8,
-        "好吃": 0.8, "吃": 0.6,
+        "活動": 0.9, "參加": 0.9, "夜市": 0.9, "美食": 0.9, "餐廳": 0.9, "小吃": 0.8, "宵夜": 0.8,
+        "好吃": 0.8, "吃": 0.6, "公園": 0.9, "親子": 0.9, "古蹟": 1.0, "歷史": 0.9, "看海": 0.9, "海景": 0.9,
         # English
         "accommodation": 1.0, "hotel": 1.0, "hostel": 0.9, "attraction": 1.0,
         "sightseeing": 0.9, "food": 0.9, "restaurant": 0.9, "activity": 0.9,
@@ -157,7 +157,7 @@ class IntentClassifier:
                 model="kilo-auto/free",
                 temperature=0.1,
                 max_tokens=256,
-                timeout=10.0,
+                timeout=2.0,
                 max_retries=1,
             )
             self._llm_client_initialized = True

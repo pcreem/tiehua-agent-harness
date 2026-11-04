@@ -74,7 +74,7 @@ class AgentCore:
                 model=model,
                 api_key=self.api_key,  # For backwards compat
                 base_url=base_url,
-                timeout=10.0,  # Reduced from 60s to 10s for faster fallback
+                timeout=3.0,  # Reduced from 60s to 10s for faster fallback
                 max_retries=0,  # Reduced from 2 to 0 for faster fallback
                 temperature=temperature,
                 max_tokens=max_tokens,
@@ -210,7 +210,7 @@ class AgentCore:
 
         # Activity
         activity_keywords = [
-            "活動", "activity", "アクティビティ", "体験",
+            "活動", "activity", "アクティビティ", "体験", "參加",
         ]
         for kw in activity_keywords:
             if kw.lower() in q:
@@ -218,13 +218,15 @@ class AgentCore:
 
         # Nature
         nature_keywords = [
-            "自然", "森林", "nature", "森林浴",
+            "自然", "森林", "nature", "森林浴", "公園", "綠地",
         ]
         for kw in nature_keywords:
             if kw.lower() in q:
                 return "nature"
 
         # Sightseeing (default for general attraction queries)
+        if any(k in q for k in ["景點", "推薦", "去哪", "玩", "親子", "古蹟", "歷史", "看海", "海景"]):
+            return "sightseeing"
         return None
 
     def _build_tool_instructions(self) -> str:
@@ -300,7 +302,17 @@ class AgentCore:
             tools = self._get_tool_schemas()
 
             # Call LLM
-            response = self._call_llm(openai_messages, tools)
+            try:
+                response = self._call_llm(openai_messages, tools)
+            except Exception as e:
+                # LLM failed - build fallback answer from accumulated tool results
+                logger = get_logger(__name__)
+                logger.warning("LLM call failed, building fallback from tool results: %s", e)
+                if not state.answer and state.tool_results:
+                    state.answer = self._build_fallback_answer(state)
+                    if state.answer:
+                        state.add_message("assistant", state.answer)
+                raise
 
             if not response.choices or not response.choices[0].message:
                 raise RuntimeError(f"LLM 回傳異常 (無 choices 或 message): {response}")
@@ -428,8 +440,8 @@ class AgentCore:
                     lines = ["相關資訊："]
                     for r in results[:3]:
                         text = (r.get("text") or "").strip()
-                        meta = r.get("meta", {}) or {}
-                        name = meta.get("name") or "未知"
+                        meta = r.get("metadata", {}) or {}
+                        name = meta.get("name") or r.get("document_name") or "未知"
                         if text:
                             lines.append(f"- {name}: {text[:120]}")
                     parts.append("\n".join(lines))

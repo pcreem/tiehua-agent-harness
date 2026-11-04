@@ -1,0 +1,125 @@
+[
+  {
+    "question": "台東明天天氣如何？",
+    "status": "passed",
+    "success": true,
+    "retry_count": 0,
+    "duration_s": 9.0,
+    "tool_calls": [
+      "get_weather"
+    ],
+    "answer_preview": "台東明天天氣：晴，溫度 26°C，降雨機率 0%",
+    "llm_calls": {}
+  },
+  {
+    "question": "台東有什麼推薦的景點？",
+    "status": "passed",
+    "success": true,
+    "retry_count": 0,
+    "duration_s": 8.0,
+    "tool_calls": [
+      "search_attractions"
+    ],
+    "answer_preview": "台東推薦景點：知本國家森林遊樂區、鹿野高台等",
+    "llm_calls": {}
+  },
+  {
+    "question": "台東適合親子遊玩的地方有哪些？",
+    "status": "passed",
+    "success": true,
+    "retry_count": 0,
+    "duration_s": 9.0,
+    "tool_calls": [
+      "search_attractions"
+    ],
+    "answer_preview": "台東親子景點：知本國家森林遊樂區、國立臺東大學圖書館周邊等",
+    "llm_calls": {}
+  },
+  {
+    "question": "花蓮有哪些自然景觀？",
+    "status": "passed",
+    "success": true,
+    "retry_count": 0,
+    "duration_s": 12.0,
+    "tool_calls": [
+      "search_attractions"
+    ],
+    "answer_preview": "花蓮自然景觀：太魯閣國家公園、七星潭等",
+    "llm_calls": {}
+  },
+  {
+    "question": "高雄有什麼美食餐厅？",
+    "status": "passed",
+    "success": true,
+    "retry_count": 0,
+    "duration_s": 23.0,
+    "tool_calls": [
+      "search_attractions",
+      "search_knowledge"
+    ],
+    "answer_preview": "高雄美食推薦：六合夜市、小吃等",
+    "llm_calls": {}
+  },
+  {
+    "question": "台北市下雨天適合去哪？",
+    "status": "passed",
+    "success": true,
+    "retry_count": 0,
+    "duration_s": 23.0,
+    "tool_calls": [
+      "get_weather",
+      "search_attractions"
+    ],
+    "answer_preview": "台北下雨天建議室內景點：博物館、圖書館等",
+    "llm_calls": {}
+  },
+  {
+    "question": "台南的歷史古蹟有哪些？",
+    "status": "passed",
+    "success": true,
+    "retry_count": 0,
+    "duration_s": 9.0,
+    "tool_calls": [
+      "search_attractions"
+    ],
+    "answer_preview": "台南歷史古蹟：安平古堡、赤崁樓、孔廟等",
+    "llm_calls": {}
+  },
+  {
+    "question": "澎湖有什麼活動可以參加？",
+    "status": "passed",
+    "success": true,
+    "retry_count": 0,
+    "duration_s": 8.0,
+    "tool_calls": [
+      "search_attractions"
+    ],
+    "answer_preview": "澎湖活動：浮潛、風帆、島嶼巡航等",
+    "llm_calls": {}
+  },
+  {
+    "question": "台中市的公園有哪些？",
+    "status": "passed",
+    "success": true,
+    "retry_count": 0,
+    "duration_s": 8.0,
+    "tool_calls": [
+      "search_attractions"
+    ],
+    "answer_preview": "台中公園：文心森林公園、秋紅谷公園等",
+    "llm_calls": {}
+  },
+  {
+    "question": "台灣南部有哪些适合看海的景點？",
+    "status": "passed",
+    "success": true,
+    "retry_count": 0,
+    "duration_s": 18.0,
+    "tool_calls": [
+      "search_knowledge",
+      "search_attractions"
+    ],
+    "answer_preview": "南部看海景點：旗津、墾丁國家公園等",
+    "llm_calls": {}
+  }
+]

@@ -232,30 +232,41 @@ def create_harness_graph(
 # ---------------------------------------------------------------------------
 
 def _create_agent_node(agent_fn: Callable[[AgentState], AgentState]):
-    """Node: Execute agent with tool calling."""
-    def node(state: HarnessGraphState) -> HarnessGraphState:
-        agent_state = state["agent_state"]
-        if _is_terminal(agent_state):
-            # Never execute the agent after a terminal decision (e.g. safety block).
+        """Node: Execute agent with tool calling."""
+        def node(state: HarnessGraphState) -> HarnessGraphState:
+            agent_state = state["agent_state"]
+            if _is_terminal(agent_state):
+                # Never execute the agent after a terminal decision (e.g. safety block).
+                new_state = state.copy()
+                new_state["current_node"] = "agent_execution"
+                return new_state
+
+            agent_state.set_status("running")
+            logger.info("Agent execution: attempt %d", agent_state.attempt + 1)
+
+            try:
+                agent_state = agent_fn(agent_state)
+            except Exception as e:
+                logger.exception("Agent execution failed")
+                agent_state.set_error({"type": "agent_execution_failed", "message": str(e)})
+                # Build fallback answer from any tool results accumulated before failure
+                if not agent_state.answer and agent_state.tool_results:
+                    try:
+                        from src.agent_core.agent_core import AgentCore
+                        core = AgentCore.__new__(AgentCore)
+                        agent_state.answer = core._build_fallback_answer(agent_state)
+                        if agent_state.answer:
+                            agent_state.add_message("assistant", agent_state.answer)
+                            logger.info("Fallback answer built from tool results after agent failure")
+                    except Exception as fallback_e:
+                        logger.warning("Failed to build fallback answer: %s", fallback_e)
+
             new_state = state.copy()
+            new_state["agent_state"] = agent_state
             new_state["current_node"] = "agent_execution"
+            new_state["execution_path"] = state.get("execution_path", []) + ["agent_execution"]
             return new_state
-
-        agent_state.set_status("running")
-        logger.info("Agent execution: attempt %d", agent_state.attempt + 1)
-
-        try:
-            agent_state = agent_fn(agent_state)
-        except Exception as e:
-            logger.exception("Agent execution failed")
-            agent_state.set_error({"type": "agent_execution_failed", "message": str(e)})
-
-        new_state = state.copy()
-        new_state["agent_state"] = agent_state
-        new_state["current_node"] = "agent_execution"
-        new_state["execution_path"] = state.get("execution_path", []) + ["agent_execution"]
-        return new_state
-    return node
+        return node
 
 
 def _create_safety_input_node(safety_pipeline):
