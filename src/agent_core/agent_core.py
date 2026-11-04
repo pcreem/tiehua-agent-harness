@@ -225,7 +225,7 @@ class AgentCore:
                 return "nature"
 
         # Sightseeing (default for general attraction queries)
-        if any(k in q for k in ["景點", "推薦", "去哪", "玩", "親子", "古蹟", "歷史", "看海", "海景"]):
+        if any(k in q for k in ["景點", "推薦", "去哪", "玩", "親子", "古蹟", "歷史", "看海", "海景", "走走", "散步", "逛逛"]):
             return "sightseeing"
         return None
 
