@@ -180,6 +180,18 @@ class AgentCore:
                 return city
         return None
 
+    def _extract_district_from_query(self, query: str) -> Optional[str]:
+        """Extract district name from user query for Taipei."""
+        # Taipei districts
+        districts = [
+            "中正區", "大安區", "信義區", "士林區", "北投區", "內湖區", "南港區", 
+            "文山區", "萬華區", "中山區", "松山區", "大同區"
+        ]
+        for d in districts:
+            if d in query:
+                return d
+        return None
+
     def _infer_category_from_query(self, query: str) -> Optional[str]:
         """Infer attraction category from natural language query.
 
@@ -372,6 +384,15 @@ class AgentCore:
                     inferred = self._infer_category_from_query(state.query)
                     if inferred:
                         args["category"] = inferred
+
+                # Enhance city parameter with district if present in query
+                if name == "search_attractions" and "city" in args:
+                    city_arg = args["city"]
+                    # Extract district from original query
+                    district = self._extract_district_from_query(state.query)
+                    if district:
+                        # Combine city and district for more precise search
+                        args["city"] = f"{city_arg}{district}"
 
                 # Execute tool (safety check is done inside ToolExecutor)
                 result = self._execute_tool(name, args)
