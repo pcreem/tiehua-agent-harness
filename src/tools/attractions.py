@@ -78,7 +78,7 @@ class AttractionSearchInput(BaseModel):
     city: str = Field(..., description="City name (e.g., Taitung, Taipei, 台東, 台北)")
     category: str = Field("", description="Category: accommodation, activity, sightseeing, food, nature, service")
     language: str = Field(default="zh-TW", description="Response language: zh-TW, en, ja")
-    limit: int = Field(default=10, description="Maximum number of results to return", ge=1, le=100)
+    limit: int = Field(default=20, description="Maximum number of results to return", ge=1, le=200)
 
 
 class AttractionResult(BaseModel):
@@ -161,29 +161,39 @@ class AttractionsTool(BaseTool):
             return False
 
         search_city = self._normalize_city(city)
+        # Also try original forms
+        orig = city.strip().replace("台", "臺")
         attraction_city = attraction["city"]  # Already standard Chinese
         attraction_district = attraction.get("district", "")
 
         # Direct match
-        if search_city == attraction_city:
+        if search_city == attraction_city or orig == attraction_city:
             return True
         if search_city in attraction_city or attraction_city in search_city:
             return True
 
         # Match against district (handles queries like "北投" which is a district of Taipei)
         if attraction_district:
-            if search_city == attraction_district:
+            if search_city == attraction_district or orig == attraction_district:
                 return True
             if search_city in attraction_district or attraction_district in search_city:
                 return True
+            if orig in attraction_district or attraction_district in orig:
+                return True
+
+        # Also check if search term is a district name directly
+        # Common district names
+        district_like = ["中正", "大安", "信義", "士林", "北投", "內湖", "南港", "文山", "萬華", "中山", "松山", "大同"]
+        for dl in district_like:
+            if dl in city or dl in orig:
+                if attraction_district and dl in attraction_district:
+                    return True
 
         # Also check if search term matches a known district within a supported city
-        # e.g., "北投" should match attractions in 北投區 of 臺北市
         for standard in SUPPORTED_CITIES:
             if search_city in standard or standard in search_city:
                 if search_city == attraction_district:
                     return True
-                # Check if search_city is a substring of the district
                 if attraction_district and (search_city in attraction_district or attraction_district in search_city):
                     return True
 
