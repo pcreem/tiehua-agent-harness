@@ -8,6 +8,7 @@ from typing import List, Dict, Any, Optional
 from pydantic import BaseModel, Field
 
 from src.tools.base import BaseTool, ToolResult
+from src.geo import resolver, GeoContext
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 PROCESSED_DIR = BASE_DIR / "data" / "processed"
@@ -94,58 +95,9 @@ class RAGSearchTool(BaseTool):
         sorted_candidates = sorted(candidates, key=lambda x: x["rerank_score"], reverse=True)
         return sorted_candidates[:top_k]
 
-    def _extract_location_from_query(self, query: str) -> Optional[Dict[str, str]]:
-        """Extract city/district from query for geographic filtering."""
-        landmarks = {
-            "國家圖書館": ("台北", "中正區"),
-            "總統府": ("台北", "中正區"),
-            "中正紀念堂": ("台北", "中正區"),
-            "台北101": ("台北", "信義區"),
-            "象山": ("台北", "信義區"),
-            "西門町": ("台北", "萬華區"),
-            "龍山寺": ("台北", "萬華區"),
-            "北投溫泉": ("台北", "北投區"),
-            "陽明山": ("台北", "士林區"),
-            "故宮博物院": ("台北", "士林區"),
-            "士林夜市": ("台北", "士林區"),
-            "淡水老街": ("新北", "淡水區"),
-            "漁人碼頭": ("新北", "淡水區"),
-            "九份老街": ("新北", "瑞芳區"),
-            "十分瀑布": ("新北", "平溪區"),
-            "平溪": ("新北", "平溪區"),
-            "野柳地質公園": ("新北", "萬里區"),
-            "台中公園": ("台中", "中區"),
-            "彩虹眷村": ("台中", "南屯區"),
-            "高美濕地": ("台中", "清水區"),
-            "日月潭": ("南投", "魚池鄉"),
-            "阿里山": ("嘉義", "阿里山鄉"),
-            "安平古堡": ("台南", "安平區"),
-            "赤崁樓": ("台南", "中西區"),
-            "孔子廟": ("台南", "中西區"),
-            "六合夜市": ("高雄", "新興區"),
-            "蓮池潭": ("高雄", "左營區"),
-            "駁二藝術特區": ("高雄", "鹽埕區"),
-            "墾丁": ("屏東", "恆春鎮"),
-            "太魯閣": ("花蓮", "秀林鄉"),
-            "七星潭": ("花蓮", "新城鄉"),
-        }
-        for landmark, (city, district) in landmarks.items():
-            if landmark in query:
-                return {"city": city, "district": district}
-        city_districts = {
-            "台北": ["中正區", "大安區", "信義區", "士林區", "北投區", "內湖區", "南港區", "文山區", "萬華區", "中山區", "松山區", "大同區"],
-            "新北": ["淡水區", "板橋區", "新莊區", "中和區", "永和區", "土城區", "樹林區", "三峽區", "鶯歌區", "三重區", "蘆洲區", "五股區", "泰山區", "林口區"],
-            "台中": ["中區", "東區", "南區", "西區", "北區", "北屯區", "西屯區", "南屯區", "太平區", "大里區", "霧峰區"],
-            "台南": ["中西區", "東區", "南區", "北區", "安平區", "安南區", "永康區", "歸仁區", "新化區"],
-            "高雄": ["新興區", "前金區", "苓雅區", "鹽埕區", "鼓山區", "旗津區", "前鎮區", "三民區", "楠梓區", "小港區", "左營區", "鳳山區"],
-        }
-        for city, districts in city_districts.items():
-            if city in query:
-                for d in districts:
-                    if d in query:
-                        return {"city": city, "district": d}
-                return {"city": city, "district": None}
-        return None
+    def _extract_location_from_query(self, query: str) -> Optional[GeoContext]:
+        """Extract city/district from query for geographic filtering using centralized resolver."""
+        return resolver.resolve(query)
 
     def execute(self, input: RAGSearchInput) -> ToolResult:
         try:
@@ -162,18 +114,44 @@ class RAGSearchTool(BaseTool):
 
             # Extract target location for geographic filtering
             target_location = self._extract_location_from_query(input.query)
-            city_map = {"台北": "臺北市", "台中": "臺中市", "台南": "臺南市", "高雄": "高雄市", "新北": "新北市"}
+            city_map = resolver.CITY_NORMALIZATION
+
+            # Build where filter for Chroma (server-side geographic filtering)
+            where_filter = None
+            if target_location and isinstance(target_location, GeoContext):
+                where_conditions = []
+                if target_location.city:
+                    where_conditions.append({'city': {'$eq': target_location.city}})
+                if target_location.district:
+                    where_conditions.append({'district': {'$eq': target_location.district}})
+                if where_conditions:
+                    where_filter = {'$and': where_conditions} if len(where_conditions) > 1 else where_conditions[0]
+
+            # Re-query with where filter if geographic context exists
+            if where_filter:
+                res = col.query(
+                    query_embeddings=qemb, 
+                    n_results=input.top_k,  # No need for extra since server-side filtered
+                    include=['documents', 'metadatas', 'distances'],
+                    where=where_filter
+                )
+                docs = res.get('documents', [[]])[0]
+                metas = res.get('metadatas', [[]])[0]
+                dists = res.get('distances', [[]])[0]
+                ids = res.get('ids', [[]])[0]
+            else:
+                ids = res.get('ids', [[]])[0]
 
             for i, doc in enumerate(docs):
                 meta = metas[i] if i < len(metas) else {}
                 cid = ids[i] if i < len(ids) else None
 
                 # Geographic filtering
-                if target_location:
+                if target_location and isinstance(target_location, GeoContext):
                     meta_city = meta.get("city", "") if isinstance(meta, dict) else ""
                     meta_district = meta.get("district", "") if isinstance(meta, dict) else ""
-                    target_city = target_location.get("city", "")
-                    target_district = target_location.get("district", "")
+                    target_city = target_location.city
+                    target_district = target_location.district
 
                     target_city_norm = city_map.get(target_city, target_city)
                     meta_city_norm = city_map.get(meta_city, meta_city) if meta_city else ""
@@ -205,8 +183,8 @@ class RAGSearchTool(BaseTool):
                         kw_results = [d for d in kw_results if d["meta"].get("city") == v]
                         break
                 # Also filter by district if specified
-                if target_location and target_location.get("district"):
-                    kw_results = [d for d in kw_results if d["meta"].get("district") == target_location["district"]]
+                if target_location and isinstance(target_location, GeoContext) and target_location.district:
+                    kw_results = [d for d in kw_results if d["meta"].get("district") == target_location.district]
                 kw_formatted = [{
                     "document_id": d["id"],
                     "document_name": d["meta"].get("name"),
@@ -223,15 +201,16 @@ class RAGSearchTool(BaseTool):
                         break
                     meta = r.get("metadata", {})
                     meta_city = meta.get("city", "")
-                    if target_location and target_location.get("city"):
-                        target_city_norm = city_map.get(target_location["city"], target_location["city"])
-                        meta_city_norm = city_map.get(meta_city, meta_city)
-                        if target_city_norm not in meta_city_norm and meta_city_norm not in target_city_norm:
-                            continue
-                    if target_location and target_location.get("district"):
-                        meta_district = meta.get("district", "")
-                        if target_location["district"] not in meta_district:
-                            continue
+                    if target_location and isinstance(target_location, GeoContext):
+                        if target_location.city:
+                            target_city_norm = city_map.get(target_location.city, target_location.city)
+                            meta_city_norm = city_map.get(meta_city, meta_city)
+                            if target_city_norm not in meta_city_norm and meta_city_norm not in target_city_norm:
+                                continue
+                        if target_location.district:
+                            meta_district = meta.get("district", "")
+                            if target_location.district not in meta_district:
+                                continue
                     results.append(r)
 
             # Rerank to improve relevance

@@ -1,0 +1,90 @@
+# Category corrections for attractions dataset
+# Format: attraction_id -> {field: corrected_value}
+# These override the original open data values
+
+# 台北市中正區 - 圖書館/博物館/紀念堂類不應為 accommodation
+Attraction_371020000A_000376:  # 邱良功古厝
+  category: "sightseeing"
+  tags: ["古蹟", "歷史建築", "文化資產"]
+
+Attraction_371020000A_000377:  # 陳詩吟洋樓
+  category: "sightseeing"
+  tags: ["古蹟", "歷史建築", "洋樓"]
+
+Attraction_371020000A_000386:  # 朱子祠
+  category: "sightseeing"
+  tags: ["古蹟", "祠堂", "文化資產"]
+
+Attraction_371020000A_000387:  # 黃偉墓
+  category: "sightseeing"
+  tags: ["古蹟", "墓園", "歷史人物"]
+
+Attraction_371020000A_000388:  # 黃宣顯六路大厝
+  category: "sightseeing"
+  tags: ["古蹟", "傳統建築", "大厝"]
+
+Attraction_371020000A_000389:  # 莒光樓
+  category: "sightseeing"
+  tags: ["地標", "觀景台", "精神象徵"]
+
+Attraction_371020000A_000391:  # 奎閣(魁星樓)
+  category: "sightseeing"
+  tags: ["古蹟", "魁星樓", "文昌祠"]
+
+Attraction_371020000A_000392:  # 瓊林蔡氏家廟
+  category: "sightseeing"
+  tags: ["古蹟", "宗祠", "傳統建築"]
+
+Attraction_371020000A_000393:  # 清金門鎮總兵署
+  category: "sightseeing"
+  tags: ["古蹟", "官署", "軍事歷史"]
+
+Attraction_371020000A_000394:  # 吳秀才厝
+  category: "sightseeing"
+  tags: ["古蹟", "傳統建築", "書齋"]
+
+Attraction_371020000A_000395:  # 慈德宮
+  category: "sightseeing"
+  tags: ["廟宇", "宗教", "交趾陶"]
+
+Attraction_371020000A_000397:  # 邱良功母節孝坊
+  category: "sightseeing"
+  tags: ["古蹟", "節孝坊", "石坊"]
+
+Attraction_371020000A_000398:  # 將軍第
+  category: "sightseeing"
+  tags: ["古蹟", "將軍府", "傳統建築"]
+
+Attraction_371020000A_000399:  # 虛江嘯臥碣群
+  category: "sightseeing"
+  tags: ["古蹟", "石刻", "詩文"]
+
+Attraction_371020000A_000400:  # 陳禎恩榮坊
+  category: "sightseeing"
+  tags: ["古蹟", "恩榮坊", "石坊"]
+
+Attraction_371020000A_000401:  # 海印寺
+  category: "sightseeing"
+  tags: ["寺廟", "宗教", "古寺"]
+
+Attraction_371020000A_000402:  # 邱良功墓園
+  category: "sightseeing"
+  tags: ["古蹟", "墓園", "歷史人物"]
+
+Attraction_371020000A_000403:  # 豐蓮山牧馬侯祠
+  category: "sightseeing"
+  tags: ["廟宇", "宗教", "古蹟"]
+
+Attraction_371020000A_000404:  # 文臺寶塔
+  category: "sightseeing"
+  tags: ["古蹟", "寶塔", "明代建築"]
+
+Attraction_371020000A_000405:  # 漢影雲根碣
+  category: "sightseeing"
+  tags: ["古蹟", "石刻", "明鄭時期"]
+
+# 台北市立圖書館北投分館 - 應為 sightseeing 或 service，非 accommodation
+# 這些在資料集中可能有不同 ID，需要根據實際資料補充
+
+# 通用規則：名稱包含以下關鍵字的不應為 accommodation
+# 關鍵字: 圖書館, 博物館, 紀念堂, 古蹟, 廟宇, 寺廟, 祠堂, 牌坊, 寶塔, 石刻, 碣, 牧馬侯祠, 總兵署, 家廟, 節孝坊, 恩榮坊, 將軍第, 秀才厝, 慈德宮, 虛江嘯臥, 漢影雲根, 文臺寶塔, 海印寺, 豐蓮山, 邱良功母, 陳禎恩榮, 邱良功墓

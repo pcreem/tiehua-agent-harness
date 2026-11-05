@@ -11,6 +11,7 @@ from src.agent_core.message_formatter import MessageFormatter
 from src.state import AgentState, initialize_state
 from src.tools import get_tool_registry
 from src.safety import create_guardrails_pipeline, get_guardrails_pipeline
+from src.geo import resolver, GeoContext
 from src.observability import (
     get_logger, get_metrics, get_tracer,
     trace_agent_run, trace_llm_call, trace_tool_call,
@@ -158,116 +159,25 @@ class AgentCore:
 
         return system_prompt
 
-    # Landmark to (city, district) mapping for precise location
-    LANDMARK_LOCATIONS = {
-        "國家圖書館": ("台北", "中正區"),
-        "總統府": ("台北", "中正區"),
-        "中正紀念堂": ("台北", "中正區"),
-        "國立歷史博物館": ("台北", "中正區"),
-        "台北101": ("台北", "信義區"),
-        "象山": ("台北", "信義區"),
-        "西門町": ("台北", "萬華區"),
-        "龍山寺": ("台北", "萬華區"),
-        "北投溫泉": ("台北", "北投區"),
-        "陽明山": ("台北", "士林區"),
-        "故宮博物院": ("台北", "士林區"),
-        "士林夜市": ("台北", "士林區"),
-        "淡水老街": ("新北", "淡水區"),
-        "漁人碼頭": ("新北", "淡水區"),
-        "九份老街": ("新北", "瑞芳區"),
-        "十分瀑布": ("新北", "平溪區"),
-        "平溪": ("新北", "平溪區"),
-        "野柳地質公園": ("新北", "萬里區"),
-        "台中公園": ("台中", "中區"),
-        "彩虹眷村": ("台中", "南屯區"),
-        "高美濕地": ("台中", "清水區"),
-        "日月潭": ("南投", "魚池鄉"),
-        "阿里山": ("嘉義", "阿里山鄉"),
-        "安平古堡": ("台南", "安平區"),
-        "赤崁樓": ("台南", "中西區"),
-        "孔子廟": ("台南", "中西區"),
-        "六合夜市": ("高雄", "新興區"),
-        "蓮池潭": ("高雄", "左營區"),
-        "駁二藝術特區": ("高雄", "鹽埕區"),
-        "墾丁": ("屏東", "恆春鎮"),
-        "太魯閣": ("花蓮", "秀林鄉"),
-        "七星潭": ("花蓮", "新城鄉"),
-        "墾丁國家公園": ("屏東", "恆春鎮"),
-    }
+    # Landmark mappings now centralized in src.geo.resolver.LANDMARKS
+    # Use resolver.resolve(query) for geographic context
+    LANDMARK_LOCATIONS = resolver.LANDMARKS  # backward compat
 
     def _extract_city_from_query(self, query: str) -> Optional[str]:
-        """Extract city name from user query."""
-        # Check landmarks first
-        for landmark, (city, district) in self.LANDMARK_LOCATIONS.items():
-            if landmark in query:
-                return city
-        # Known cities in Taiwan
-        cities = [
-            "台北", "臺北", "新北", "桃園", "台中", "臺中", "台南", "臺南", "高雄",
-            "基隆", "新竹", "嘉義", "宜蘭", "花蓮", "台東", "臺東", "澎湖", "金門", "馬祖",
-            "苗栗", "彰化", "南投", "雲林", "屏東", "連江"
-        ]
-        for city in cities:
-            if city in query:
-                # Normalize to common form
-                if city in ["臺北", "台北"]:
-                    return "台北"
-                elif city in ["臺中", "台中"]:
-                    return "台中"
-                elif city in ["臺南", "台南"]:
-                    return "台南"
-                elif city in ["臺東", "台東"]:
-                    return "台東"
-                return city
-        # Taiwan regional queries
-        if "南部" in query or "南台灣" in query:
-            return "高雄"  # Default to Kaohsiung for south
-        if "北部" in query or "北台灣" in query:
-            return "台北"
-        if "中部" in query or "中台灣" in query:
-            return "台中"
-        if "東部" in query or "東台灣" in query:
-            return "花蓮"
-        if "離島" in query or "外島" in query:
-            return "澎湖"
-        return None
+        """Extract city name from user query using centralized resolver."""
+        ctx = resolver.resolve(query)
+        return ctx.city if ctx else None
 
     def _extract_district_from_query(self, query: str) -> Optional[str]:
-        """Extract district name from user query for major cities."""
-        # Check landmarks first
-        for landmark, (city, district) in self.LANDMARK_LOCATIONS.items():
-            if landmark in query:
-                return district
-        # All major city districts
-        city_districts = {
-            "台北": ["中正區", "大安區", "信義區", "士林區", "北投區", "內湖區", "南港區", 
-                     "文山區", "萬華區", "中山區", "松山區", "大同區"],
-            "新北": ["淡水區", "板橋區", "新莊區", "中和區", "永和區", "土城區", "樹林區", "三峽區", 
-                     "鶯歌區", "三重區", "蘆洲區", "五股區", "泰山區", "林口區", "深坑區", "石碇區", 
-                     "坪林區", "烏來區", "萬里區", "金山區", "三芝區", "石門區", "八里區", "雙溪區", 
-                     "貢寮區", "瑞芳區", "平溪區", "雙溪區", "新店區"],
-            "台中": ["中區", "東區", "南區", "西區", "北區", "北屯區", "西屯區", "南屯區", 
-                     "太平區", "大里區", "霧峰區", "烏日區", "豐原區", "后里區", "石岡區", "東勢區", 
-                     "和平區", "新社區", "潭子區", "大雅區", "神岡區", "大肚區", "沙鹿區", "龍井區", 
-                     "梧棲區", "清水區", "大甲區", "外埔區", "大安區"],
-            "台南": ["中西區", "東區", "南區", "北區", "安平區", "安南區", "永康區", "歸仁區", 
-                     "新化區", "左鎮區", "玉井區", "楠西區", "南化區", "仁德區", "關廟區", "龍崎區", 
-                     "官田區", "麻豆區", "佳里區", "西港區", "七股區", "將軍區", "學甲區", "北門區", 
-                     "新營區", "後壁區", "白河區", "東山區", "六甲區", "下營區", "柳營區", "鹽水區", 
-                     "善化區", "大內區", "山上區", "新市區", "安定區"],
-            "高雄": ["新興區", "前金區", "苓雅區", "鹽埕區", "鼓山區", "旗津區", "前鎮區", "三民區", 
-                     "楠梓區", "小港區", "左營區", "仁武區", "大社區", "岡山區", "路竹區", "阿蓮區", 
-                     "田寮區", "燕巢區", "橋頭區", "梓官區", "彌陀區", "永安區", "湖內區", "鳳山區", 
-                     "大寮區", "林園區", "鳥松區", "大樹區", "旗山區", "美濃區", "六龜區", "內門區", 
-                     "杉林區", "甲仙區", "桃源區", "那瑪夏區", "茂林區", "茄萣區"],
-        }
-        # Check each city's districts
-        for city, districts in city_districts.items():
-            if city in query:
-                for d in districts:
-                    if d in query:
-                        return d
-        return None
+        """Extract district name from user query using centralized resolver."""
+        ctx = resolver.resolve(query)
+        return ctx.district if ctx else None
+
+    # Backward compat - the old city_districts dict is now in resolver.CITY_DISTRICTS
+    # Kept for any code that might reference it
+    @property
+    def city_districts(self):
+        return resolver.CITY_DISTRICTS
 
     def _infer_category_from_query(self, query: str) -> Optional[str]:
         """Infer attraction category from natural language query.
@@ -444,69 +354,24 @@ class AgentCore:
         # Attractions
         if any(k in query for k in ["景點", "推薦", "去哪", "玩", "親子", "古蹟", "歷史", "看海", "海景", "散步", "公園", "美食", "餐廳", "住宿", "飯店", "民宿", "自然", "賞鯨", "賞鳥", "鯨", "鳥", "日落", "賞日", "賞鳥", "海", "山", "森林", "瀑布", "湖", "河", "溪", "步道", "登山", "踏青", "踏青", "騎腳踏車", "腳踏車", "自行車", "單車", "騎車", "cycling", "bike", "自転車"]):
             try:
-                city = self._extract_city_from_query(query)
+                # Use resolver for consistent geographic context
+                ctx = resolver.resolve(query)
+                city = ctx.city if ctx else None
                 # If no specific city but query mentions sea/ocean view, search coastal cities
                 coastal_cities = ["基隆", "新北", "桃園", "新竹", "苗栗", "台中", "彰化", "雲林", "嘉義", "台南", "高雄", "屏東", "宜蘭", "花蓮", "台東", "澎湖", "金門", "馬祖"]
                 if not city and any(k in query for k in ["海景", "看海", "海邊", "海灘", "沙灘", "衝浪", "海"]):
                     city = "高雄"  # Default to Kaohsiung for sea view queries
                 city = city or "台北"
-                district = self._extract_district_from_query(query)
+                district = ctx.district if ctx else self._extract_district_from_query(query)
                 # Apply district for all major cities
                 city_normalized = city
-                if city in ["台北", "臺北"]:
-                    city_normalized = "臺北市"
-                    if district:
-                        city_arg = f"臺北市{district}"
-                    else:
-                        city_arg = "臺北市"
-                elif city in ["台中", "臺中"]:
-                    city_normalized = "臺中市"
-                    if district:
-                        city_arg = f"臺中市{district}"
-                    else:
-                        city_arg = "臺中市"
-                elif city in ["台南", "臺南"]:
-                    city_normalized = "臺南市"
-                    if district:
-                        city_arg = f"臺南市{district}"
-                    else:
-                        city_arg = "臺南市"
-                elif city in ["高雄"]:
-                    city_normalized = "高雄市"
-                    if district:
-                        city_arg = f"高雄市{district}"
-                    else:
-                        city_arg = "高雄市"
-                elif city in ["新北"]:
-                    city_normalized = "新北市"
-                    if district:
-                        city_arg = f"新北市{district}"
-                    else:
-                        city_arg = "新北市"
-                elif city in ["桃園"]:
-                    city_normalized = "桃園市"
-                    if district:
-                        city_arg = f"桃園市{district}"
-                    else:
-                        city_arg = "桃園市"
-                elif city in ["新竹"]:
-                    city_normalized = "新竹市"
-                    if district:
-                        city_arg = f"新竹市{district}"
-                    else:
-                        city_arg = "新竹市"
-                elif city in ["嘉義"]:
-                    city_normalized = "嘉義市"
-                    if district:
-                        city_arg = f"嘉義市{district}"
-                    else:
-                        city_arg = "嘉義市"
-                elif city in ["基隆"]:
-                    city_normalized = "基隆市"
-                    if district:
-                        city_arg = f"基隆市{district}"
-                    else:
-                        city_arg = "基隆市"
+                # Use resolver's normalized city directly; handle district suffix
+                city_normalized = city
+                district_suffix = f"{district}" if district else ""
+                # Ensure city is in normalized form (resolver returns normalized)
+                # Just append district if present
+                if district:
+                    city_arg = f"{city}{district}"
                 else:
                     city_arg = city
 
@@ -638,23 +503,16 @@ class AgentCore:
                         # Combine city and district for more precise search
                         args["city"] = f"{city_arg}{district}"
 
-                # Enhance search_knowledge query with geographic context from landmarks
+                # Enhance search_knowledge query with geographic context from centralized resolver
                 if name == "search_knowledge" and "query" in args:
-                    # Check if we have a landmark that provides better location context
-                    landmark_city = None
-                    landmark_district = None
-                    for landmark, (city, district) in self.LANDMARK_LOCATIONS.items():
-                        if landmark in state.query:
-                            landmark_city = city
-                            landmark_district = district
-                            break
-                    if landmark_city or landmark_district:
-                        # Prepend location context to query for better geographic filtering
-                        location_prefix = ""
-                        if landmark_city:
-                            location_prefix += landmark_city
-                        if landmark_district:
-                            location_prefix += landmark_district
+                    ctx = resolver.resolve(state.query)
+                    if ctx and (ctx.city or ctx.district):
+                        location_parts = []
+                        if ctx.city:
+                            location_parts.append(ctx.city)
+                        if ctx.district:
+                            location_parts.append(ctx.district)
+                        location_prefix = "".join(location_parts)
                         if location_prefix:
                             args["query"] = f"{location_prefix} {args['query']}"
 

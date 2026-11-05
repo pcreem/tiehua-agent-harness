@@ -11,9 +11,9 @@ from pydantic import BaseModel, Field
 
 from src.tools.base import BaseTool, ToolResult
 
-
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 DATASET_PATH = BASE_DIR / "data" / "processed" / "attractions.json"
+CORRECTIONS_PATH = BASE_DIR / "data" / "corrections" / "category_corrections.yaml"
 
 # Categories from merged official data (schema v2)
 SUPPORTED_CATEGORIES = [
@@ -122,6 +122,53 @@ class AttractionsTool(BaseTool):
     def __init__(self):
         super().__init__()
         self._dataset_cache = None
+        self._corrections_cache = None
+
+    def _load_corrections(self) -> Dict[str, Any]:
+        """Load category corrections from YAML file."""
+        if self._corrections_cache is not None:
+            return self._corrections_cache
+
+        try:
+            import yaml
+            if CORRECTIONS_PATH.exists():
+                with open(CORRECTIONS_PATH, "r", encoding="utf-8") as f:
+                    self._corrections_cache = yaml.safe_load(f) or {}
+            else:
+                self._corrections_cache = {}
+        except Exception:
+            self._corrections_cache = {}
+        return self._corrections_cache
+
+    def _apply_corrections(self, attraction: Dict[str, Any]) -> Dict[str, Any]:
+        """Apply category/tag corrections to an attraction."""
+        corrections = self._load_corrections()
+        attr_id = attraction.get("id")
+        if attr_id and attr_id in corrections:
+            corrected = attraction.copy()
+            corrected.update(corrections[attr_id])
+            return corrected
+        
+        # Auto-correct based on name keywords (fallback)
+        name = attraction.get("name", "")
+        category = attraction.get("category", "")
+        if category == "accommodation":
+            misclassified_keywords = [
+                "圖書館", "博物館", "紀念堂", "古蹟", "廟宇", "寺廟", "祠堂", 
+                "牌坊", "寶塔", "石刻", "碣", "牧馬侯祠", "總兵署", "家廟", 
+                "節孝坊", "恩榮坊", "將軍第", "秀才厝", "慈德宮", "虛江嘯臥", 
+                "漢影雲根", "文臺寶塔", "海印寺", "豐蓮山", "邱良功母", 
+                "陳禎恩榮", "邱良功墓", "文物館", "藝文中心", "文化中心"
+            ]
+            if any(kw in name for kw in misclassified_keywords):
+                corrected = attraction.copy()
+                corrected["category"] = "sightseeing"
+                # Add appropriate tags
+                existing_tags = set(corrected.get("tags", []))
+                existing_tags.update(["文化資產", "古蹟"])
+                corrected["tags"] = list(existing_tags)
+                return corrected
+        return attraction
 
     def _load_dataset(self) -> Dict[str, Any]:
         """Load the processed attractions dataset from JSON file."""
@@ -132,8 +179,13 @@ class AttractionsTool(BaseTool):
             raise FileNotFoundError(f"Dataset not found: {DATASET_PATH}")
 
         with open(DATASET_PATH, "r", encoding="utf-8") as f:
-            self._dataset_cache = json.load(f)
-
+            data = json.load(f)
+        
+        # Apply corrections to all attractions
+        if "attractions" in data:
+            data["attractions"] = [self._apply_corrections(a) for a in data["attractions"]]
+        
+        self._dataset_cache = data
         return self._dataset_cache
 
     def _normalize_city(self, city: str) -> str:
@@ -268,147 +320,67 @@ class AttractionsTool(BaseTool):
         # Filter by city
         city_filtered = [a for a in attractions if self._matches_city(a, search_city)]
 
-        # Derive an optional name keyword from the raw input (e.g. "台北圖書館" -> "圖書館")
-        keyword = ""
-        # Remove known city tokens from the raw input to isolate the keyword
-        _city_tokens = [search_city, search_city.replace("市", "").replace("縣", "")]
-        # also common variants
-        _city_tokens += ["台北", "臺北", "台東", "臺東", "台中", "臺中", "台南", "臺南", "高雄", "台", "臺"]
-        remainder = city
-        for tok in sorted(set(_city_tokens), key=len, reverse=True):
-            remainder = remainder.replace(tok, "")
-        remainder = remainder.strip()
-        if remainder and remainder != city:
-            keyword = remainder
-        # fallback: if raw city itself contains a known facility keyword, use it
-        if not keyword:
-            for kw in ["圖書館", "博物館", "公園", "夜市", "寺廟", "溫泉"]:
-                if kw in city:
-                    keyword = kw
-                    break
-
-        if keyword:
-            city_filtered = [a for a in city_filtered if keyword in str(a.get("name", ""))]
-
-        # If it's a district query for Taipei and no keyword, filter by district
-        district_like = ["中正", "大安", "信義", "士林", "北投", "內湖", "南港", "文山", "萬華", "中山", "松山", "大同"]
-        if search_city == "臺北市":
-            for dl in district_like:
-                if dl in orig:
-                    district_results = [a for a in attractions if a.get('city') == '臺北市' and a.get('district') == dl + '區']
-                    if not district_results:
-                        district_results = [a for a in attractions if a.get('city') == '臺北市' and dl in str(a.get('district',''))]
-                    if district_results:
-                        # If keyword also specified, apply it
-                        if keyword:
-                            city_filtered = [a for a in district_results if keyword in str(a.get("name", ""))]
-                            if not city_filtered:
-                                city_filtered = district_results
-                        else:
-                            city_filtered = district_results
-                        break
-
-        if not city_filtered:
-            # If keyword filtering removed everything, fall back to city-only results
-            city_filtered = [a for a in attractions if self._matches_city(a, search_city)]
-
-        # If still nothing and it's a district-like query, try to find by district across all Taipei
-        if not city_filtered and search_city in ["臺北市", "台北市"]:
-            # try district match
-            orig = city.strip()
-            district_like = ["中正", "大安", "信義", "士林", "北投", "內湖", "南港", "文山", "萬華", "中山", "松山", "大同"]
-            for dl in district_like:
-                if dl in orig:
-                    city_filtered = [a for a in attractions if a.get('city') == '臺北市' and dl in str(a.get('district',''))]
-                    break
-
-        if not city_filtered:
-            return ToolResult.fail(
-                error_type="city_not_found",
-                message=f"No attractions found for city: {city}",
-                retryable=False,
-            )
-
-        # Filter by category if provided
-        category = input.category.strip() if input.category else ""
-        if category:
-            # Prefer exact category matches first; fall back to tag matches only
-            # when no exact-category attractions exist, so tag-only (e.g. parks
-            # tagged "food") does not crowd out real category results.
-            exact_matches = [a for a in city_filtered if a.get("category", "").lower() == category.lower()]
-            tag_matches = [a for a in city_filtered if a.get("category", "").lower() != category.lower() and self._matches_category(a, category)]
-            if exact_matches:
-                category_filtered = exact_matches
-            else:
-                category_filtered = tag_matches
-
-            if not category_filtered:
-                return ToolResult.fail(
-                    error_type="category_not_found",
-                    message=f"No attractions found for category: {category} in {city}",
-                    retryable=False,
-                )
-
-            results = category_filtered
+        # Filter by category if specified
+        if input.category:
+            category_filtered = [a for a in city_filtered if self._matches_category(a, input.category)]
         else:
-            results = city_filtered
+            category_filtered = city_filtered
 
-        # Apply limit to results
-        if input.limit and input.limit < len(results):
-            results = results[:input.limit]
+        # Limit results
+        limited = category_filtered[:input.limit]
 
-        # Build structured response
-        search_results = []
-        for r in results:
-            search_results.append(AttractionResult(
-                id=r.get("id"),
-                name=r.get("name"),
-                city=r.get("city"),
-                district=r.get("district"),
-                category=r.get("category"),
-                tags=r.get("tags", []),
-                description=r.get("description"),
-                address=r.get("address"),
-                latitude=r.get("latitude"),
-                longitude=r.get("longitude"),
-                family_suitability=r.get("family_suitability"),
-                indoor_outdoor=r.get("indoor_outdoor"),
-                source=r.get("source"),
-                source_url=r.get("source_url"),
-                last_updated=r.get("last_updated"),
+        # Convert to output format
+        results = []
+        for a in limited:
+            results.append(AttractionResult(
+                id=a.get("id"),
+                name=a.get("name", "未知"),
+                city=a.get("city", ""),
+                district=a.get("district"),
+                category=a.get("category", ""),
+                tags=a.get("tags", []),
+                description=a.get("description"),
+                address=a.get("address"),
+                latitude=a.get("latitude"),
+                longitude=a.get("longitude"),
+                family_suitability=a.get("family_suitability"),
+                indoor_outdoor=a.get("indoor_outdoor"),
+                source=a.get("source"),
+                source_url=a.get("source_url"),
+                last_updated=a.get("last_updated"),
             ))
 
         output = AttractionSearchOutput(
-            city=city,
+            city=search_city,
             category=input.category if input.category else None,
-            count=len(search_results),
-            results=search_results,
-            source="taiwan-tourism-bureau",
+            count=len(results),
+            results=results,
             language=language,
             metadata={
                 "dataset_total": len(attractions),
-                "dataset_source": dataset.get("metadata", {}).get("source", "交通部觀光署開放資料"),
-                "dataset_url": dataset.get("metadata", {}).get("source_url", "https://admin.taiwan.net.tw/"),
-                "dataset_last_updated": dataset.get("metadata", {}).get("last_updated", dataset.get("metadata", {}).get("upstream_update_time", "")),
-                "provider_id": dataset.get("metadata", {}).get("provider_id", "A15010000H"),
+                "dataset_source": dataset.get("source", "交通部觀光署開放資料"),
+                "dataset_url": dataset.get("url", "https://admin.taiwan.net.tw/"),
+                "dataset_last_updated": dataset.get("last_updated"),
+                "provider_id": dataset.get("provider_id"),
             }
         )
 
         return ToolResult.ok(output)
 
 
-# Backward compatibility function
-def search_attractions(city: str = "", category: str = "", language: str = "zh-TW") -> dict:
-    """Backward compatible function."""
+if __name__ == "__main__":
+    # Quick test
     tool = AttractionsTool()
-    result = tool(AttractionSearchInput(city=city, category=category, language=language))
+    from src.tools.attractions import AttractionSearchInput
+    result = tool.execute(AttractionSearchInput(city="台北市中正區", category="sightseeing"))
+    print(result.success)
     if result.success:
-        data = result.data.model_dump()
-        data["success"] = True
-        return data
-    else:
-        return {
-            "success": False,
-            "error_type": result.error.type,
-            "message": result.error.message,
-        }
+        print(f"Found {result.data.count} results")
+        for r in result.data.results[:5]:
+            print(f"  {r.name} ({r.district}) [{r.category}]")
+
+def search_attractions(city: str, category: str = "", language: str = "zh-TW", limit: int = 20):
+    """Convenience function for direct attraction search."""
+    tool = AttractionsTool()
+    return tool(AttractionSearchInput(city=city, category=category, language=language, limit=limit))
+
