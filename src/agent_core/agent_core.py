@@ -232,6 +232,19 @@ class AgentCore:
             if kw.lower() in q:
                 return "nature"
 
+        # Relax / 躺平 / 放鬆 - 適合溫泉、咖啡廳、SPA、商場、書店等
+        # Map to sightseeing/nature for search (dataset doesn't have 'relax' category)
+        relax_keywords = [
+            "躺平", "放鬆", "休息", "發呆", "吹冷氣", "避暑", 
+            "溫泉", "spa", "SPA", "按摩", "足療", "汗蒸",
+            "咖啡廳", "書店", "圖書館", "商場", "百貨",
+            "悠閒", "慢活", "偷得浮生半日閒", "療癒", "解壓",
+            "偷懶", "待著", "呆著", "發呆", "不想動", "不想出門"
+        ]
+        for kw in relax_keywords:
+            if kw.lower() in q:
+                return "sightseeing"
+
         # Sightseeing (default for general attraction queries)
         if any(k in q for k in ["景點", "推薦", "去哪", "玩", "親子", "古蹟", "歷史", "走走", "散步", "逛逛"]):
             return "sightseeing"
@@ -538,25 +551,27 @@ class AgentCore:
         return state
 
     def _build_fallback_answer(self, state) -> str:
-        """Build a best-effort answer from accumulated tool results when
-        the agent exhausted its tool-call budget without producing a final
-        answer. Never returns an empty string."""
-        parts = []
+        """Legacy fallback - kept for compatibility. Use _synthesize_answer for LLM-based synthesis."""
+        return self._synthesize_answer(state)
 
-        # Weather info
+    def _synthesize_answer(self, state) -> str:
+        """Use LLM to synthesize a natural, conversational answer from tool results."""
+        context_parts = []
+        
+        # Weather context
         if state.has_called_tool("get_weather"):
             wd = state.get_latest_tool_result("get_weather")
             if wd and wd.get("success"):
                 city = wd.get("city", "")
                 temp = wd.get("temperature")
-                weather = wd.get("weather_description") or wd.get("weather")
+                weather = wd.get("weather_description") or wd.get("weather", "")
                 precip = wd.get("precipitation_probability")
-                parts.append(
-                    f"{city}目前天氣：{weather}，溫度 {temp}°C"
-                    + (f"，降雨機率 {precip}%" if precip is not None else "")
-                )
-
-        # Attraction info
+                wi = f"{city}目前天氣：{weather}，溫度 {temp}°C"
+                if precip is not None:
+                    wi += f"，降雨機率 {precip}%"
+                context_parts.append(wi)
+        
+        # Attraction context
         if state.has_called_tool("search_attractions"):
             ad = state.get_latest_tool_result("search_attractions")
             if ad and ad.get("success"):
@@ -564,40 +579,88 @@ class AgentCore:
                 city = ad.get("city", "")
                 category = ad.get("category", "")
                 if results:
-                    lines = [f"{city} {category} 相關地點："]
+                    spots = []
                     for r in results[:5]:
                         name = r.get("name", "未知")
                         dist = r.get("district", "")
-                        cat = r.get("category", "")
-                        line = f"- {name}"
                         if dist:
-                            line += f"（{dist}）"
-                        if cat:
-                            line += f" [{cat}]"
-                        lines.append(line)
-                    parts.append("\n".join(lines))
+                            spots.append(f"{name}（{dist}）")
+                        else:
+                            spots.append(name)
+                    context_parts.append(f"周邊可推薦地點：{', '.join(spots)}")
                 else:
-                    parts.append(f"{city} 目前沒有找到符合「{category}」的地點。")
-
-        # Knowledge base info
+                    context_parts.append(f"{city} 目前沒有找到符合『{category}』的地點。")
+        
+        # Knowledge base context
         if state.has_called_tool("search_knowledge"):
             kd = state.get_latest_tool_result("search_knowledge")
             if kd and kd.get("success"):
                 results = kd.get("results", [])
                 if results:
-                    lines = ["相關資訊："]
+                    items = []
                     for r in results[:3]:
                         text = (r.get("text") or "").strip()
                         meta = r.get("metadata", {}) or {}
                         name = meta.get("name") or r.get("document_name") or "未知"
                         if text:
-                            lines.append(f"- {name}: {text[:120]}")
-                    parts.append("\n".join(lines))
-
-        if not parts:
+                            items.append(f"{name}: {text[:100]}")
+                    context_parts.append("相關資訊：" + "；".join(items))
+        
+        if not context_parts:
             return "抱歉，我目前沒有足夠的資訊來回答您的問題。請嘗試換個方式詢問，或提供更詳細的地點與需求。"
-
-        return "\n\n".join(parts)
+        
+        context_text = "\n".join(context_parts)
+        user_query = state.query or ""
+        
+        intent_hint = ""
+        q_lower = user_query.lower()
+        if any(k in q_lower for k in ["躺平", "放鬆", "休息", "發呆", "避暑", "療癒", "解壓"]):
+            intent_hint = "用戶想要放鬆/躺平，推薦適合靜心、避暑、療癒的場所（溫泉、咖啡廳、書店、SPA、有冷氣的商場等）。"
+        elif any(k in q_lower for k in ["親子", "小孩", "兒童", "家庭"]):
+            intent_hint = "用戶帶小孩，推薦適合親子同遊、安全、有設施的場所。"
+        elif any(k in q_lower for k in ["美食", "吃", "餐廳", "小吃", "夜市"]):
+            intent_hint = "用戶找美食，推薦當地特色小吃、評價高的餐廳、夜市。"
+        elif any(k in q_lower for k in ["住宿", "睡", "飯店", "民宿", "過夜"]):
+            intent_hint = "用戶找住宿，推薦評價好、交通便利的飯店/民宿。"
+        
+        intent_display = intent_hint if intent_hint else "一般推薦"
+        sys_prompt_lines = [
+            "你是台灣在地導遊，用親切、自然的繁體中文回覆（像朋友聊天）。",
+            "",
+            "根據以下資訊，為用戶生成 150-300 字的回覆：",
+            "",
+            "參考資訊：",
+            context_text,
+            "",
+            "用戶提問：" + user_query,
+            intent_hint,
+            "",
+            "回覆要求：",
+            "1. 先簡要回應天氣/現況（若有天氣資訊）",
+            "2. 根據用戶需求（" + intent_display + "）挑選 2-3 個最適合的地點",
+            "3. 說明『為什麼適合』（如：冷氣強、有沙發、安靜、適合發呆、親子設施佳等）",
+            "4. 語氣溫暖、像朋友建議，不要列表式、不要輸出標籤 [category]",
+            "5. 若資訊不足，誠實說明並建議提供更多細節",
+            "6. 適度使用語氣詞（如：喔、耶、呢、唷）增加親切感",
+        ]
+        sys_prompt = "\n".join(sys_prompt_lines)
+        
+        try:
+            from src.llm.types import LLMMessage
+            response = self.llm_client.complete(
+                messages=[
+                    LLMMessage.system(sys_prompt),
+                    LLMMessage.user(user_query),
+                ],
+                temperature=0.5,
+                max_tokens=600,
+            )
+            if response.content and response.content.strip():
+                return response.content.strip()
+        except Exception:
+            pass
+        
+        return "\n\n".join(context_parts)
 
     def _prepare_messages(self, state):
         """Convert state messages to OpenAI format with dynamic system prompt."""
