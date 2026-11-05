@@ -158,8 +158,49 @@ class AgentCore:
 
         return system_prompt
 
+    # Landmark to (city, district) mapping for precise location
+    LANDMARK_LOCATIONS = {
+        "國家圖書館": ("台北", "中正區"),
+        "總統府": ("台北", "中正區"),
+        "中正紀念堂": ("台北", "中正區"),
+        "國立歷史博物館": ("台北", "中正區"),
+        "台北101": ("台北", "信義區"),
+        "象山": ("台北", "信義區"),
+        "西門町": ("台北", "萬華區"),
+        "龍山寺": ("台北", "萬華區"),
+        "北投溫泉": ("台北", "北投區"),
+        "陽明山": ("台北", "士林區"),
+        "故宮博物院": ("台北", "士林區"),
+        "士林夜市": ("台北", "士林區"),
+        "淡水老街": ("新北", "淡水區"),
+        "漁人碼頭": ("新北", "淡水區"),
+        "九份老街": ("新北", "瑞芳區"),
+        "十分瀑布": ("新北", "平溪區"),
+        "平溪": ("新北", "平溪區"),
+        "野柳地質公園": ("新北", "萬里區"),
+        "台中公園": ("台中", "中區"),
+        "彩虹眷村": ("台中", "南屯區"),
+        "高美濕地": ("台中", "清水區"),
+        "日月潭": ("南投", "魚池鄉"),
+        "阿里山": ("嘉義", "阿里山鄉"),
+        "安平古堡": ("台南", "安平區"),
+        "赤崁樓": ("台南", "中西區"),
+        "孔子廟": ("台南", "中西區"),
+        "六合夜市": ("高雄", "新興區"),
+        "蓮池潭": ("高雄", "左營區"),
+        "駁二藝術特區": ("高雄", "鹽埕區"),
+        "墾丁": ("屏東", "恆春鎮"),
+        "太魯閣": ("花蓮", "秀林鄉"),
+        "七星潭": ("花蓮", "新城鄉"),
+        "墾丁國家公園": ("屏東", "恆春鎮"),
+    }
+
     def _extract_city_from_query(self, query: str) -> Optional[str]:
         """Extract city name from user query."""
+        # Check landmarks first
+        for landmark, (city, district) in self.LANDMARK_LOCATIONS.items():
+            if landmark in query:
+                return city
         # Known cities in Taiwan
         cities = [
             "台北", "臺北", "新北", "桃園", "台中", "臺中", "台南", "臺南", "高雄",
@@ -193,6 +234,10 @@ class AgentCore:
 
     def _extract_district_from_query(self, query: str) -> Optional[str]:
         """Extract district name from user query for major cities."""
+        # Check landmarks first
+        for landmark, (city, district) in self.LANDMARK_LOCATIONS.items():
+            if landmark in query:
+                return district
         # All major city districts
         city_districts = {
             "台北": ["中正區", "大安區", "信義區", "士林區", "北投區", "內湖區", "南港區", 
@@ -492,6 +537,18 @@ class AgentCore:
         """Run agent with pre-initialized state, mutate and return state."""
         tool_call_count = 0
 
+        # Pre-call rule-based tools for clear attraction/weather queries
+        # This ensures we have data even if LLM makes wrong tool choice
+        query = state.query or ""
+        has_weather = any(k in query for k in ["天氣", "氣溫", "下雨", "雨", "天気"])
+        has_attraction = any(k in query for k in ["景點", "推薦", "去哪", "玩", "親子", "古蹟", "歷史", "看海", "海景", "散步", "公園", "美食", "餐廳", "住宿", "飯店", "民宿", "自然", "賞鯨", "賞鳥", "鯨", "鳥", "日落", "賞日", "賞鳥", "海", "山", "森林", "瀑布", "湖", "河", "溪", "步道", "登山", "踏青", "踏青", "騎腳踏車", "腳踏車", "自行車", "單車", "騎車", "cycling", "bike", "自転車", "附近"])
+
+        # Pre-call tools for clear queries
+        if has_weather or has_attraction:
+            self._try_rule_based_tools(state)
+            if state.tool_results:
+                tool_call_count = len(state.tool_results)
+
         while tool_call_count < self.max_tool_calls:
             # Prepare messages for LLM (with dynamic system prompt)
             openai_messages = self._prepare_messages(state)
@@ -503,20 +560,18 @@ class AgentCore:
             try:
                 response = self._call_llm(openai_messages, tools)
             except Exception as e:
-                # LLM failed - try rule-based tools first
+                # LLM failed - try rule-based tools if not already done
                 logger = get_logger(__name__)
                 logger.warning("LLM call failed, trying rule-based tools", error=str(e))
                 if not state.tool_results and self._try_rule_based_tools(state):
-                    # Got tool results via rules, continue to build answer
                     tool_call_count += 1
                     state.increment_tool_loop()
-                    continue  # Try LLM again with tool results
-                # Build fallback answer from accumulated tool results
+                    continue
                 if not state.answer and state.tool_results:
                     state.answer = self._build_fallback_answer(state)
                     if state.answer:
                         state.add_message("assistant", state.answer)
-                    break  # Have fallback answer, exit loop
+                    break
                 else:
                     raise
 
@@ -582,6 +637,26 @@ class AgentCore:
                     if district:
                         # Combine city and district for more precise search
                         args["city"] = f"{city_arg}{district}"
+
+                # Enhance search_knowledge query with geographic context from landmarks
+                if name == "search_knowledge" and "query" in args:
+                    # Check if we have a landmark that provides better location context
+                    landmark_city = None
+                    landmark_district = None
+                    for landmark, (city, district) in self.LANDMARK_LOCATIONS.items():
+                        if landmark in state.query:
+                            landmark_city = city
+                            landmark_district = district
+                            break
+                    if landmark_city or landmark_district:
+                        # Prepend location context to query for better geographic filtering
+                        location_prefix = ""
+                        if landmark_city:
+                            location_prefix += landmark_city
+                        if landmark_district:
+                            location_prefix += landmark_district
+                        if location_prefix:
+                            args["query"] = f"{location_prefix} {args['query']}"
 
                 # Execute tool (safety check is done inside ToolExecutor)
                 result = self._execute_tool(name, args)
