@@ -18,9 +18,13 @@ from pathlib import Path
 from typing import Dict, List, Any
 import sys
 from datetime import datetime
+from dotenv import load_dotenv
 
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+# Load .env BEFORE importing any src.* modules so KILO_API_KEY is set
+load_dotenv(override=True)
 
 from src.harness.runner import HarnessRunner
 from src.state import initialize_state
@@ -36,7 +40,6 @@ from src.utils.evaluation_helpers import (
     apply_filters,
     load_evaluation_data
 )
-from dotenv import load_dotenv
 
 # === Evaluation Report Saving ===
 
@@ -144,8 +147,14 @@ class LanguageAwareRunner(HarnessRunner):
         self.enable_safety = enable_safety
     
     def _run_with_loop(self, agent, state):
-        """Fallback to LangGraph execution."""
-        return self._run_with_graph(agent, state)
+        """Execute agent with the already-prepared state.
+
+        The state is fully initialized in ``run()`` with language, history,
+        and metadata. Running the agent directly preserves all of that;
+        delegating to the parent ``_run_with_graph`` would re-create a fresh
+        state and lose the language/history setup.
+        """
+        return agent.run_with_state(state)
 
     def run(self, query: str, conversation_id: str = None, history: list = None) -> "HarnessResult":
         """Run the harness with a user query, language, and conversation history.
@@ -258,8 +267,6 @@ class LanguageAwareRunner(HarnessRunner):
         )
         return graph_runner.run(state.query, max_retries=self.max_retries)
 
-
-load_dotenv()
 
 # Page config
 st.set_page_config(

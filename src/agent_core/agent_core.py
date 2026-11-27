@@ -56,7 +56,7 @@ class AgentCore:
         self,
         api_key: Optional[str] = None,
         model: str = "kilo-auto/free",
-        base_url: str = "https://api.kilo.ai/api/gateway",
+        base_url: str = "https://ai-gateway.kilo.ai/api/v1",
         max_tool_calls: int = 2,
         temperature: float = 0.3,
         max_tokens: int = 2048,
