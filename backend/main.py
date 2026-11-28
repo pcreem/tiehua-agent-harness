@@ -20,6 +20,9 @@ from fastapi.staticfiles import StaticFiles
 # Ensure `backend/` is importable so `app.*` resolves to `backend/app.*`
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+# Ensure project root is importable so `src.*` (Agent Harness) resolves.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 # Load project-root .env so KILO_API_KEY etc. are available via os.environ.
 load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / ".env", override=False)
 

@@ -1,8 +1,14 @@
 """Application configuration using Pydantic Settings."""
 
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic_settings import BaseSettings
+
+# Resolve the database path relative to the project root so it works regardless
+# of the working directory uvicorn is launched from.
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+_DEFAULT_DATABASE_URL = f"sqlite:///{_PROJECT_ROOT / 'data' / 'app.db'}"
 
 
 class Settings(BaseSettings):
@@ -18,7 +24,7 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
     DEBUG: bool = False
 
-    DATABASE_URL: str = "sqlite:///./data/app.db"
+    DATABASE_URL: str = _DEFAULT_DATABASE_URL
 
     # LLM / Agent (Kilo gateway)
     KILO_API_KEY: str = ""
