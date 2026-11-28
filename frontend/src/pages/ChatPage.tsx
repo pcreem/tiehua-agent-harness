@@ -15,11 +15,23 @@ const ROLE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "cultural_expert", label: "文化專家" },
 ];
 
+const ROLE_DESCRIPTIONS: Record<string, string> = {
+  local_guide: "在地朋友視角，語氣親切口語，適合一般旅遊建議。",
+  professional_cs: "專業客服視角，條列式結構化，標註資料來源。",
+  cultural_expert: "文化專家視角，說明景點背後的文化意義與故事。",
+};
+
 const LANGUAGE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "zh-TW", label: "繁體中文" },
   { value: "en", label: "English" },
   { value: "ja", label: "日本語" },
 ];
+
+const LANGUAGE_DESCRIPTIONS: Record<string, string> = {
+  "zh-TW": "使用繁體中文回答。",
+  en: "Answer in English.",
+  ja: "日本語で回答します。",
+};
 
 export default function ChatPage() {
   const [input, setInput] = useState("");
@@ -379,6 +391,9 @@ export default function ChatPage() {
                   </option>
                 ))}
               </select>
+              <span className="text-xs text-[#6B7280] ml-2">
+                {ROLE_DESCRIPTIONS[role]}
+              </span>
               <span className="text-[#6B7280] font-medium">語系：</span>
               <select
                 value={language}
@@ -391,6 +406,9 @@ export default function ChatPage() {
                   </option>
                 ))}
               </select>
+              <span className="text-xs text-[#6B7280] ml-2">
+                {LANGUAGE_DESCRIPTIONS[language]}
+              </span>
             </div>
           </div>
 
