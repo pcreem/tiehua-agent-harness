@@ -1,0 +1,405 @@
+import { useState, useEffect, useCallback } from "react";
+import { Activity, CheckCircle, RefreshCw, Clock, Terminal, LayoutList, BarChart3, RotateCw, Play } from "lucide-react";
+import { agentService } from "@/services/index";
+
+const TEST_CASES = [
+  { id: "1", name: "一般景點推薦", query: "台北有什麼推薦景點？" },
+  { id: "2", name: "交通查詢", query: "從中正紀念堂開車到北投要多久？" },
+  { id: "3", name: "天氣與景點混合", query: "台北明天天氣？適合去哪裡？" },
+  { id: "4", name: "附近景點", query: "我在台北101附近，有什麼步行可達的景點？" },
+  { id: "5", name: "找不到景點", query: "台北有外星人博物館嗎？" },
+];
+
+const TABS = [
+  { key: "overview", label: "Overview", icon: BarChart3 },
+  { key: "trace", label: "Execution Trace", icon: Terminal },
+  { key: "tools", label: "Tool Inspector", icon: LayoutList },
+  { key: "evaluator", label: "Evaluator", icon: CheckCircle },
+  { key: "retry", label: "Retry & Recovery", icon: RotateCw },
+];
+
+export default function AgentLabPage() {
+  const [metrics, setMetrics] = useState<any>(null);
+  const [runs, setRuns] = useState<any[]>([]);
+  const [selectedRun, setSelectedRun] = useState<any>(null);
+  const [activeTab, setActiveTab] = useState("overview");
+  const [loading, setLoading] = useState(false);
+  const [testQuery, setTestQuery] = useState("");
+  const [copyMsg, setCopyMsg] = useState("");
+  const [traces, setTraces] = useState<any[]>([]);
+  const [tools, setTools] = useState<any[]>([]);
+  const [evaluation, setEvaluation] = useState<any>(null);
+  const [tracesLoading, setTracesLoading] = useState(false);
+  const [toolsLoading, setToolsLoading] = useState(false);
+  const [evalLoading, setEvalLoading] = useState(false);
+
+  useEffect(() => {
+    fetchMetrics();
+    fetchRuns();
+  }, []);
+
+  const fetchMetrics = async () => {
+    try {
+      const res = await agentService.getMetrics();
+      setMetrics(res.data);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const fetchRuns = async () => {
+    try {
+      const res = await agentService.getRuns({ limit: 20 });
+      setRuns(res.data || []);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const loadRunDetail = useCallback(async (runId: string) => {
+    setTracesLoading(true);
+    setToolsLoading(true);
+    setEvalLoading(true);
+    try {
+      const [tRes, tlRes, eRes] = await Promise.all([
+        agentService.getRunTraces(runId),
+        agentService.getRunTools(runId),
+        agentService.getRunEvaluation(runId),
+      ]);
+      setTraces(tRes.data || []);
+      setTools(tlRes.data || []);
+      setEvaluation(eRes.data || null);
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setTracesLoading(false);
+      setToolsLoading(false);
+      setEvalLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (selectedRun?.run_id) {
+      loadRunDetail(selectedRun.run_id);
+    } else {
+      setTraces([]);
+      setTools([]);
+      setEvaluation(null);
+    }
+  }, [selectedRun, loadRunDetail]);
+
+  const runTest = useCallback(async (query: string) => {
+    setLoading(true);
+    try {
+      const res = await agentService.runTestRun({ query, language: "zh-TW" });
+      const run = await agentService.getRun(res.data.run_id);
+      setSelectedRun(run.data);
+      await fetchRuns();
+      await fetchMetrics();
+      setActiveTab("trace");
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const handleCopy = (text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopyMsg("已複製");
+    setTimeout(() => setCopyMsg(""), 1500);
+  };
+
+  const statusColor = (status: string) => {
+    switch (status) {
+      case "passed": return "bg-[#DCFCE7] text-[#16a34a]";
+      case "failed": return "bg-[#FEE2E2] text-[#dc2626]";
+      case "fallback": return "bg-[#FEF3C7] text-[#d97706]";
+      case "running": return "bg-[#DBEAFE] text-[#1e40af]";
+      default: return "bg-[#E9F0E9] text-[#27332F]";
+    }
+  };
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+      <div className="flex items-center justify-between mb-6">
+        <div>
+          <h1 className="text-2xl font-bold text-[#27332F]">Agent Lab</h1>
+          <p className="text-[#6B7280]">技術展示：工具呼叫、評估、重試與恢復</p>
+        </div>
+        <div className="flex gap-2">
+          {TEST_CASES.map((tc) => (
+            <button
+              key={tc.id}
+              onClick={() => runTest(tc.query)}
+              className="text-xs px-3 py-1.5 rounded bg-[#E9F0E9] text-[#27332F] hover:bg-[#DCE3DD] transition-colors"
+              disabled={loading}
+            >
+              {tc.name}
+            </button>
+          ))}
+          <input
+            type="text"
+            value={testQuery}
+            onChange={(e) => setTestQuery(e.target.value)}
+            placeholder="自定義查詢..."
+            className="px-3 py-1.5 border border-[#DCE3DD] rounded-lg text-sm focus:ring-2 focus:ring-[#0ea5e9]"
+          />
+          <button
+            onClick={() => { if (testQuery) runTest(testQuery); }}
+            className="px-3 py-1.5 bg-[#27332F] text-white rounded-lg text-sm hover:bg-[#183F35] disabled:opacity-50"
+            disabled={loading || !testQuery}
+          >
+            {loading ? <Play className="w-3 h-3 animate-spin" /> : "執行"}
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+        {[
+          { label: "總執行次數", value: metrics?.total_runs || 0, color: "text-[#6B7280]", icon: Activity },
+          { label: "成功率", value: `${metrics?.success_rate || 0}%`, color: "text-[#16a34a]", icon: CheckCircle },
+          { label: "重試率", value: `${metrics?.retry_rate || 0}%`, color: "text-[#d97706]", icon: RefreshCw },
+          { label: "平均耗時", value: `${metrics?.average_duration_ms || 0} ms`, color: "text-[#0ea5e9]", icon: Clock },
+        ].map((m) => (
+          <div key={m.label} className="card p-4">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-sm text-[#6B7280]">{m.label}</span>
+              <span className={`w-5 h-5 ${m.color}`}><m.icon className="w-5 h-5" /></span>
+            </div>
+            <div className="text-2xl font-bold text-[#27332F]">{m.value}</div>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex gap-1 mb-6 border-b border-[#DCE3DD]">
+        {TABS.map((t) => (
+          <button
+            key={t.key}
+            onClick={() => setActiveTab(t.key)}
+            className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+              activeTab === t.key
+                ? "border-[#0ea5e9] text-[#0ea5e9] bg-[#E0F2FE]"
+                : "text-[#6B7280] hover:text-[#27332F] hover:bg-[#F7F8F5]"
+            }`}
+          >
+            <t.icon className="w-4 h-4 mr-1.5" /> {t.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="space-y-6">
+        {activeTab === "overview" && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2 card">
+              <h3 className="font-semibold text-[#27332F] mb-3">執行紀錄</h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-[#DCE3DD]">
+                      <th className="text-left pb-2 text-[#6B7280]">查詢</th>
+                      <th className="text-left pb-2 text-[#6B7280]">狀態</th>
+                      <th className="text-left pb-2 text-[#6B7280]">耗時</th>
+                      <th className="text-left pb-2 text-[#6B7280]">工具</th>
+                      <th className="text-left pb-2 text-[#6B7280]">重試</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#DCE3DD]">
+                    {runs.length === 0 ? (
+                      <tr><td colSpan={5} className="p-4 text-center text-[#6B7280]">尚無執行紀錄</td></tr>
+                    ) : (
+                      runs.map((run) => (
+                        <tr key={run.run_id} onClick={() => setSelectedRun(run)} className="hover:bg-[#E9F0E9] cursor-pointer group">
+                          <td className="p-2 truncate max-w-[200px]">{run.query}</td>
+                          <td className="p-2"><span className={`px-2 py-0.5 rounded text-xs font-medium ${statusColor(run.status)}`}>{run.status}</span></td>
+                          <td className="p-2">{run.duration_ms} ms</td>
+                          <td className="p-2">{run.tool_calls?.length || 0}</td>
+                          <td className="p-2">{run.retry_count || 0}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div className="lg:col-span-1 card p-4">
+              <h3 className="font-semibold text-[#27332F] mb-3">快速操作</h3>
+              <div className="space-y-2">
+                <button onClick={fetchRuns} className="btn-primary w-full">重新整理</button>
+                <button onClick={fetchMetrics} className="text-xs text-[#6B7280] hover:text-[#27332F] underline w-full justify-start">重新載入指標</button>
+              </div>
+              {selectedRun && (
+                <div className="mt-4 p-3 bg-[#E9F0E9] rounded-lg">
+                  <div className="text-xs text-[#6B7280] mb-1">已選取執行</div>
+                  <div className="text-sm font-medium text-[#27332F] truncate">{selectedRun.query}</div>
+                  <button
+                    onClick={() => setActiveTab("trace")}
+                    className="mt-2 text-xs text-[#0ea5e9] hover:underline"
+                  >
+                    查看追蹤詳情 →
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeTab === "trace" && (
+          <div className="card p-4">
+            <h3 className="font-semibold text-[#27332F] mb-3">Execution Trace 時間軸</h3>
+            {!selectedRun ? (
+              <div className="text-center py-8 text-[#6B7280]">請從 Overview 選取一個執行紀錄</div>
+            ) : tracesLoading ? (
+              <div className="text-center py-8 text-[#6B7280]">載入追蹤中…</div>
+            ) : traces.length === 0 ? (
+              <div className="text-center py-8 text-[#6B7280]">無追蹤事件</div>
+            ) : (
+              <div className="space-y-3">
+                {traces.map((ev: any) => (
+                  <div key={ev.id} className="flex gap-3 p-3 bg-[#F7F8F5] rounded-xl border border-[#DCE3DD]">
+                    <div className="w-8 h-8 rounded-full bg-[#E9F0E9] flex items-center justify-center text-xs font-mono text-[#6B7280] flex-shrink-0">
+                      {ev.sequence}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 mb-1">
+                        <span className="text-xs font-medium text-[#27332F]">{ev.event_type}</span>
+                        {ev.node_name && <span className="text-xs text-[#0ea5e9]">{ev.node_name}</span>}
+                      </div>
+                      {ev.payload && (
+                        <div className="bg-white p-2 rounded border border-[#DCE3DD] text-xs overflow-x-auto">
+                          <pre className="font-mono text-[10px] text-[#6B7280] break-all">{JSON.stringify(ev.payload, null, 2)}</pre>
+                        </div>
+                      )}
+                      <div className="text-xs text-[#9CA3AF] mt-1">{ev.timestamp}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === "tools" && (
+          <div className="card p-4">
+            <h3 className="font-semibold text-[#27332F] mb-3">Tool Inspector</h3>
+            {!selectedRun ? (
+              <div className="text-center py-8 text-[#6B7280]">請從 Overview 選取一個執行紀錄</div>
+            ) : toolsLoading ? (
+              <div className="text-center py-8 text-[#6B7280]">載入工具紀錄中…</div>
+            ) : tools.length === 0 ? (
+              <div className="text-center py-8 text-[#6B7280]">無工具執行紀錄</div>
+            ) : (
+              <div className="space-y-3">
+                {tools.map((t: any) => (
+                  <div key={t.id} className="p-3 rounded-xl border border-[#DCE3DD] bg-[#F7F8F5]">
+                    <div className="flex justify-between items-start mb-2">
+                      <span className="font-semibold text-[#27332F]">{t.tool_name}</span>
+                      <span className={`text-xs font-medium px-2 py-0.5 rounded ${t.status === "success" ? "bg-[#DCFCE7] text-[#16a34a]" : "bg-[#FEE2E2] text-[#dc2626]"}`}>{t.status}</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-xs mb-2">
+                      <div className="bg-white p-2 rounded border border-[#DCE3DD]">
+                        <div className="text-[#6B7280] text-[10px] mb-1">Input</div>
+                        <pre className="font-mono text-[10px] break-all">{t.input || ""}</pre>
+                      </div>
+                      <div className="bg-white p-2 rounded border border-[#DCE3DD]">
+                        <div className="text-[#6B7280] text-[10px] mb-1">Output</div>
+                        <pre className="font-mono text-[10px] break-all">{t.output || ""}</pre>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => handleCopy(JSON.stringify(t, null, 2))}
+                      className="text-xs text-[#0ea5e9] hover:underline flex items-center gap-1"
+                    >
+                      {copyMsg ? "✓" : "📋"} 複製 JSON
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === "evaluator" && (
+          <div className="card p-4">
+            <h3 className="font-semibold text-[#27332F] mb-3">Evaluator 細項</h3>
+            {!selectedRun ? (
+              <div className="text-center py-8 text-[#6B7280]">請從 Overview 選取一個執行紀錄</div>
+            ) : evalLoading ? (
+              <div className="text-center py-8 text-[#6B7280]">載入評估中…</div>
+            ) : !evaluation ? (
+              <div className="text-center py-8 text-[#6B7280]">無評估紀錄</div>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex justify-between items-center mb-4 p-3 bg-[#E9F0E9] rounded-xl">
+                  <div>
+                    <div className="text-xs text-[#6B7280]">整體狀態</div>
+                    <div className={`font-medium ${statusColor(evaluation.status)}`}>{evaluation.status}</div>
+                  </div>
+                  <div className="text-right">
+                    {evaluation.score != null && (
+                      <div className="text-2xl font-bold text-[#27332F]">{evaluation.score}</div>
+                    )}
+                    {evaluation.retry_recommended && (
+                      <span className="text-xs bg-[#FEF3C7] text-[#d97706] px-2 py-0.5 rounded">建議重試</span>
+                    )}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  {(evaluation.result || []).map((item: any, idx: number) => (
+                    <div key={idx} className="p-3 rounded-xl border border-[#DCE3DD] flex items-center justify-between">
+                      <div>
+                        <div className="font-medium text-[#27332F]">{item.name}</div>
+                        <div className="text-xs text-[#6B7280]">{item.reason || ""}</div>
+                      </div>
+                      <div className={`w-6 h-6 rounded-full flex items-center justify-center ${item.passed ? "bg-[#DCFCE7] text-[#16a34a]" : "bg-[#FEE2E2] text-[#dc2626]"}`}>
+                        {item.passed ? "✓" : "✗"}
+                      </div>
+                      {item.score != null && (
+                        <span className="text-sm font-mono text-[#6B7280]">{item.score}</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === "retry" && (
+          <div className="card p-4">
+            <h3 className="font-semibold text-[#27332F] mb-3">Retry & Recovery</h3>
+            {selectedRun ? (
+              <div className="space-y-4">
+                <div className="p-3 rounded-xl border border-[#DCE3DD] bg-[#F7F8F5]">
+                  <div className="text-xs text-[#6B7280] mb-1">當前執行查詢</div>
+                  <div className="font-medium text-[#27332F]">{selectedRun.query}</div>
+                  <div className="text-xs text-[#6B7280] mt-1">重試次數：{selectedRun.retry_count || 0}</div>
+                </div>
+                <button
+                  onClick={() => {
+                    setLoading(true);
+                    agentService.retryRun(selectedRun.run_id).then((res) => {
+                      setSelectedRun(res.data);
+                      fetchRuns();
+                      fetchMetrics();
+                      setLoading(false);
+                    }).catch(() => setLoading(false));
+                  }}
+                  disabled={loading}
+                  className="btn-primary w-full"
+                >
+                  {loading ? "重試中…" : "重新執行此查詢"}
+                </button>
+                <div className="text-xs text-[#9CA3AF]">
+                  重試將使用相同查詢重新執行 Agent，並產生新的執行紀錄。
+                </div>
+              </div>
+            ) : (
+              <div className="text-center py-8 text-[#6B7280]">請從 Overview 選取一個執行紀錄</div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

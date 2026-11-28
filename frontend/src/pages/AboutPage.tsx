@@ -1,0 +1,97 @@
+export default function AboutPage() {
+  return (
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+      <h1 className="text-3xl font-bold text-[#27332F] mb-8">關於本專案</h1>
+
+      <section className="mb-12">
+        <h2 className="text-xl font-bold text-[#27332F] mb-4">產品定位</h2>
+        <p className="text-[#6B7280] leading-relaxed mb-4">
+          <strong>Taiwan Tourism AI Agent</strong> 是一個結合「AI 旅遊探索 × 智慧行程規劃 × Agent Harness 技術展示」的平台。
+        </p>
+        <p className="text-[#6B7280] leading-relaxed">
+          一般使用者可以將其當作好用的台灣旅遊網站；技術愛好者與評審則可以進入
+          <strong>Agent Lab</strong> 區域，觀察 Agent 如何選擇工具、執行任務、驗證答案、失敗重試及狀態恢復。
+        </p>
+      </section>
+
+      <section className="mb-12">
+        <h2 className="text-xl font-bold text-[#27332F] mb-4">資料來源</h2>
+        <ul className="list-disc pl-6 text-[#6B7280] space-y-2">
+          <li>景點資料：交通部觀光署開放資料（data.gov.tw/dataset/7777），共 6,000+ 筆景點</li>
+          <li>天氣資料：Open-Meteo API（免費，無需註冊）</li>
+          <li>交通路線：OSRM 公開伺服器（免費，無需 API Key）</li>
+          <li>地圖底圖：OpenStreetMap（Leaflet）</li>
+        </ul>
+      </section>
+
+      <section className="mb-12">
+        <h2 className="text-xl font-bold text-[#27332F] mb-4">技術架構</h2>
+        <div className="grid md:grid-cols-2 gap-6">
+          <div className="card p-4">
+            <h3 className="font-semibold text-[#27332F] mb-2">後端</h3>
+            <ul className="text-sm text-[#6B7280] space-y-1">
+              <li>Python 3.10 + FastAPI</li>
+              <li>LangGraph（Agent 工作流）</li>
+              <li>LangChain Core</li>
+              <li>Pydantic（資料驗證）</li>
+            </ul>
+          </div>
+          <div className="card p-4">
+            <h3 className="font-semibold text-[#27332F] mb-2">前端</h3>
+            <ul className="text-sm text-[#6B7280] space-y-1">
+              <li>React 18 + Vite + TypeScript</li>
+              <li>Tailwind CSS</li>
+              <li>Leaflet + OpenStreetMap（地圖）</li>
+              <li>Zustand（狀態管理）</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2 className="text-xl font-bold text-[#27332F] mb-4">四個主要區域</h2>
+        <table className="w-full text-left border-collapse border border-[#DCE3DD]">
+          <thead>
+            <tr className="bg-[#F7F8F5] border-b border-[#DCE3DD]">
+              <th className="px-4 py-2 font-medium text-[#6B7280]">頁面</th>
+              <th className="px-4 py-2 font-medium text-[#6B7280]">路徑</th>
+              <th className="px-4 py-2 font-medium text-[#6B7280]">主要用途</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#DCE3DD]">
+            <tr>
+              <td className="px-4 py-2">首頁</td>
+              <td className="px-4 py-2 font-mono text-xs">/</td>
+              <td className="px-4 py-2">產品介紹、快速開始</td>
+            </tr>
+            <tr>
+              <td className="px-4 py-2">AI 助理</td>
+              <td className="px-4 py-2 font-mono text-xs">/chat</td>
+              <td className="px-4 py-2">自然語言問答、景點推薦、天氣、交通</td>
+            </tr>
+            <tr>
+              <td className="px-4 py-2">景點探索</td>
+              <td className="px-4 py-2 font-mono text-xs">/explore</td>
+              <td className="px-4 py-2">搜尋、篩選、地圖、詳細資訊</td>
+            </tr>
+            <tr>
+              <td className="px-4 py-2">行程規劃</td>
+              <td className="px-4 py-2 font-mono text-xs">/itinerary</td>
+              <td className="px-4 py-2">收藏、行程排序、交通資訊</td>
+            </tr>
+            <tr>
+              <td className="px-4 py-2">Agent Lab</td>
+              <td className="px-4 py-2 font-mono text-xs">/agent-lab</td>
+              <td className="px-4 py-2">Tool Calling、Evaluator、Retry、Tracing</td>
+            </tr>
+            <tr>
+              <td className="px-4 py-2">專案介紹</td>
+              <td className="px-4 py-2 font-mono text-xs">/about</td>
+              <td className="px-4 py-2">架構、資料來源、技術說明</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </div>
+  );
+}

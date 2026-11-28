@@ -98,6 +98,18 @@ class AttractionResult(BaseModel):
     source: Optional[str] = None
     source_url: Optional[str] = None
     last_updated: Optional[str] = None
+    images: Optional[List[Dict[str, Any]]] = None
+    phones: Optional[List[str]] = None
+    traffic_info: Optional[str] = None
+    parking_info: Optional[str] = None
+    fee_info: Optional[str] = None
+    service_time_info: Optional[str] = None
+    visit_duration: Optional[str] = None
+    is_free: Optional[bool] = None
+    website_url: Optional[str] = None
+    social_media: Optional[List[Dict[str, Any]]] = None
+    attraction_classes: Optional[List[int]] = None
+    distance_km: Optional[float] = None
 
 
 class AttractionSearchOutput(BaseModel):
@@ -348,6 +360,17 @@ class AttractionsTool(BaseTool):
                 source=a.get("source"),
                 source_url=a.get("source_url"),
                 last_updated=a.get("last_updated"),
+                images=a.get("images"),
+                phones=a.get("phones"),
+                traffic_info=a.get("traffic_info"),
+                parking_info=a.get("parking_info"),
+                fee_info=a.get("fee_info"),
+                service_time_info=a.get("service_time_info"),
+                visit_duration=a.get("visit_duration"),
+                is_free=a.get("is_free"),
+                website_url=a.get("website_url"),
+                social_media=a.get("social_media"),
+                attraction_classes=a.get("attraction_classes"),
             ))
 
         output = AttractionSearchOutput(
@@ -368,19 +391,483 @@ class AttractionsTool(BaseTool):
         return ToolResult.ok(output)
 
 
-if __name__ == "__main__":
-    # Quick test
-    tool = AttractionsTool()
-    from src.tools.attractions import AttractionSearchInput
-    result = tool.execute(AttractionSearchInput(city="台北市中正區", category="sightseeing"))
-    print(result.success)
-    if result.success:
-        print(f"Found {result.data.count} results")
-        for r in result.data.results[:5]:
-            print(f"  {r.name} ({r.district}) [{r.category}]")
+# =============================================================================
+# Nearby Attraction Tool (distance-based recommendation)
+# =============================================================================
+
+class NearbyAttractionInput(BaseModel):
+    """Input for finding attractions near a given location."""
+    latitude: float = Field(..., description="Center latitude")
+    longitude: float = Field(..., description="Center longitude")
+    radius_km: float = Field(default=5.0, description="Search radius in kilometers", ge=0.1, le=50)
+    category: str = Field("", description="Optional category filter")
+    limit: int = Field(default=20, description="Maximum results", ge=1, le=100)
+    language: str = Field(default="zh-TW", description="Response language")
+
+
+class NearbyAttractionOutput(BaseModel):
+    """Output for nearby attraction search."""
+    center_latitude: float
+    center_longitude: float
+    radius_km: float
+    count: int
+    results: List[AttractionResult]
+    language: str = "zh-TW"
+
+
+class NearbyAttractionTool(BaseTool):
+    """Find attractions near a geographic point using Haversine distance."""
+
+    name = "search_nearby_attractions"
+    description = "Find attractions near a given latitude/longitude within a radius (km)"
+    input_schema = NearbyAttractionInput
+    output_schema = NearbyAttractionOutput
+
+    def __init__(self):
+        super().__init__()
+        self._dataset_cache = None
+        self._corrections_cache = None
+
+    def _load_corrections(self) -> Dict[str, Any]:
+        """Load category corrections from YAML file."""
+        if self._corrections_cache is not None:
+            return self._corrections_cache
+        try:
+            import yaml
+            if CORRECTIONS_PATH.exists():
+                with open(CORRECTIONS_PATH, "r", encoding="utf-8") as f:
+                    self._corrections_cache = yaml.safe_load(f) or {}
+            else:
+                self._corrections_cache = {}
+        except Exception:
+            self._corrections_cache = {}
+        return self._corrections_cache
+
+    def _apply_corrections(self, attraction: Dict[str, Any]) -> Dict[str, Any]:
+        """Apply category/tag corrections to an attraction."""
+        corrections = self._load_corrections()
+        attr_id = attraction.get("id")
+        if attr_id and attr_id in corrections:
+            corrected = attraction.copy()
+            corrected.update(corrections[attr_id])
+            return corrected
+        name = attraction.get("name", "")
+        category = attraction.get("category", "")
+        if category == "accommodation":
+            misclassified_keywords = [
+                "圖書館", "博物館", "紀念堂", "古蹟", "廟宇", "寺廟", "祠堂",
+                "牌坊", "寶塔", "石刻", "碣", "牧馬侯祠", "總兵署", "家廟",
+                "節孝坊", "恩榮坊", "將軍第", "秀才厝", "慈德宮", "虛江嘯臥",
+                "漢影雲根", "文臺寶塔", "海印寺", "豐蓮山", "邱良功母",
+                "陳禎恩榮", "邱良功墓", "文物館", "藝文中心", "文化中心"
+            ]
+            if any(kw in name for kw in misclassified_keywords):
+                corrected = attraction.copy()
+                corrected["category"] = "sightseeing"
+                existing_tags = set(corrected.get("tags", []))
+                existing_tags.update(["文化資產", "古蹟"])
+                corrected["tags"] = list(existing_tags)
+                return corrected
+        return attraction
+
+    def _load_dataset(self) -> Dict[str, Any]:
+        if self._dataset_cache is not None:
+            return self._dataset_cache
+        if not DATASET_PATH.exists():
+            raise FileNotFoundError(f"Dataset not found: {DATASET_PATH}")
+        with open(DATASET_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if "attractions" in data:
+            data["attractions"] = [self._apply_corrections(a) for a in data["attractions"]]
+        self._dataset_cache = data
+        return self._dataset_cache
+
+    @staticmethod
+    def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+        """Calculate great-circle distance between two points in kilometers."""
+        import math
+        R = 6371.0
+        lat1_r, lon1_r = math.radians(lat1), math.radians(lon1)
+        lat2_r, lon2_r = math.radians(lat2), math.radians(lon2)
+        dlat = lat2_r - lat1_r
+        dlon = lon2_r - lon1_r
+        a = math.sin(dlat / 2) ** 2 + math.cos(lat1_r) * math.cos(lat2_r) * math.sin(dlon / 2) ** 2
+        c = 2 * math.asin(math.sqrt(a))
+        return R * c
+
+    def execute(self, input: NearbyAttractionInput) -> ToolResult:
+        try:
+            dataset = self._load_dataset()
+        except FileNotFoundError as e:
+            return ToolResult.fail(error_type="data_not_found", message=str(e), retryable=False)
+
+        attractions = dataset.get("attractions", [])
+        if not attractions:
+            return ToolResult.fail(error_type="invalid_dataset", message="No attractions", retryable=False)
+
+        nearby = []
+        for a in attractions:
+            lat = a.get("latitude")
+            lon = a.get("longitude")
+            if lat is None or lon is None:
+                continue
+            dist = self._haversine_km(input.latitude, input.longitude, lat, lon)
+            if dist <= input.radius_km:
+                a_copy = a.copy()
+                a_copy["_distance_km"] = round(dist, 2)
+                nearby.append(a_copy)
+
+        # Sort by distance
+        nearby.sort(key=lambda x: x.get("_distance_km", float("inf")))
+
+        # Category filter
+        if input.category:
+            nearby = [a for a in nearby if self._matches_category(a, input.category)]
+
+        limited = nearby[:input.limit]
+
+        results = []
+        for a in limited:
+            results.append(AttractionResult(
+                id=a.get("id"),
+                name=a.get("name", "未知"),
+                city=a.get("city", ""),
+                district=a.get("district"),
+                category=a.get("category", ""),
+                tags=a.get("tags", []),
+                description=a.get("description"),
+                address=a.get("address"),
+                latitude=a.get("latitude"),
+                longitude=a.get("longitude"),
+                family_suitability=a.get("family_suitability"),
+                indoor_outdoor=a.get("indoor_outdoor"),
+                source=a.get("source"),
+                source_url=a.get("source_url"),
+                last_updated=a.get("last_updated"),
+                images=a.get("images"),
+                phones=a.get("phones"),
+                traffic_info=a.get("traffic_info"),
+                parking_info=a.get("parking_info"),
+                fee_info=a.get("fee_info"),
+                service_time_info=a.get("service_time_info"),
+                visit_duration=a.get("visit_duration"),
+                is_free=a.get("is_free"),
+                website_url=a.get("website_url"),
+                social_media=a.get("social_media"),
+                attraction_classes=a.get("attraction_classes"),
+                distance_km=a.get("_distance_km"),
+            ))
+
+        output = NearbyAttractionOutput(
+            center_latitude=input.latitude,
+            center_longitude=input.longitude,
+            radius_km=input.radius_km,
+            count=len(results),
+            results=results,
+            language=input.language,
+        )
+        return ToolResult.ok(output)
+
+
+# =============================================================================
+# Random Attraction Tool
+# =============================================================================
+
+class RandomAttractionInput(BaseModel):
+    """Input for random attraction recommendation."""
+    city: str = Field("", description="Optional city filter")
+    category: str = Field("", description="Optional category filter")
+    language: str = Field(default="zh-TW", description="Response language")
+
+
+class RandomAttractionOutput(BaseModel):
+    """Output for random attraction."""
+    attraction: AttractionResult
+    language: str = "zh-TW"
+
+
+class RandomAttractionTool(BaseTool):
+    """Recommend a random attraction."""
+
+    name = "get_random_attraction"
+    description = "Get a random attraction, optionally filtered by city or category"
+    input_schema = RandomAttractionInput
+    output_schema = RandomAttractionOutput
+
+    def __init__(self):
+        super().__init__()
+        self._dataset_cache = None
+        self._corrections_cache = None
+
+    def _load_corrections(self) -> Dict[str, Any]:
+        """Load category corrections from YAML file."""
+        if self._corrections_cache is not None:
+            return self._corrections_cache
+        try:
+            import yaml
+            if CORRECTIONS_PATH.exists():
+                with open(CORRECTIONS_PATH, "r", encoding="utf-8") as f:
+                    self._corrections_cache = yaml.safe_load(f) or {}
+            else:
+                self._corrections_cache = {}
+        except Exception:
+            self._corrections_cache = {}
+        return self._corrections_cache
+
+    def _apply_corrections(self, attraction: Dict[str, Any]) -> Dict[str, Any]:
+        """Apply category/tag corrections to an attraction."""
+        corrections = self._load_corrections()
+        attr_id = attraction.get("id")
+        if attr_id and attr_id in corrections:
+            corrected = attraction.copy()
+            corrected.update(corrections[attr_id])
+            return corrected
+        name = attraction.get("name", "")
+        category = attraction.get("category", "")
+        if category == "accommodation":
+            misclassified_keywords = [
+                "圖書館", "博物館", "紀念堂", "古蹟", "廟宇", "寺廟", "祠堂",
+                "牌坊", "寶塔", "石刻", "碣", "牧馬侯祠", "總兵署", "家廟",
+                "節孝坊", "恩榮坊", "將軍第", "秀才厝", "慈德宮", "虛江嘯臥",
+                "漢影雲根", "文臺寶塔", "海印寺", "豐蓮山", "邱良功母",
+                "陳禎恩榮", "邱良功墓", "文物館", "藝文中心", "文化中心"
+            ]
+            if any(kw in name for kw in misclassified_keywords):
+                corrected = attraction.copy()
+                corrected["category"] = "sightseeing"
+                existing_tags = set(corrected.get("tags", []))
+                existing_tags.update(["文化資產", "古蹟"])
+                corrected["tags"] = list(existing_tags)
+                return corrected
+        return attraction
+
+    def _load_dataset(self) -> Dict[str, Any]:
+        if self._dataset_cache is not None:
+            return self._dataset_cache
+        if not DATASET_PATH.exists():
+            raise FileNotFoundError(f"Dataset not found: {DATASET_PATH}")
+        with open(DATASET_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if "attractions" in data:
+            data["attractions"] = [self._apply_corrections(a) for a in data["attractions"]]
+        self._dataset_cache = data
+        return self._dataset_cache
+
+    def execute(self, input: RandomAttractionInput) -> ToolResult:
+        import random
+        try:
+            dataset = self._load_dataset()
+        except FileNotFoundError as e:
+            return ToolResult.fail(error_type="data_not_found", message=str(e), retryable=False)
+
+        attractions = dataset.get("attractions", [])
+        if not attractions:
+            return ToolResult.fail(error_type="invalid_dataset", message="No attractions", retryable=False)
+
+        # Filter by city if specified
+        if input.city:
+            search_city = self._normalize_city(input.city)
+            attractions = [a for a in attractions if self._matches_city(a, search_city)]
+
+        # Filter by category if specified
+        if input.category:
+            attractions = [a for a in attractions if self._matches_category(a, input.category)]
+
+        if not attractions:
+            return ToolResult.fail(error_type="not_found", message="No matching attractions", retryable=False)
+
+        chosen = random.choice(attractions)
+
+        result = AttractionResult(
+            id=chosen.get("id"),
+            name=chosen.get("name", "未知"),
+            city=chosen.get("city", ""),
+            district=chosen.get("district"),
+            category=chosen.get("category", ""),
+            tags=chosen.get("tags", []),
+            description=chosen.get("description"),
+            address=chosen.get("address"),
+            latitude=chosen.get("latitude"),
+            longitude=chosen.get("longitude"),
+            family_suitability=chosen.get("family_suitability"),
+            indoor_outdoor=chosen.get("indoor_outdoor"),
+            source=chosen.get("source"),
+            source_url=chosen.get("source_url"),
+            last_updated=chosen.get("last_updated"),
+            images=chosen.get("images"),
+            phones=chosen.get("phones"),
+            traffic_info=chosen.get("traffic_info"),
+            parking_info=chosen.get("parking_info"),
+            fee_info=chosen.get("fee_info"),
+            service_time_info=chosen.get("service_time_info"),
+            visit_duration=chosen.get("visit_duration"),
+            is_free=chosen.get("is_free"),
+            website_url=chosen.get("website_url"),
+            social_media=chosen.get("social_media"),
+            attraction_classes=chosen.get("attraction_classes"),
+        )
+
+        output = RandomAttractionOutput(attraction=result, language=input.language)
+        return ToolResult.ok(output)
+
+
+# =============================================================================
+# Attraction Comparison Tool
+# =============================================================================
+
+class AttractionComparisonInput(BaseModel):
+    """Input for comparing multiple attractions."""
+    attraction_ids: List[str] = Field(..., description="List of attraction IDs to compare", min_length=2, max_length=5)
+    language: str = Field(default="zh-TW", description="Response language")
+
+
+class AttractionComparisonOutput(BaseModel):
+    """Output for attraction comparison."""
+    comparisons: List[AttractionResult]
+    language: str = "zh-TW"
+
+
+class AttractionComparisonTool(BaseTool):
+    """Compare multiple attractions side by side."""
+
+    name = "compare_attractions"
+    description = "Compare multiple attractions by their IDs"
+    input_schema = AttractionComparisonInput
+    output_schema = AttractionComparisonOutput
+
+    def __init__(self):
+        super().__init__()
+        self._dataset_cache = None
+        self._corrections_cache = None
+
+    def _load_corrections(self) -> Dict[str, Any]:
+        """Load category corrections from YAML file."""
+        if self._corrections_cache is not None:
+            return self._corrections_cache
+        try:
+            import yaml
+            if CORRECTIONS_PATH.exists():
+                with open(CORRECTIONS_PATH, "r", encoding="utf-8") as f:
+                    self._corrections_cache = yaml.safe_load(f) or {}
+            else:
+                self._corrections_cache = {}
+        except Exception:
+            self._corrections_cache = {}
+        return self._corrections_cache
+
+    def _apply_corrections(self, attraction: Dict[str, Any]) -> Dict[str, Any]:
+        """Apply category/tag corrections to an attraction."""
+        corrections = self._load_corrections()
+        attr_id = attraction.get("id")
+        if attr_id and attr_id in corrections:
+            corrected = attraction.copy()
+            corrected.update(corrections[attr_id])
+            return corrected
+        name = attraction.get("name", "")
+        category = attraction.get("category", "")
+        if category == "accommodation":
+            misclassified_keywords = [
+                "圖書館", "博物館", "紀念堂", "古蹟", "廟宇", "寺廟", "祠堂",
+                "牌坊", "寶塔", "石刻", "碣", "牧馬侯祠", "總兵署", "家廟",
+                "節孝坊", "恩榮坊", "將軍第", "秀才厝", "慈德宮", "虛江嘯臥",
+                "漢影雲根", "文臺寶塔", "海印寺", "豐蓮山", "邱良功母",
+                "陳禎恩榮", "邱良功墓", "文物館", "藝文中心", "文化中心"
+            ]
+            if any(kw in name for kw in misclassified_keywords):
+                corrected = attraction.copy()
+                corrected["category"] = "sightseeing"
+                existing_tags = set(corrected.get("tags", []))
+                existing_tags.update(["文化資產", "古蹟"])
+                corrected["tags"] = list(existing_tags)
+                return corrected
+        return attraction
+
+    def _load_dataset(self) -> Dict[str, Any]:
+        if self._dataset_cache is not None:
+            return self._dataset_cache
+        if not DATASET_PATH.exists():
+            raise FileNotFoundError(f"Dataset not found: {DATASET_PATH}")
+        with open(DATASET_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if "attractions" in data:
+            data["attractions"] = [self._apply_corrections(a) for a in data["attractions"]]
+        self._dataset_cache = data
+        return self._dataset_cache
+
+    def execute(self, input: AttractionComparisonInput) -> ToolResult:
+        try:
+            dataset = self._load_dataset()
+        except FileNotFoundError as e:
+            return ToolResult.fail(error_type="data_not_found", message=str(e), retryable=False)
+
+        attractions = dataset.get("attractions", [])
+        by_id = {a.get("id"): a for a in attractions if a.get("id")}
+
+        results = []
+        for aid in input.attraction_ids:
+            a = by_id.get(aid)
+            if not a:
+                continue
+            results.append(AttractionResult(
+                id=a.get("id"),
+                name=a.get("name", "未知"),
+                city=a.get("city", ""),
+                district=a.get("district"),
+                category=a.get("category", ""),
+                tags=a.get("tags", []),
+                description=a.get("description"),
+                address=a.get("address"),
+                latitude=a.get("latitude"),
+                longitude=a.get("longitude"),
+                family_suitability=a.get("family_suitability"),
+                indoor_outdoor=a.get("indoor_outdoor"),
+                source=a.get("source"),
+                source_url=a.get("source_url"),
+                last_updated=a.get("last_updated"),
+                images=a.get("images"),
+                phones=a.get("phones"),
+                traffic_info=a.get("traffic_info"),
+                parking_info=a.get("parking_info"),
+                fee_info=a.get("fee_info"),
+                service_time_info=a.get("service_time_info"),
+                visit_duration=a.get("visit_duration"),
+                is_free=a.get("is_free"),
+                website_url=a.get("website_url"),
+                social_media=a.get("social_media"),
+                attraction_classes=a.get("attraction_classes"),
+            ))
+
+        output = AttractionComparisonOutput(comparisons=results, language=input.language)
+        return ToolResult.ok(output)
+
+
+# =============================================================================
+# Convenience functions
+# =============================================================================
 
 def search_attractions(city: str, category: str = "", language: str = "zh-TW", limit: int = 20):
     """Convenience function for direct attraction search."""
     tool = AttractionsTool()
     return tool(AttractionSearchInput(city=city, category=category, language=language, limit=limit))
+
+
+def search_nearby_attractions(latitude: float, longitude: float, radius_km: float = 5.0,
+                               category: str = "", limit: int = 20, language: str = "zh-TW"):
+    """Convenience function for nearby attraction search."""
+    tool = NearbyAttractionTool()
+    return tool(NearbyAttractionInput(latitude=latitude, longitude=longitude,
+                                       radius_km=radius_km, category=category,
+                                       limit=limit, language=language))
+
+
+def get_random_attraction(city: str = "", category: str = "", language: str = "zh-TW"):
+    """Convenience function for random attraction."""
+    tool = RandomAttractionTool()
+    return tool(RandomAttractionInput(city=city, category=category, language=language))
+
+
+def compare_attractions(attraction_ids: List[str], language: str = "zh-TW"):
+    """Convenience function for attraction comparison."""
+    tool = AttractionComparisonTool()
+    return tool(AttractionComparisonInput(attraction_ids=attraction_ids, language=language))
 

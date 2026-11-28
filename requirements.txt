@@ -2,12 +2,14 @@
 openai
 python-dotenv
 requests
+httpx
 langgraph
 langchain-core
 fastapi
 uvicorn[standard]
 pydantic
 pydantic-settings
+sqlalchemy
 
 # Optional: Dashboard (install with: pip install -e .[dashboard])
 # streamlit

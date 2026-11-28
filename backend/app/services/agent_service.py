@@ -1,0 +1,142 @@
+"""Agent service - runs, traces, metrics (Agent Lab)."""
+
+from app.repositories.agent_run_repository import AgentRunRepository
+from app.schemas.agent import (
+    AgentMetricsResponse,
+    AgentRunListResponse,
+    AgentRunResponse,
+    AgentTestRunResponse,
+    EvaluationResponse,
+    ToolExecutionResponse,
+    TraceEventResponse,
+)
+
+
+class AgentService:
+    def __init__(self, repo: AgentRunRepository):
+        self.repo = repo
+
+    def list(self, db, limit: int = 50, offset: int = 0) -> AgentRunListResponse:
+        runs = self.repo.list_all(limit=limit, offset=offset)
+        total = db.query(__import__("app.models.agent_run", fromlist=["AgentRun"]).AgentRun).count()
+        return AgentRunListResponse(
+            items=[AgentRunResponse.model_validate(r) for r in runs],
+            total=total,
+        )
+
+    def get(self, db, run_id: str) -> AgentRunResponse | None:
+        run = self.repo.get(run_id)
+        if not run:
+            return None
+        return AgentRunResponse.model_validate(run)
+
+    def get_traces(self, db, run_id: str) -> list[TraceEventResponse]:
+        from app.models.trace_event import TraceEvent
+        rows = (
+            db.query(TraceEvent)
+            .filter(TraceEvent.run_id == run_id)
+            .order_by(TraceEvent.sequence.asc())
+            .all()
+        )
+        return [TraceEventResponse.model_validate(r) for r in rows]
+
+    def get_tools(self, db, run_id: str) -> list[ToolExecutionResponse]:
+        from app.models.tool_execution import ToolExecution
+        rows = (
+            db.query(ToolExecution)
+            .filter(ToolExecution.run_id == run_id)
+            .order_by(ToolExecution.id.asc())
+            .all()
+        )
+        return [ToolExecutionResponse.model_validate(r) for r in rows]
+
+    def get_evaluation(self, db, run_id: str) -> EvaluationResponse | None:
+        from app.models.evaluation import Evaluation
+        row = (
+            db.query(Evaluation)
+            .filter(Evaluation.run_id == run_id)
+            .order_by(Evaluation.created_at.desc())
+            .first()
+        )
+        if not row:
+            return None
+        result = None
+        if row.result:
+            import json
+            try:
+                result = json.loads(row.result)
+            except json.JSONDecodeError:
+                result = None
+        return EvaluationResponse(
+            id=row.id,
+            run_id=row.run_id,
+            status=row.status,
+            score=row.score,
+            result=result,
+            retry_recommended=row.retry_recommended,
+            created_at=row.created_at,
+        )
+
+    def metrics(self, db) -> AgentMetricsResponse:
+        runs = self.repo.list_all(limit=10000)
+        total = len(runs)
+        if total == 0:
+            return AgentMetricsResponse(
+                total_runs=0, success_rate=0.0, average_duration_ms=0.0,
+                average_tool_calls=0.0, retry_rate=0.0, fallback_rate=0.0,
+                error_rate=0.0, tool_usage={}, status_distribution={}, intent_distribution={},
+            )
+        passed = sum(1 for r in runs if r.status == "passed")
+        error = sum(1 for r in runs if r.status == "error")
+        retried = sum(1 for r in runs if (r.retry_count or 0) > 0)
+
+        durations = [r.duration_ms for r in runs if r.duration_ms is not None]
+        tool_counts = [len(r.tool_calls or []) for r in runs]
+
+        tool_usage: dict[str, int] = {}
+        for r in runs:
+            for tc in r.tool_calls or []:
+                name = tc.get("name", "unknown") if isinstance(tc, dict) else "unknown"
+                tool_usage[name] = tool_usage.get(name, 0) + 1
+
+        status_dist: dict[str, int] = {}
+        for r in runs:
+            status_dist[r.status] = status_dist.get(r.status, 0) + 1
+
+        return AgentMetricsResponse(
+            total_runs=total,
+            success_rate=round(passed / total * 100, 1),
+            average_duration_ms=round(sum(durations) / len(durations), 1) if durations else 0.0,
+            average_tool_calls=round(sum(tool_counts) / len(tool_counts), 1) if tool_counts else 0.0,
+            retry_rate=round(retried / total * 100, 1),
+            fallback_rate=0.0,
+            error_rate=round(error / total * 100, 1),
+            tool_usage=tool_usage,
+            status_distribution=status_dist,
+            intent_distribution={},
+        )
+
+    def run_test(self, db, query: str, language: str = "zh-TW") -> AgentTestRunResponse:
+        """執行 Agent 測試案例，回傳執行紀錄。"""
+        from app.services.chat_service import ChatService
+        from app.repositories.conversation_repository import ConversationRepository
+        from app.repositories.agent_run_repository import AgentRunRepository
+        from app.schemas.chat import ChatRequest
+
+        svc = ChatService(ConversationRepository(db), AgentRunRepository(db))
+        req = ChatRequest(message=query, conversation_id=None, language=language)
+        import asyncio
+        result = asyncio.run(svc.run(db, req))
+        return AgentTestRunResponse(
+            run_id=result.run_id,
+            status=result.status,
+            conversation_id=result.conversation_id,
+        )
+
+    def retry_run(self, db, run_id: str) -> AgentTestRunResponse | None:
+        """重新執行指定的 Agent Run（使用原始查詢）。"""
+        from app.models.agent_run import AgentRun
+        run = db.get(AgentRun, run_id)
+        if not run:
+            return None
+        return self.run_test(db, run.query, language="zh-TW")

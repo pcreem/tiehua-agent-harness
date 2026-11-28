@@ -1,51 +1,27 @@
-# Multi-stage build for Tiehua Tourism Agent Harness API
-FROM python:3.11-slim as builder
+FROM node:20-alpine AS builder
 
-WORKDIR /app
+WORKDIR /app/frontend
+COPY frontend/package.json frontend/package-lock.json* ./
+RUN npm install
+COPY frontend/ ./
+RUN npm run build
 
-# Install build dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
-    && rm -rf /var/lib/apt/lists/*
-
-# Copy requirements
-COPY requirements.txt .
-
-# Install Python dependencies
-RUN pip install --no-cache-dir --user -r requirements.txt
-
-# Production stage
 FROM python:3.11-slim
 
 WORKDIR /app
 
-# Create non-root user
-RUN useradd --create-home --shell /bin/bash appuser
-
-# Copy installed packages from builder
-COPY --from=builder /root/.local /home/appuser/.local
-
-# Copy application code
-COPY src ./src
-COPY evaluation ./evaluation
-COPY data ./data
-COPY prompts ./prompts
-COPY config ./config 2>/dev/null || true
-
-# Set environment
-ENV PATH="/home/appuser/.local/bin:${PATH}"
-ENV PYTHONPATH="/app:${PYTHONPATH}"
+ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
-# Switch to non-root user
-USER appuser
+COPY pyproject.toml requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
 
-# Expose API port
+COPY backend/ ./backend/
+COPY src/ ./src/
+COPY data/ ./data/
+COPY nginx/default.conf ./nginx/default.conf
+COPY --from=builder /app/frontend/dist ./frontend/dist
+
 EXPOSE 8000
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost:8000/health || exit 1
-
-# Default command runs the API
-CMD ["python", "-m", "src.main"]
+CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]

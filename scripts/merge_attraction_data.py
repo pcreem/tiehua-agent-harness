@@ -1,447 +1,205 @@
-#!/usr/bin/env python3
-"""
-Merge AttractionList + AttractionFeeList + AttractionServiceTimeList into unified schema v2.
+"""Convert and merge new Taiwan attraction data into processed/attractions.json.
 
-Official data source: 交通部觀光署開放資料 (ProviderID: A15010000H)
-Updated: 2026-10-03
+Maps the new AttractionList.json format (from Taiwan Tourism Bureau) to the
+existing AttractionResult schema, enriching existing entries and adding new ones.
 """
 
 import json
-from datetime import datetime
 from pathlib import Path
-from typing import Dict, Any, List, Optional
-from dataclasses import dataclass, asdict
-from collections import defaultdict
-import hashlib
+from collections import Counter
 
-# ============================================================
-# 類別代碼對照表 (基於觀光署分類，需定期同步官方最新版)
-# ============================================================
-CLASS_CODE_MAP = {
-    1:  {"zh-TW": "一般觀光景點", "en": "General Sightseeing", "ja": "一般観光スポット", "category": "sightseeing"},
-    2:  {"zh-TW": "歷史古蹟", "en": "Historical Sites", "ja": "史跡", "category": "sightseeing"},
-    3:  {"zh-TW": "文化藝術", "en": "Culture & Arts", "ja": "文化芸術", "category": "sightseeing"},
-    4:  {"zh-TW": "產業參觀", "en": "Industrial Tours", "ja": "産業見学", "category": "activity"},
-    5:  {"zh-TW": "寺廟信仰", "en": "Temples & Religion", "ja": "寺院信仰", "category": "sightseeing"},
-    6:  {"zh-TW": "步道", "en": "Trails", "ja": "遊歩道", "category": "nature"},
-    7:  {"zh-TW": "其他", "en": "Others", "ja": "その他", "category": "sightseeing"},
-    8:  {"zh-TW": "博物館", "en": "Museums", "ja": "博物館", "category": "sightseeing"},
-    9:  {"zh-TW": "產業參觀", "en": "Industrial Tours", "ja": "産業見学", "category": "activity"},
-    11: {"zh-TW": "休閒農業", "en": "Leisure Agriculture", "ja": "レジャー農業", "category": "activity"},
-    12: {"zh-TW": "自然風景區", "en": "Natural Scenic Areas", "ja": "自然風景区", "category": "nature"},
-    13: {"zh-TW": "親子共遊", "en": "Family Activities", "ja": "親子遊び", "category": "activity"},
-    14: {"zh-TW": "無障礙環境", "en": "Accessible Environments", "ja": "バリアフリー環境", "category": "service"},
-    15: {"zh-TW": "餐飲", "en": "Food & Dining", "ja": "飲食", "category": "food"},
-    16: {"zh-TW": "森林遊樂區", "en": "Forest Recreation Areas", "ja": "森林遊楽区", "category": "nature"},
-    18: {"zh-TW": "遊憩區", "en": "Recreation Areas", "ja": "遊憩区", "category": "nature"},
-    19: {"zh-TW": "購物", "en": "Shopping", "ja": "ショッピング", "category": "service"},
-    23: {"zh-TW": "步道入口", "en": "Trail Entrances", "ja": "遊歩道入口", "category": "nature"},
-    24: {"zh-TW": "旅遊服務", "en": "Tourism Services", "ja": "観光サービス", "category": "service"},
-    25: {"zh-TW": "住宿", "en": "Accommodation", "ja": "宿泊", "category": "accommodation"},
-    254: {"zh-TW": "活動", "en": "Events", "ja": "イベント", "category": "activity"},
+BASE_DIR = Path(__file__).resolve().parent.parent
+EXISTING_PATH = BASE_DIR / "data" / "processed" / "attractions.json"
+NEW_PATH = BASE_DIR / "data" / "raw" / "attraction_new" / "AttractionList.json"
+OUTPUT_PATH = BASE_DIR / "data" / "processed" / "attractions.json"
+
+# Map numeric AttractionClasses to our category schema
+ATTRACTION_CLASS_MAP = {
+    1: "nature",      # General nature
+    2: "nature",      # Forest parks
+    3: "sightseeing", # Historical buildings
+    4: "sightseeing", # Temples
+    5: "sightseeing", # Museums
+    6: "activity",    # Cultural experience
+    7: "nature",      # Parks
+    8: "sightseeing", # Military/historical sites
+    9: "activity",    # Farms/agricultural tourism
+    10: "activity",   # Hot springs
+    11: "nature",     # Beaches/scenic spots
+    12: "nature",     # Beaches
+    13: "activity",   # Parks/golf
+    14: "activity",   # Breweries/experience
+    15: "activity",   # Parks/squares
+    16: "nature",     # Forest recreation areas
+    17: "nature",     # Wetland forests
+    18: "sightseeing",# Military sites
+    19: "nature",     # Ecological parks
+    20: "activity",   # Theme parks
+    21: "activity",   # Leisure farms
+    22: "sightseeing",# Old streets
+    23: "activity",   # Trains/transport
+    24: "nature",     # Ecological/fishing villages
+    25: "sightseeing",# Cultural venues
+    26: "nature",     # Nature education centers
+    27: "activity",   # Playgrounds
+    254: "nature",    # Hiking trails/gold mining towns
 }
 
+DEFAULT_CATEGORY = "sightseeing"
 
-def map_class_codes(codes: List[int]) -> Dict[str, Any]:
-    """Map attraction class codes to multilingual names and unified category."""
-    if not codes:
-        return {"class_names": {}, "primary_category": "sightseeing", "all_categories": ["sightseeing"]}
 
-    class_names = {"zh-TW": [], "en": [], "ja": []}
-    categories = set()
+def map_category(attraction_classes):
+    """Map numeric AttractionClasses to category string."""
+    if not attraction_classes:
+        return DEFAULT_CATEGORY
+    # Return the first matching mapped category, default to sightseeing
+    for cls in attraction_classes:
+        if cls in ATTRACTION_CLASS_MAP:
+            return ATTRACTION_CLASS_MAP[cls]
+    return DEFAULT_CATEGORY
 
-    for code in codes:
-        mapping = CLASS_CODE_MAP.get(code, {"zh-TW": f"未知分類({code})", "en": f"Unknown({code})", "ja": f"不明({code})", "category": "sightseeing"})
-        class_names["zh-TW"].append(mapping["zh-TW"])
-        class_names["en"].append(mapping["en"])
-        class_names["ja"].append(mapping["ja"])
-        categories.add(mapping["category"])
 
-    # Primary category: prefer accommodation > food > activity > nature > sightseeing > service
-    priority = ["accommodation", "food", "activity", "nature", "sightseeing", "service"]
-    primary = next((c for c in priority if c in categories), "sightseeing")
+def convert_attraction(item):
+    """Convert a single new-format attraction to the existing schema."""
+    postal = item.get("PostalAddress", {}) or {}
+    images = item.get("Images", []) or []
+
+    image_list = []
+    for img in images[:5]:  # Limit to 5 images for map viz
+        if img.get("URL"):
+            image_list.append({
+                "name": img.get("Name", ""),
+                "url": img.get("URL", ""),
+                "description": img.get("Description", ""),
+            })
+
+    telephones = item.get("Telephones", []) or []
+    phone_list = [t.get("Tel", "") for t in telephones if t.get("Tel")]
 
     return {
-        "class_names": {k: "、".join(v) for k, v in class_names.items()},
-        "primary_category": primary,
-        "all_categories": sorted(list(categories)),
-    }
-
-
-def correct_misclassified_food(
-    name: str,
-    primary_category: str,
-    all_categories: List[str],
-) -> tuple[str, List[str]]:
-    """Correct attractions misclassified as 'food' when the name indicates
-    they are actually parks, forests, plazas, trails, or nature areas.
-
-    Upstream 觀光署 data sometimes assigns class code 15 (餐飲/Food) to
-    parks and nature areas. These should be reclassified to 'nature' so
-    food searches do not return non-dining locations.
-    """
-    if primary_category != "food":
-        return primary_category, all_categories
-
-    # Keywords that indicate the item is NOT a food/dining venue
-    nature_keywords = [
-        "公園", "森林", "廣場", "步道", "遊樂區", "遊憩區", "風景區", "濕地",
-        "植物園", "動物園", "農場", "牧場", "溫泉", "海灘", "沙灘", "島嶼",
-        "自行車道", "園區", "樂園", "遊戲場", "滑梯", "綠地", "劇場",
-    ]
-    if any(k in name for k in nature_keywords):
-        # Reclassify to nature; keep food in all_categories as secondary tag
-        corrected = ["nature"]
-        if "food" in all_categories:
-            corrected.append("food")
-        return "nature", corrected
-
-    return primary_category, all_categories
-
-
-def parse_fee_info(fee_info_text: Optional[str]) -> List[Dict[str, Any]]:
-    """Parse inline FeeInfo text into structured format."""
-    if not fee_info_text:
-        return []
-
-    # Simple parsing for common patterns: "全票：80元；優待票：50元..."
-    fees = []
-    parts = fee_info_text.split("；")
-    for part in parts:
-        part = part.strip()
-        if not part:
-            continue
-        # Try to extract name and price
-        if "：" in part:
-            name, rest = part.split("：", 1)
-            price = None
-            # Extract numeric price
-            import re
-            match = re.search(r"(\d+(?:,\d{3})*)\s*元", rest)
-            if match:
-                price = int(match.group(1).replace(",", ""))
-            fees.append({
-                "name": name.strip(),
-                "price": price,
-                "description": rest.strip(),
-                "url": None
-            })
-        else:
-            fees.append({
-                "name": part,
-                "price": None,
-                "description": part,
-                "url": None
-            })
-    return fees
-
-
-def parse_service_time_info(st_text: Optional[str]) -> List[Dict[str, Any]]:
-    """Parse inline ServiceTimeInfo text into structured format."""
-    if not st_text:
-        return []
-
-    # Very basic parsing - the inline text is usually simple like "每日開放" or "09:00-18:00"
-    # For complex cases, the separate ServiceTimeList.json is better
-    return [{
-        "name": "營業時間",
-        "description": st_text,
-        "schedule": []  # Would need more sophisticated parsing
-    }]
-
-
-def build_unified_record(
-    attr: Dict[str, Any],
-    fee_map: Dict[str, Any],
-    st_map: Dict[str, Any],
-    retrieved_at: str = "",
-) -> Dict[str, Any]:
-    """Build unified schema v2 record from merged data."""
-
-    # Basic identifiers
-    attraction_id = attr.get("AttractionID", "")
-    name = attr.get("AttractionName", "")
-
-    # Class mapping
-    class_codes = attr.get("AttractionClasses", [])
-    class_info = map_class_codes(class_codes)
-
-    # Correct food->nature misclassifications for park/nature-named items
-    corrected_category, corrected_all_cats = correct_misclassified_food(
-        name, class_info["primary_category"], class_info["all_categories"]
-    )
-
-    # Address
-    addr = attr.get("PostalAddress", {})
-    city = addr.get("City", "")
-    district = addr.get("Town", "")
-    street = addr.get("StreetAddress", "")
-    zipcode = addr.get("ZipCode", "")
-    full_address = f"{city}{district}{street}".strip()
-
-    # Coordinates
-    lat = attr.get("PositionLat")
-    lon = attr.get("PositionLon")
-
-    # Description
-    description = attr.get("Description", "")
-
-    # Images
-    images = attr.get("Images", [])
-    image_urls = [img.get("URL") for img in images if img.get("URL")]
-
-    # Telephones
-    phones = [tel.get("Tel") for tel in attr.get("Telephones", []) if tel.get("Tel")]
-
-    # Fee info: prefer structured FeeList, fallback to inline FeeInfo
-    fee_data = fee_map.get(attraction_id, {})
-    structured_fees = fee_data.get("Fees", []) if fee_data else []
-    inline_fees = parse_fee_info(attr.get("FeeInfo"))
-    fees = structured_fees if structured_fees else inline_fees
-
-    # Service time: prefer structured ServiceTimeList, fallback to inline
-    st_data = st_map.get(attraction_id, {})
-    structured_st = st_data.get("ServiceTimes", []) if st_data else []
-    inline_st = parse_service_time_info(attr.get("ServiceTimeInfo"))
-    service_times = structured_st if structured_st else inline_st
-
-    # Parking
-    parking = attr.get("ParkingInfo")
-
-    # Facilities (code array, would need separate mapping)
-    facilities = attr.get("Facilities", [])
-
-    # Traffic
-    traffic = attr.get("TrafficInfo")
-
-    # Website
-    website = attr.get("WebsiteURL")
-
-    # Status flags
-    is_public = attr.get("IsPublicAccess", True)
-    is_free = attr.get("IsAccessibleForFree", True)
-
-    # Provenance
-    source = "交通部觀光署開放資料"
-    source_url = attr.get("WebsiteURL") or "https://admin.taiwan.net.tw/"
-    last_updated = attr.get("UpdateTime", "")
-    # Normalize to ISO 8601 if possible
-    # The UpdateTime format: "2026-10-03T02:30:03+08:00" - already ISO 8601
-
-    # Compute confidence based on data completeness
-    confidence = 0.0
-    if lat is not None and lon is not None:
-        confidence += 0.3
-    if description and len(description) > 50:
-        confidence += 0.2
-    if fees:
-        confidence += 0.1
-    if service_times:
-        confidence += 0.1
-    if image_urls:
-        confidence += 0.1
-    if traffic:
-        confidence += 0.1
-    if parking:
-        confidence += 0.1
-    if class_codes:
-        confidence += 0.1
-
-    # Generate deterministic ID hash for versioning
-    content_hash = hashlib.sha256(
-        f"{attraction_id}|{name}|{description}|{last_updated}".encode()
-    ).hexdigest()[:16]
-
-    return {
-        "id": attraction_id,
-        "content_hash": content_hash,
-        "names": {
-            "zh-TW": name,
-            "en": "",  # TODO: merge from En version
-            "ja": "",  # TODO: merge from Ja version
-        },
-        "class_names": class_info["class_names"],
-        "category": corrected_category,
-        "all_categories": corrected_all_cats,
-        "location": {
-            "address": {
-                "zh-TW": full_address,
-                "en": "",
-                "ja": "",
-            },
-            "city": city,
-            "district": district,
-            "zipcode": zipcode,
-            "street": street,
-            "latitude": lat,
-            "longitude": lon,
-            "geo_precision": "address" if lat and lon else "none",
-        },
-        "description": {
-            "zh-TW": description,
-            "en": "",
-            "ja": "",
-        },
-        "attributes": {
-            "fees": fees,
-            "service_times": service_times,
-            "parking": parking,
-            "facilities_codes": facilities,
-            "traffic_info": traffic,
-            "website_url": website,
-            "phone_numbers": phones,
-            "image_urls": image_urls,
-            "is_public_access": is_public,
-            "is_free_access": is_free,
-        },
-        "provenance": {
-            "source": source,
-            "source_url": source_url,
-            "provider_id": "A15010000H",
-            "license": "政府資料開放授權條款第1版",
-            "retrieved_at": retrieved_at,
-            "upstream_updated_at": last_updated,
-            "collector_version": "v2.0.0",
-        },
-        "quality": {
-            "confidence": round(confidence, 2),
-            "description_completeness": "full" if description and len(description) > 100 else "partial" if description else "missing",
-            "has_coordinates": lat is not None and lon is not None,
-            "has_fees": bool(fees),
-            "has_service_times": bool(service_times),
-            "has_images": bool(image_urls),
-            "reviewed_by": "none",
-            "review_date": None,
-        },
-        "i18n_status": {
-            "zh-TW": "complete",
-            "en": "missing",
-            "ja": "missing",
-        },
+        "id": item.get("AttractionID", ""),
+        "name": item.get("AttractionName", ""),
+        "city": postal.get("City", ""),
+        "district": postal.get("Town", ""),
+        "category": map_category(item.get("AttractionClasses", [])),
+        "tags": item.get("Tags", []) or [],
+        "description": item.get("Description", ""),
+        "address": postal.get("StreetAddress", ""),
+        "latitude": item.get("PositionLat"),
+        "longitude": item.get("PositionLon"),
+        "family_suitability": "general",
+        "indoor_outdoor": "outdoor",
+        "source": "交通部觀光署開放資料",
+        "source_url": item.get("WebsiteURL", ""),
+        "last_updated": item.get("UpdateTime", ""),
+        # New enriched fields
+        "images": image_list,
+        "phones": phone_list,
+        "traffic_info": item.get("TrafficInfo", ""),
+        "parking_info": item.get("ParkingInfo", ""),
+        "website_url": item.get("WebsiteURL", ""),
+        "social_media": item.get("SocialMediaURLs", []) or [],
+        "attraction_classes": item.get("AttractionClasses", []) or [],
+        "is_free": item.get("IsAccessibleForFree"),
+        "visit_duration": item.get("VisitDuration"),
     }
 
 
 def main():
-    base = Path(__file__).resolve().parent.parent / "data"
+    # Load existing data
+    print(f"Loading existing data from {EXISTING_PATH}")
+    with open(EXISTING_PATH, "r", encoding="utf-8") as f:
+        existing = json.load(f)
 
-    print("Loading AttractionList.json...")
-    with open(base / "Attraction-json" / "AttractionList.json", encoding="utf-8-sig") as f:
-        list_data = json.load(f)
-    attractions = list_data["Attractions"]
-    print(f"  Loaded {len(attractions)} attractions")
+    existing_attractions = existing.get("attractions", [])
+    print(f"Existing attractions: {len(existing_attractions)}")
 
-    print("Loading AttractionFeeList.json...")
-    with open(base / "Attraction-json" / "AttractionFeeList.json", encoding="utf-8-sig") as f:
-        fee_data = json.load(f)
-    fee_map = {item["AttractionID"]: item for item in fee_data["AttractionFees"]}
-    print(f"  Loaded {len(fee_map)} fee records")
+    # Build lookup by ID
+    existing_by_id = {}
+    for a in existing_attractions:
+        aid = a.get("id")
+        if aid:
+            existing_by_id[aid] = a
 
-    print("Loading AttractionServiceTimeList.json...")
-    with open(base / "Attraction-json" / "AttractionServiceTimeList.json", encoding="utf-8-sig") as f:
-        st_data = json.load(f)
-    st_map = {item["AttractionID"]: item for item in st_data["AttractionServiceTimes"]}
-    print(f"  Loaded {len(st_map)} service time records")
+    # Load new data
+    print(f"Loading new data from {NEW_PATH}")
+    with open(NEW_PATH, "r", encoding="utf-8-sig") as f:
+        new_data = json.load(f)
 
-    print("\nMerging records...")
-    upstream_update_time = list_data.get("UpdateTime") or ""
-    retrieved_at = datetime.now().astimezone().isoformat(timespec="seconds")
-    unified = []
-    for i, attr in enumerate(attractions):
-        unified.append(build_unified_record(attr, fee_map, st_map, retrieved_at=retrieved_at))
-        if (i + 1) % 1000 == 0:
-            print(f"  Processed {i + 1}/{len(attractions)}")
+    new_attractions = new_data.get("Attractions", [])
+    print(f"New attractions: {len(new_attractions)}")
 
-    print(f"\nTotal merged: {len(unified)}")
+    # Convert new data
+    converted = [convert_attraction(it) for it in new_attractions]
+    converted_by_id = {c["id"]: c for c in converted if c.get("id")}
 
-    # Statistics
-    cats = defaultdict(int)
-    cities = defaultdict(int)
-    for r in unified:
-        cats[r["category"]] += 1
-        cities[r["location"]["city"]] += 1
+    # Merge: existing entries enriched with new data, plus new-only entries
+    merged = []
+    new_only_count = 0
+    enriched_count = 0
 
-    print("\nCategory distribution:")
-    for cat, count in sorted(cats.items(), key=lambda x: -x[1]):
-        print(f"  {cat}: {count}")
+    for aid, existing_attr in existing_by_id.items():
+        if aid in converted_by_id:
+            # Enrich existing with new fields
+            new_attr = converted_by_id[aid]
+            merged_attr = existing_attr.copy()
+            merged_attr.update({
+                "images": new_attr.get("images", []),
+                "phones": new_attr.get("phones", []),
+                "traffic_info": new_attr.get("traffic_info", ""),
+                "parking_info": new_attr.get("parking_info", ""),
+                "website_url": new_attr.get("website_url", ""),
+                "social_media": new_attr.get("social_media", []),
+                "attraction_classes": new_attr.get("attraction_classes", []),
+                "is_free": new_attr.get("is_free"),
+                "visit_duration": new_attr.get("visit_duration"),
+                # Use new data's category if existing was empty/default
+                "category": new_attr.get("category", existing_attr.get("category", DEFAULT_CATEGORY)),
+                # Use new data's address/phones if more complete
+                "address": new_attr.get("address", existing_attr.get("address", "")),
+                "last_updated": new_attr.get("last_updated", existing_attr.get("last_updated", "")),
+            })
+            enriched_count += 1
+        else:
+            merged_attr = existing_attr
+        merged.append(merged_attr)
 
-    print("\nTop cities:")
-    for city, count in sorted(cities.items(), key=lambda x: -x[1])[:15]:
-        print(f"  {city}: {count}")
+    # Add new-only attractions
+    existing_ids = set(existing_by_id.keys())
+    for aid, new_attr in converted_by_id.items():
+        if aid not in existing_ids:
+            merged.append(new_attr)
+            new_only_count += 1
 
-    # Quality stats
-    with_coords = sum(1 for r in unified if r["quality"]["has_coordinates"])
-    with_desc = sum(1 for r in unified if r["quality"]["description_completeness"] == "full")
-    with_fees = sum(1 for r in unified if r["quality"]["has_fees"])
-    with_st = sum(1 for r in unified if r["quality"]["has_service_times"])
-
-    print(f"\nQuality metrics:")
-    print(f"  Has coordinates: {with_coords}/{len(unified)} ({with_coords/len(unified)*100:.1f}%)")
-    print(f"  Full description: {with_desc}/{len(unified)} ({with_desc/len(unified)*100:.1f}%)")
-    print(f"  Has fees: {with_fees}/{len(unified)} ({with_fees/len(unified)*100:.1f}%)")
-    print(f"  Has service times: {with_st}/{len(unified)} ({with_st/len(unified)*100:.1f}%)")
-
-    # Write output
+    # Build output
     output = {
         "metadata": {
-            "source": "交通部觀光署開放資料",
-            "source_url": "https://admin.taiwan.net.tw/",
-            "provider_id": "A15010000H",
-            "license": "政府資料開放授權條款第1版",
-            "retrieved_at": retrieved_at,
-            "upstream_update_time": upstream_update_time,
-            "total_records": len(unified),
-            "schema_version": "v2.0.0",
-            "language": "Zh_tw",
-            "note": "Merged from AttractionList + FeeList + ServiceTimeList. En/Ja names/descriptions pending.",
+            "source": "交通部觀光署開放資料 (merged)",
+            "total": len(merged),
+            "existing_count": len(existing_attractions),
+            "new_only_count": new_only_count,
+            "enriched_count": enriched_count,
+            "last_updated": new_data.get("UpdateTime", ""),
         },
-        "attractions": unified,
+        "attractions": merged,
     }
 
-    out_path = base / "processed" / "attractions_v2.json"
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(out_path, "w", encoding="utf-8") as f:
+    # Backup existing
+    backup_path = BASE_DIR / "data" / "processed" / "attractions.json.bak"
+    if not backup_path.exists():
+        import shutil
+        shutil.copy2(EXISTING_PATH, backup_path)
+        print(f"Backup created: {backup_path}")
+
+    # Write merged data
+    with open(OUTPUT_PATH, "w", encoding="utf-8") as f:
         json.dump(output, f, ensure_ascii=False, indent=2)
 
-    print(f"\n✅ Written to {out_path} ({out_path.stat().st_size / 1024 / 1024:.1f} MB)")
-
-    # Also write a backward-compatible version for the current tool
-    # The current tool expects: id, name, city, district, category, tags, description, address, latitude, longitude, family_suitability, indoor_outdoor, source, source_url, last_updated
-    print("\nGenerating backward-compatible version...")
-    compat = {
-        "metadata": output["metadata"],
-        "attractions": []
-    }
-    for r in unified:
-        # Build tags from all_categories (deduplicated; category is already included)
-        tags = list(dict.fromkeys(r["all_categories"]))
-        # Family suitability: infer from class_names
-        family_suit = "family_friendly" if "activity" in r["all_categories"] or "family" in str(r["class_names"]).lower() else "general"
-        # Indoor/outdoor: infer from category
-        indoor_outdoor = "outdoor" if r["category"] in ["nature", "sightseeing"] else "indoor"
-
-        compat["attractions"].append({
-            "id": r["id"],
-            "name": r["names"]["zh-TW"],
-            "city": r["location"]["city"],
-            "district": r["location"]["district"],
-            "category": r["category"],
-            "tags": tags,
-            "description": r["description"]["zh-TW"],
-            "address": r["location"]["address"]["zh-TW"],
-            "latitude": r["location"]["latitude"],
-            "longitude": r["location"]["longitude"],
-            "family_suitability": family_suit,
-            "indoor_outdoor": indoor_outdoor,
-            "source": r["provenance"]["source"],
-            "source_url": r["provenance"]["source_url"],
-            "last_updated": r["provenance"]["upstream_updated_at"],
-        })
-
-    compat_path = base / "processed" / "attractions.json"
-    with open(compat_path, "w", encoding="utf-8") as f:
-        json.dump(compat, f, ensure_ascii=False, indent=2)
-
-    print(f"✅ Backward-compatible written to {compat_path} ({compat_path.stat().st_size / 1024 / 1024:.1f} MB)")
+    print(f"\nMerge complete:")
+    print(f"  Total attractions: {len(merged)}")
+    print(f"  Enriched from new data: {enriched_count}")
+    print(f"  New-only entries: {new_only_count}")
+    print(f"  Output: {OUTPUT_PATH}")
 
 
 if __name__ == "__main__":

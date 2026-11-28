@@ -250,6 +250,76 @@ class AgentCore:
             return "sightseeing"
         return "sightseeing"
 
+    # ------------------------------------------------------------------
+    # Transport intent helpers
+    # ------------------------------------------------------------------
+
+    TRANSPORT_KEYWORDS = [
+        "交通", "路線", "開車", "走路", "騎車", "騎腳踏車", "自行車", "單車",
+        "多久", "多遠", "距離", "怎麼去", "怎樣去", "抵達", "到達", "出發", "移動", "路程", "車程",
+        "commute", "travel time", "distance", "route",
+    ]
+
+    # When a query asks for attractions, don't treat it as pure transport
+    # unless there's an explicit travel-time/distance question.
+    ATTRACTION_INDICATORS = [
+        "推薦景點", "景點", "推薦", "有什麼", "什麼景點", "好玩", "玩什麼",
+        "哪些", "去哪", "哪裡", "哪兒",
+    ]
+
+    CLEAR_TRANSPORT_QUESTION = [
+        "開車多久", "走路多久", "騎車多久", "多遠", "多長時間", "交通時間", "車程",
+        "怎麼去", "怎樣去", "交通方式",
+    ]
+
+    def _looks_like_transport_query(self, query: str) -> bool:
+        """Return True if the query implies a two-point transport request."""
+        q = query.lower()
+
+        # If user is asking for attractions, don't treat as pure transport
+        # unless there's an explicit travel-time/distance question.
+        if any(k in q for k in self.ATTRACTION_INDICATORS):
+            if not any(k in q for k in self.CLEAR_TRANSPORT_QUESTION):
+                return False
+
+        if not any(k in q for k in self.TRANSPORT_KEYWORDS):
+            return False
+        separators = ["到", "往", "→", "➔", "至", "抵達", "到達", "從"]
+        return any(sep in query for sep in separators)
+
+    def _extract_transport_origin_destination(self, query: str) -> Optional[tuple]:
+        """Heuristically split a transport query into (origin, destination)."""
+        for sep in ["→", "➔", "至", "抵達", "到達", "到", "往"]:
+            if sep in query:
+                parts = query.split(sep, 1)
+                if len(parts) == 2:
+                    origin = parts[0].strip()
+                    dest = parts[1].strip()
+                    # Strip leading/trailing prepositions and trailing noise
+                    for prep in ["從", "去", "前往", "到", "往", "抵達", "到達"]:
+                        if origin.startswith(prep):
+                            origin = origin[len(prep):].strip()
+                        if dest.startswith(prep):
+                            dest = dest[len(prep):].strip()
+                    for noise in ["開車多久", "開車", "走路多久", "走路", "騎車多久", "騎車", "多遠", "怎麼去", "怎樣去", "路程", "車程", "時間"]:
+                        if dest.endswith(noise):
+                            dest = dest[: -len(noise)].strip()
+                    # Validate: origin and destination should be substantial,
+                    # not just pronouns or sentence fragments.
+                    if origin and dest and len(origin) >= 2 and len(dest) >= 2:
+                        if origin not in ("我", "我想", "我要", "我想要", "你", "你要"):
+                            return origin, dest
+        return None
+
+    def _infer_transport_mode(self, query: str) -> str:
+        """Infer travel mode from query keywords."""
+        q = query.lower()
+        if any(k in q for k in ["走路", "walking", "步行", "徒步"]):
+            return "walking"
+        if any(k in q for k in ["騎車", "騎腳踏車", "自行車", "單車", "cycling", "bike"]):
+            return "cycling"
+        return "driving"
+
     def _build_tool_instructions(self) -> str:
         """Build tool usage instructions."""
         tool_descriptions = []
@@ -263,6 +333,7 @@ class AgentCore:
 原則：
 - 使用者詢問天氣 → 呼叫 get_weather
 - 使用者詢問景點/住宿/活動 → 呼叫 search_attractions
+- 使用者詢問兩地交通（開車/步行/騎車，多久/多遠/怎麼去）→ 呼叫 get_transport_info(origin, destination, mode)
 - 使用者同時詢問天氣和景點 → 先查天氣，再根據天氣決定搜尋策略
 - 工具回傳結構化資料，你需整理成自然語言回答
 - 不要編造工具沒有的資訊
@@ -320,6 +391,37 @@ class AgentCore:
         
         has_weather = any(k in query for k in ["天氣", "氣溫", "下雨", "雨", "天気"])
         has_attraction = any(k in query for k in ["景點", "推薦", "去哪", "玩", "親子", "古蹟", "歷史", "看海", "海景", "散步", "公園", "美食", "餐廳", "住宿", "飯店", "民宿", "自然", "賞鯨", "賞鳥", "鯨", "鳥", "日落", "賞日", "賞鳥", "海", "山", "森林", "瀑布", "湖", "河", "溪", "步道", "登山", "踏青", "踏青", "騎腳踏車", "腳踏車", "自行車", "單車", "騎車", "cycling", "bike", "自転車"])
+        has_transport = self._looks_like_transport_query(query)
+
+        # Transport requests take a dedicated tool call when two locations are identifiable.
+        transport_called = False
+        if has_transport and not state.tool_results:
+            od = self._extract_transport_origin_destination(query)
+            if od:
+                origin, destination = od
+                mode = self._infer_transport_mode(query)
+                args = {
+                    "origin": origin,
+                    "destination": destination,
+                    "mode": mode,
+                    "language": state.language or "zh-TW",
+                }
+                try:
+                    result = self._execute_tool("get_transport_info", args)
+                    res_dict = result
+                    if hasattr(result, 'model_dump'):
+                        res_dict = result.model_dump()
+                    elif hasattr(result, '__dict__'):
+                        try:
+                            res_dict = dict(result)
+                        except Exception:
+                            pass
+                    state.add_tool_call("get_transport_info", args, "rule_call_transport")
+                    state.add_tool_result("get_transport_info", args, res_dict, "rule_call_transport")
+                    state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="rule_call_transport")
+                    transport_called = True
+                except Exception:
+                    pass
         
         # Handle mixed queries (weather + attractions) - call both tools
         if has_weather and has_attraction:
@@ -409,7 +511,7 @@ class AgentCore:
                 import traceback
                 traceback.print_exc()
                 pass
-        return False
+        return transport_called
 
     def run_with_state(self, state) -> "AgentState":
         """Run agent with pre-initialized state, mutate and return state."""
@@ -420,12 +522,20 @@ class AgentCore:
         query = state.query or ""
         has_weather = any(k in query for k in ["天氣", "氣溫", "下雨", "雨", "天気"])
         has_attraction = any(k in query for k in ["景點", "推薦", "去哪", "玩", "親子", "古蹟", "歷史", "看海", "海景", "散步", "公園", "美食", "餐廳", "住宿", "飯店", "民宿", "自然", "賞鯨", "賞鳥", "鯨", "鳥", "日落", "賞日", "賞鳥", "海", "山", "森林", "瀑布", "湖", "河", "溪", "步道", "登山", "踏青", "踏青", "騎腳踏車", "腳踏車", "自行車", "單車", "騎車", "cycling", "bike", "自転車", "附近"])
+        has_transport = self._looks_like_transport_query(query)
 
         # Pre-call tools for clear queries
-        if has_weather or has_attraction:
+        if has_weather or has_attraction or has_transport:
             self._try_rule_based_tools(state)
             if state.tool_results:
                 tool_call_count = len(state.tool_results)
+
+        # If pre-call already handled the query, synthesize answer directly
+        # without invoking the LLM for additional tool calls (avoids duplicates).
+        if state.tool_results:
+            state.answer = self._synthesize_answer(state)
+            state.add_message("assistant", state.answer)
+            return state
 
         while tool_call_count < self.max_tool_calls:
             # Prepare messages for LLM (with dynamic system prompt)
@@ -591,6 +701,19 @@ class AgentCore:
                 else:
                     context_parts.append(f"{city} 目前沒有找到符合『{category}』的地點。")
         
+        # Transport context
+        if state.has_called_tool("get_transport_info"):
+            td = state.get_latest_tool_result("get_transport_info")
+            if td and td.get("success"):
+                origin = td.get("origin", "")
+                destination = td.get("destination", "")
+                mode = td.get("mode", "driving")
+                distance_km = td.get("distance_km")
+                duration_min = td.get("duration_min")
+                mode_label = {"driving": "開車", "walking": "步行", "cycling": "騎車"}.get(mode, mode)
+                ti = f"{origin} 到 {destination}，{mode_label} 約 {distance_km} 公里、{duration_min} 分鐘"
+                context_parts.append(ti)
+
         # Knowledge base context
         if state.has_called_tool("search_knowledge"):
             kd = state.get_latest_tool_result("search_knowledge")
@@ -622,6 +745,8 @@ class AgentCore:
             intent_hint = "用戶找美食，推薦當地特色小吃、評價高的餐廳、夜市。"
         elif any(k in q_lower for k in ["住宿", "睡", "飯店", "民宿", "過夜"]):
             intent_hint = "用戶找住宿，推薦評價好、交通便利的飯店/民宿。"
+        elif any(k in q_lower for k in ["開車", "走路", "騎車", "多久", "多遠", "距離", "怎麼去", "交通", "路線"]):
+            intent_hint = "用戶詢問兩地交通，請直接說明出發地、目的地、預估時間與里程。"
         
         intent_display = intent_hint if intent_hint else "一般推薦"
         sys_prompt_lines = [
@@ -653,7 +778,7 @@ class AgentCore:
                     LLMMessage.user(user_query),
                 ],
                 temperature=0.5,
-                max_tokens=600,
+                max_tokens=1500,
             )
             if response.content and response.content.strip():
                 return response.content.strip()
