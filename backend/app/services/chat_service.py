@@ -79,6 +79,7 @@ class ChatService:
             tool_calls = []
             tool_results = []
             evaluation_raw = None
+            result = {}
 
         # Persist assistant message
         self.conversation_repo.add_message(conversation_id, "assistant", answer)
