@@ -170,6 +170,15 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
             case "error":
               setError(event.data.message || "發生錯誤");
               options.onError?.(event.data.message || "發生錯誤");
+              // 將串流中的助理訊息標記為失敗，避免永遠停在「回應中…」
+              appendMessage({
+                id: assistantMsgId,
+                role: "assistant",
+                content: "",
+                createdAt: new Date().toISOString(),
+                status: "failed",
+                structuredData: { error: event.data.message || "發生錯誤" },
+              });
               break;
           }
         });
@@ -180,6 +189,15 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
         }
         setError(err.message || "串流連線失敗");
         options.onError?.(err.message || "串流連線失敗");
+        // 將串流中的助理訊息標記為失敗
+        appendMessage({
+          id: assistantMsgId,
+          role: "assistant",
+          content: "",
+          createdAt: new Date().toISOString(),
+          status: "failed",
+          structuredData: { error: err.message || "串流連線失敗" },
+        });
       } finally {
         if (!abortRef.current || abortRef.current === controller) {
           setIsStreaming(false);

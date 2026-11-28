@@ -51,6 +51,7 @@ class AgentService:
         )
 
     def get_traces(self, db, run_id: str) -> list[TraceEventResponse]:
+        import json
         from app.models.trace_event import TraceEvent
         rows = (
             db.query(TraceEvent)
@@ -58,7 +59,25 @@ class AgentService:
             .order_by(TraceEvent.sequence.asc())
             .all()
         )
-        return [TraceEventResponse.model_validate(r) for r in rows]
+        results = []
+        for r in rows:
+            payload = r.payload
+            if isinstance(payload, str):
+                try:
+                    payload = json.loads(payload)
+                except json.JSONDecodeError:
+                    payload = None
+            results.append(TraceEventResponse(
+                id=r.id,
+                run_id=r.run_id,
+                sequence=r.sequence,
+                event_type=r.event_type,
+                node_name=r.node_name,
+                payload=payload,
+                timestamp=r.timestamp,
+                duration_ms=r.duration_ms,
+            ))
+        return results
 
     def get_tools(self, db, run_id: str) -> list[ToolExecutionResponse]:
         from app.models.tool_execution import ToolExecution
@@ -107,9 +126,14 @@ class AgentService:
                 error_rate=0.0, tool_usage={}, status_distribution={}, intent_distribution={},
             )
         passed = sum(1 for r in runs if r.status == "passed")
-        error = sum(1 for r in runs if r.status == "failed")
+        failed = sum(1 for r in runs if r.status == "failed")
+        blocked = sum(1 for r in runs if r.status == "blocked")
+        fallback = sum(1 for r in runs if r.status == "fallback")
+        running = sum(1 for r in runs if r.status == "running")
         retried = sum(1 for r in runs if (r.retry_count or 0) > 0)
 
+        # 成功率只用已終結狀態作為分母（排除 running）
+        completed = total - running
         durations = [r.duration_ms for r in runs if r.duration_ms is not None]
         tool_counts = [len(r.tool_calls_parsed) for r in runs]
 
@@ -125,12 +149,12 @@ class AgentService:
 
         return AgentMetricsResponse(
             total_runs=total,
-            success_rate=round(passed / total * 100, 1),
+            success_rate=round(passed / completed * 100, 1) if completed > 0 else 0.0,
             average_duration_ms=round(sum(durations) / len(durations), 1) if durations else 0.0,
             average_tool_calls=round(sum(tool_counts) / len(tool_counts), 1) if tool_counts else 0.0,
             retry_rate=round(retried / total * 100, 1),
-            fallback_rate=0.0,
-            error_rate=round(error / total * 100, 1),
+            fallback_rate=round(fallback / total * 100, 1),
+            error_rate=round((failed + blocked) / total * 100, 1),
             tool_usage=tool_usage,
             status_distribution=status_dist,
             intent_distribution={},

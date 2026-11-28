@@ -295,13 +295,29 @@ class ChatService:
         from app.models.evaluation import Evaluation
         items = []
         retry_recommended = False
+        score = None
         if isinstance(evaluation_raw, dict):
+            # 新版 evaluate() 回傳結構：{"status", "score", "criteria_results", "feedback", "retry", "metadata"}
+            criteria_results = evaluation_raw.get("criteria_results", []) or []
+            items = [
+                {
+                    "name": cr.get("criterion", ""),
+                    "passed": bool(cr.get("passed", False)),
+                    "score": cr.get("score"),
+                    "reason": cr.get("message", ""),
+                }
+                for cr in criteria_results
+            ]
+            score = evaluation_raw.get("score")
+            retry_recommended = bool(evaluation_raw.get("retry", False))
+        # 舊版相容：如果有 items 鍵，優先使用
+        if not items and isinstance(evaluation_raw, dict):
             items = evaluation_raw.get("items", []) or []
-            retry_recommended = bool(evaluation_raw.get("retry_recommended", False))
         eval_items = [EvaluationItem(**it) for it in items] if items else []
         db.add(Evaluation(
             run_id=run_id,
             status="passed" if status == "passed" else "failed",
+            score=score,
             result=json.dumps([it.model_dump() for it in eval_items], ensure_ascii=False) if eval_items else None,
             retry_recommended=retry_recommended,
         ))

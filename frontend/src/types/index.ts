@@ -81,6 +81,7 @@ export interface ChatMessage {
     weather?: WeatherData | null;
     transport?: TransportData | null;
     toolCalls?: Array<{ name: string; arguments?: any }>;
+    error?: string;
   };
   status?: "sending" | "streaming" | "completed" | "failed";
   tool_results?: Array<{ name: string; result?: any }>;

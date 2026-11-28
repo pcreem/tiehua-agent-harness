@@ -277,11 +277,26 @@ export default function ChatPage() {
                   )}
                   {msg.role === "assistant" && msg.status !== "streaming" && (
                     <div className="flex items-center gap-2 mb-1">
-                      <span className="w-2 h-2 rounded-full bg-[#22c55e]" />
-                      <span className="text-xs font-medium text-[#6B7280]">AI 助理</span>
+                      {msg.status === "failed" ? (
+                        <>
+                          <span className="w-2 h-2 rounded-full bg-[#dc2626]" />
+                          <span className="text-xs font-medium text-[#dc2626]">AI 助理 失敗</span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="w-2 h-2 rounded-full bg-[#22c55e]" />
+                          <span className="text-xs font-medium text-[#6B7280]">AI 助理</span>
+                        </>
+                      )}
                     </div>
                   )}
-                  <div className="prose prose-sm max-w-none whitespace-pre-wrap break-words">{msg.content}</div>
+                  <div className="prose prose-sm max-w-none whitespace-pre-wrap break-words">
+                    {msg.status === "failed" && msg.structuredData?.error ? (
+                      <div className="text-[#dc2626] font-medium">{msg.structuredData.error}</div>
+                    ) : (
+                      msg.content
+                    )}
+                  </div>
 
                   {msg.role === "assistant" && msg.structuredData?.toolCalls && msg.structuredData.toolCalls.length > 0 && (
                     <div className="mt-3 pt-3 border-t border-[#DCE3DD]">
