@@ -21,12 +21,6 @@ const LANGUAGE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "ja", label: "日本語" },
 ];
 
-const OUTPUT_FORMAT_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: "markdown_output", label: "Markdown" },
-  { value: "structured_text", label: "結構化文字" },
-  { value: "json_output", label: "JSON" },
-];
-
 export default function ChatPage() {
   const [input, setInput] = useState("");
   const [conversationId, setConversationId] = useState<string | undefined>(undefined);
@@ -39,7 +33,6 @@ export default function ChatPage() {
   const [info, setInfo] = useState<{ weather?: any; transport?: any; attractions?: any[] }>({});
   const [role, setRole] = useState("local_guide");
   const [language, setLanguage] = useState("zh-TW");
-  const [outputFormat, setOutputFormat] = useState("markdown_output");
 
   const { send: sendStream, abort, isStreaming } = useChatStream({
     onStatus: (stage) => setAgentStage(stage),
@@ -122,8 +115,8 @@ export default function ChatPage() {
         }
         return [...prev, msg];
       });
-    }, role, language, outputFormat);
-  }, [conversationId, sendStream, role, language, outputFormat]);
+    }, role, language);
+  }, [conversationId, sendStream, role, language]);
 
   const handleAbort = useCallback(() => {
     abort();
@@ -335,7 +328,7 @@ export default function ChatPage() {
             <div ref={bottomRef} />
           </div>
 
-          {/* 控制面板：角色 / 語系 / 輸出格式 */}
+          {/* 控制面板：角色 / 語系 */}
           <div className="border-t border-[#DCE3DD] bg-[#F7F8F5] p-3 sm:p-4">
             <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm">
               <span className="text-[#6B7280] font-medium">角色：</span>
@@ -357,18 +350,6 @@ export default function ChatPage() {
                 className="px-2 py-1.5 rounded border border-[#DCE3DD] bg-white text-sm"
               >
                 {LANGUAGE_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-              <span className="text-[#6B7280] font-medium">格式：</span>
-              <select
-                value={outputFormat}
-                onChange={(e) => setOutputFormat(e.target.value)}
-                className="px-2 py-1.5 rounded border border-[#DCE3DD] bg-white text-sm"
-              >
-                {OUTPUT_FORMAT_OPTIONS.map((o) => (
                   <option key={o.value} value={o.value}>
                     {o.label}
                   </option>

@@ -274,8 +274,8 @@ export default function AgentLabPage() {
                         {ev.node_name && <span className="text-xs text-[#0ea5e9]">{ev.node_name}</span>}
                       </div>
                       {ev.payload && (
-                        <div className="bg-white p-2 rounded border border-[#DCE3DD] text-xs overflow-x-auto">
-                          <pre className="font-mono text-[10px] text-[#6B7280] break-all">{JSON.stringify(ev.payload, null, 2)}</pre>
+                        <div className="bg-white p-2 rounded border border-[#DCE3DD] text-xs overflow-hidden whitespace-pre-wrap max-h-[200px] overflow-y-auto">
+                          <div className="font-mono text-[10px] text-[#6B7280] break-all">{JSON.stringify(ev.payload, null, 2)}</div>
                         </div>
                       )}
                       <div className="text-xs text-[#9CA3AF] mt-1">{ev.timestamp}</div>
@@ -307,11 +307,11 @@ export default function AgentLabPage() {
                     <div className="grid grid-cols-2 gap-2 text-xs mb-2">
                       <div className="bg-white p-2 rounded border border-[#DCE3DD]">
                         <div className="text-[#6B7280] text-[10px] mb-1">Input</div>
-                        <pre className="font-mono text-[10px] break-all">{t.input || ""}</pre>
+                        <div className="font-mono text-[10px] text-[#6B7280] break-all overflow-hidden whitespace-pre-wrap max-h-[200px] overflow-y-auto">{t.input || ""}</div>
                       </div>
                       <div className="bg-white p-2 rounded border border-[#DCE3DD]">
                         <div className="text-[#6B7280] text-[10px] mb-1">Output</div>
-                        <pre className="font-mono text-[10px] break-all">{t.output || ""}</pre>
+                        <div className="font-mono text-[10px] text-[#6B7280] break-all overflow-hidden whitespace-pre-wrap max-h-[200px] overflow-y-auto">{t.output || ""}</div>
                       </div>
                     </div>
                     <button
