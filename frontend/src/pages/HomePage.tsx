@@ -21,7 +21,7 @@ export default function HomePage() {
           <h1 className="text-4xl md:text-6xl font-bold mb-4 tracking-tight">
             台灣旅遊 AI 助理
           </h1>
-          <p className="text-lg md:text-xl bg-[#E9F0E9] mb-8 max-w-2xl mx-auto">
+          <p className="text-lg md:text-xl text-[#27332F] bg-[#E9F0E9] mb-8 max-w-2xl mx-auto">
             AI 能理解你的旅遊需求、搜尋景點、整合天氣與交通、協助規劃行程。
             同時展示 Agent Harness 技術：工具選擇、執行驗證、失敗重試與狀態恢復。
           </p>

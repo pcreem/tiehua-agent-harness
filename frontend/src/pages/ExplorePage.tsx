@@ -25,6 +25,8 @@ export default function ExplorePage() {
   const { addFavorite, removeFavorite, isFavorited } = useFavoritesStore();
   const { addToItinerary, removeFromItinerary, isInItinerary } = useItineraryStore();
 
+  const [initialized, setInitialized] = useState(false);
+
   useEffect(() => {
     attractionService.getFilters().then((r) => setFilters(r.data));
   }, []);
@@ -67,7 +69,7 @@ export default function ExplorePage() {
     setLoading(true);
     try {
       const res = await attractionService.search({
-        city,
+        city: city || undefined,
         district: district || undefined,
         category: category || undefined,
         keyword: keyword || undefined,
@@ -85,9 +87,15 @@ export default function ExplorePage() {
     }
   };
 
+  // 首次 mount 不自動搜尋（避免 city 為空字串導致空結果）；
+  // 之後有任何篩選條件變動時再搜尋。
   useEffect(() => {
+    if (!initialized) {
+      setInitialized(true);
+      return;
+    }
     search();
-  }, [city, district, category, keyword]);
+  }, [city, district, category, keyword, initialized]);
 
   const handleAttractionClick = (a: Attraction) => {
     setSelectedAttraction(a);

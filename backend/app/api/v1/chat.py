@@ -73,7 +73,7 @@ async def chat_stream(req: ChatRequest, db=Depends(get_db)):
 
             result = await run_task
             run_id = result.run_id
-            yield f"event: final\ndata: {json.dumps({'answer': result.answer, 'conversation_id': result.conversation_id, 'run_id': run_id}, ensure_ascii=False)}\n\n"
+            yield f"event: final\ndata: {json.dumps({'answer': result.answer, 'conversation_id': result.conversation_id, 'run_id': run_id, 'structured_data': result.structured_data or {}}, ensure_ascii=False)}\n\n"
             yield f"event: run_completed\ndata: {json.dumps({'status': 'completed', 'run_id': run_id}, ensure_ascii=False)}\n\n"
         except Exception as exc:  # noqa: BLE001
             yield f"event: error\ndata: {json.dumps({'message': str(exc)}, ensure_ascii=False)}\n\n"

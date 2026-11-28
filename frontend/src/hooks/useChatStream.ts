@@ -129,16 +129,8 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
               break;
             case "tool_start":
               options.onToolStart?.(event.data.name);
-              appendMessage({
-                id: `tool_${Date.now()}`,
-                role: "assistant",
-                content: "",
-                createdAt: new Date().toISOString(),
-                status: "streaming",
-                structuredData: {
-                  toolCalls: [{ name: event.data.name, arguments: event.data.arguments || {} }],
-                },
-              });
+              // 不在此新增獨立 assistant 訊息，避免出現重複的「AI 助理 回應中…」
+              // 與載入狀態永不結束；工具呼叫資訊會在 final 事件的 structured_data 統一呈現。
               break;
             case "tool_end":
               options.onToolEnd?.(event.data.name, event.data.result);
