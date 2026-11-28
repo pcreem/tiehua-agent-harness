@@ -13,3 +13,4 @@ evaluation/reports/*.json
 # Vector stores
 /data/vectorstore/
 /vectorstore/
+/data/chroma/

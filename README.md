@@ -73,9 +73,25 @@ search_knowledge(query)  # 語意搜尋景點知識
 
 ---
 
-## 🔍 Semantic Search
+## 🔍 Semantic Search (RAG)
 
-語意搜尋工具 `search_knowledge` 預計採用 **Chroma**（開發環境）與 **PGVector**（生產環境）實作 RAG 流程（Ingestion → Chunking → Embedding → Retrieval → Rerank），將於 **P4** 階段規劃與整合。現階段主要以 `search_attractions` 的結構化搜尋為主。
+語意搜尋工具 `search_knowledge` 已使用 **ChromaDB** + **sentence-transformers (paraphrase-multilingual-MiniLM-L12-v2)** 實作，支援混合檢索（結構化 Metadata 過濾 + 語義重排）。
+
+資料流程：
+```
+Ingestion (attractions.json → ChromaDB)
+    ↓
+Hybrid Retrieval (where filter + semantic search)
+    ↓
+search_knowledge(query, city, category, indoor_outdoor, ...)
+```
+
+支援語言：zh-TW / en / ja（多語言 Embedding 模型）。
+
+開啟向量資料庫：`scripts/rebuild_vectorstore.py`（重新建立索引）。
+測試：`tests/test_rag.py`、`tests/test_knowledge_tool.py`。
+
+生產環境可擴充為 PGVector，見 `DEVELOPMENT_GUIDE.md` P4 階段規劃。
 
 ---
 

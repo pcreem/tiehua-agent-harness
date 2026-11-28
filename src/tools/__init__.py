@@ -29,6 +29,7 @@ from .attractions import (
     compare_attractions,
 )
 from .transport import TransportTool, TransportInput, TransportOutput, get_transport_info
+from .knowledge import KnowledgeSearchTool, KnowledgeSearchInput, KnowledgeSearchOutput, search_knowledge
 
 
 def register_default_tools() -> ToolRegistry:
@@ -37,7 +38,7 @@ def register_default_tools() -> ToolRegistry:
     Idempotent: safe to call multiple times.
     """
     registry = get_tool_registry()
-    defaults = [WeatherTool(), AttractionsTool(), NearbyAttractionTool(), RandomAttractionTool(), AttractionComparisonTool(), TransportTool()]
+    defaults = [WeatherTool(), AttractionsTool(), NearbyAttractionTool(), RandomAttractionTool(), AttractionComparisonTool(), TransportTool(), KnowledgeSearchTool()]
     for tool in defaults:
         if tool.name not in registry._tools:
             registry.register(tool)
@@ -80,4 +81,8 @@ __all__ = [
     "TransportInput",
     "TransportOutput",
     "get_transport_info",
+    "KnowledgeSearchTool",
+    "KnowledgeSearchInput",
+    "KnowledgeSearchOutput",
+    "search_knowledge",
 ]
