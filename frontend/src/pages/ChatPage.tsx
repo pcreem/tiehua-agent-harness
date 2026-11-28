@@ -3,23 +3,26 @@ import { MapPin, Sun, Route, Loader2, X, MessageCircle, AlertCircle } from "luci
 import { Attraction, ChatMessage } from "@/types";
 import { useChatStream } from "@/hooks/useChatStream";
 import { useUIStore } from "@/stores";
+import { t } from "@/lib/i18n";
 
-const MODE_LABELS: Record<string, string> = {
-  driving: "開車",
-  walking: "步行",
-  cycling: "騎車",
+type Language = "zh-TW" | "en" | "ja";
+
+const MODE_LABELS: Record<Language, Record<string, string>> = {
+  "zh-TW": { driving: "開車", walking: "步行", cycling: "騎車" },
+  en: { driving: "Driving", walking: "Walking", cycling: "Cycling" },
+  ja: { driving: "車で", walking: "歩いて", cycling: "自転車で" },
 };
 
-const ROLE_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: "local_guide", label: "在地導遊" },
-  { value: "professional_cs", label: "專業客服" },
-  { value: "cultural_expert", label: "文化專家" },
+const ROLE_OPTIONS: Array<{ value: string; labelKey: string }> = [
+  { value: "local_guide", labelKey: "local_guide" },
+  { value: "professional_cs", labelKey: "professional_cs" },
+  { value: "cultural_expert", labelKey: "cultural_expert" },
 ];
 
-const ROLE_DESCRIPTIONS: Record<string, string> = {
-  local_guide: "在地朋友視角，語氣親切口語，適合一般旅遊建議。",
-  professional_cs: "專業客服視角，條列式結構化，標註資料來源。",
-  cultural_expert: "文化專家視角，說明景點背後的文化意義與故事。",
+const ROLE_DESCRIPTION_KEYS: Record<string, string> = {
+  local_guide: "local_guide_desc",
+  professional_cs: "professional_cs_desc",
+  cultural_expert: "cultural_expert_desc",
 };
 
 export default function ChatPage() {
@@ -33,7 +36,7 @@ export default function ChatPage() {
   const [pageError, setPageError] = useState<string | null>(null);
   const [info, setInfo] = useState<{ weather?: any; transport?: any; attractions?: any[] }>({});
   const [role, setRole] = useState("local_guide");
-  const language = useUIStore((state) => state.language);
+  const language = useUIStore((state) => state.language as Language);
   const [lastQuery, setLastQuery] = useState<string>("");
   const [notice, setNotice] = useState<{ kind: "fallback" | "empty"; message: string } | null>(null);
 
@@ -52,12 +55,12 @@ export default function ChatPage() {
       if (status === "fallback") {
         setNotice({
           kind: "fallback",
-          message: "系統以備援模式回覆：答案可能未完全遵守您選擇的角色或語系，建議重新發送。",
+          message: t(language, "chat_fallback_msg"),
         });
       } else if (!answer || !answer.trim()) {
         setNotice({
           kind: "empty",
-          message: "未能取得回答，請重新發送或換個方式提問。",
+          message: t(language, "chat_empty_msg"),
         });
       }
     },
@@ -133,7 +136,7 @@ export default function ChatPage() {
         return [...prev, msg];
       });
     }, role, language);
-  }, [conversationId, sendStream, role]);
+  }, [conversationId, sendStream, role, language]);
 
   const handleAbort = useCallback(() => {
     abort();
@@ -180,10 +183,10 @@ export default function ChatPage() {
         <div key={tr.name} className="mt-3 p-3 bg-[#E0F2FE] rounded-xl border border-[#BAE6FD]">
           <div className="flex items-center gap-2 mb-2">
             <Route className="w-4 h-4 text-[#0ea5e9]" />
-            <span className="text-sm font-semibold text-[#0c4a6e]">交通路線</span>
+            <span className="text-sm font-semibold text-[#0c4a6e]">{t(language, "chat_transport")}</span>
           </div>
           <div className="text-sm text-[#27332F]">
-            {rd.origin} → {rd.destination}：{rd.distance_km} 公里，約 {rd.duration_min} 分鐘（{MODE_LABELS[rd.mode || "driving"]}）
+            {rd.origin} → {rd.destination}：{rd.distance_km} 公里，約 {rd.duration_min} 分鐘（{MODE_LABELS[language][String(rd.mode || "driving")]}）
           </div>
           {rd.route_summary && <p className="text-xs text-[#6B7280] mt-1">{rd.route_summary}</p>}
         </div>
@@ -344,7 +347,7 @@ export default function ChatPage() {
                     onClick={() => setPageError(null)}
                     className="ml-2 text-xs underline hover:text-[#991b1b]"
                   >
-                    關閉
+                    {t(language, "chat_close")}
                   </button>
                 </div>
               </div>
@@ -357,7 +360,7 @@ export default function ChatPage() {
                       onClick={handleRetry}
                       className="ml-2 text-xs underline font-medium hover:text-[#b45309]"
                     >
-                      重新發送
+                      {t(language, "chat_retry")}
                     </button>
                   </div>
                 </div>
@@ -368,7 +371,7 @@ export default function ChatPage() {
           {/* 控制面板：角色 */}
           <div className="border-t border-[#DCE3DD] bg-[#F7F8F5] p-3 sm:p-4">
             <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm">
-              <span className="text-[#6B7280] font-medium">角色：</span>
+              <span className="text-[#6B7280] font-medium">{t(language, "chat_role_label")}</span>
               <select
                 value={role}
                 onChange={(e) => setRole(e.target.value)}
@@ -376,12 +379,12 @@ export default function ChatPage() {
               >
                 {ROLE_OPTIONS.map((o) => (
                   <option key={o.value} value={o.value}>
-                    {o.label}
+                    {t(language, o.labelKey)}
                   </option>
                 ))}
               </select>
               <span className="text-xs text-[#6B7280] ml-2">
-                {ROLE_DESCRIPTIONS[role]}
+                {t(language, ROLE_DESCRIPTION_KEYS[role])}
               </span>
             </div>
           </div>
@@ -393,7 +396,7 @@ export default function ChatPage() {
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="輸入旅遊問題...（例如：台北有什麼推薦景點？）"
+                placeholder={t(language, "chat_placeholder")}
                 className="flex-1 px-4 py-3 rounded-xl border border-[#DCE3DD] focus:ring-2 focus:ring-[#0ea5e9] focus:border-transparent outline-none disabled:opacity-50"
                 disabled={isStreaming}
               />
@@ -402,7 +405,7 @@ export default function ChatPage() {
                 disabled={!input.trim() || isStreaming}
                 className="btn-primary disabled:opacity-50"
               >
-                {isStreaming ? "處理中…" : "發送"}
+                {isStreaming ? t(language, "chat_sending") : t(language, "chat_send")}
               </button>
               {isStreaming && (
                 <button
@@ -410,7 +413,7 @@ export default function ChatPage() {
                   onClick={handleAbort}
                   className="px-4 py-3 rounded-xl border border-[#DCE3DD] bg-[#FEE2E2] text-[#dc2626] hover:bg-[#FECACA]"
                 >
-                  <X className="w-4 h-4 mr-2" /> 停止
+                  <X className="w-4 h-4 mr-2" /> {t(language, "chat_stop")}
                 </button>
               )}
             </form>
@@ -420,14 +423,14 @@ export default function ChatPage() {
         {/* 右側：即時資訊 */}
         <aside className="w-80 border-l border-[#DCE3DD] bg-[#F7F8F5] flex-shrink-0 hidden lg:flex flex-col">
           <div className="p-4 border-b border-[#DCE3DD]">
-            <h3 className="font-semibold text-[#27332F] text-sm">即時資訊</h3>
+            <h3 className="font-semibold text-[#27332F] text-sm">{t(language, "chat_info_title")}</h3>
           </div>
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
             {info.weather && (
               <div className="p-3 bg-[#FEF3C7] rounded-xl border border-[#FDE047]">
                 <div className="flex items-center gap-2 mb-2">
                   <Sun className="w-4 h-4 text-[#d97706]" />
-                  <span className="text-sm font-semibold text-[#92400e]">天氣</span>
+                  <span className="text-sm font-semibold text-[#92400e]">{t(language, "chat_weather")}</span>
                 </div>
                 <div className="text-sm text-[#27332F]">
                   {info.weather.city}：{info.weather.weather_description}，{info.weather.temperature}°C
@@ -438,13 +441,13 @@ export default function ChatPage() {
               <div className="p-3 bg-[#E0F2FE] rounded-xl border border-[#BAE6FD]">
                 <div className="flex items-center gap-2 mb-2">
                   <Route className="w-4 h-4 text-[#0ea5e9]" />
-                  <span className="text-sm font-semibold text-[#0c4a6e]">交通</span>
+                  <span className="text-sm font-semibold text-[#0c4a6e]">{t(language, "chat_transport")}</span>
                 </div>
                 <div className="text-sm text-[#27332F]">
                   {info.transport.origin} → {info.transport.destination}
                 </div>
                 <div className="text-xs text-[#6B7280] mt-1">
-                  約 {info.transport.duration_min} 分鐘（{MODE_LABELS[info.transport.mode || "driving"]}）
+                  約 {info.transport.duration_min} 分鐘（{MODE_LABELS[language][String(info.transport.mode || "driving")]}）
                 </div>
               </div>
             )}
@@ -452,7 +455,7 @@ export default function ChatPage() {
               <div className="p-3 bg-[#F7F8F5] rounded-xl border border-[#DCE3DD]">
                 <div className="flex items-center gap-2 mb-2">
                   <MapPin className="w-4 h-4 text-[#0ea5e9]" />
-                  <span className="text-sm font-semibold text-[#27332F]">推薦景點</span>
+                  <span className="text-sm font-semibold text-[#27332F]">{t(language, "chat_attractions")}</span>
                 </div>
                 <div className="space-y-2">
                   {info.attractions.slice(0, 3).map((a) => (
@@ -462,7 +465,7 @@ export default function ChatPage() {
               </div>
             )}
             {!info.weather && !info.transport && !info.attractions && (
-              <div className="text-xs text-[#9CA3AF] text-center py-8">資訊將在對話中顯示</div>
+              <div className="text-xs text-[#9CA3AF] text-center py-8">{t(language, "chat_info_empty")}</div>
             )}
           </div>
         </aside>

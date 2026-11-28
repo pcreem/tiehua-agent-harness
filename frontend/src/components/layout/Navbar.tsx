@@ -1,24 +1,25 @@
 import { Link, useLocation } from "react-router-dom";
-import { MessageSquare, Activity, Home, Info, Globe } from "lucide-react";
+import { useState } from "react";
+import { MessageSquare, Activity, Home, Info, Globe, ChevronDown } from "lucide-react";
 import { useUIStore } from "@/stores";
+import { t, LANGUAGE_OPTIONS } from "@/lib/i18n";
+
+type Language = "zh-TW" | "en" | "ja";
 
 const routes = [
-  { path: "/", label: "首頁", icon: Home },
-  { path: "/chat", label: "AI 助理", icon: MessageSquare },
-  { path: "/agent-lab", label: "Agent Lab", icon: Activity },
-  { path: "/about", label: "專案介紹", icon: Info },
-];
-
-const LANGUAGE_OPTIONS: Array<{ value: "zh-TW" | "en" | "ja"; label: string }> = [
-  { value: "zh-TW", label: "繁體中文" },
-  { value: "en", label: "English" },
-  { value: "ja", label: "日本語" },
+  { path: "/", key: "nav_home", icon: Home },
+  { path: "/chat", key: "nav_chat", icon: MessageSquare },
+  { path: "/agent-lab", key: "nav_agent_lab", icon: Activity },
+  { path: "/about", key: "nav_about", icon: Info },
 ];
 
 export default function Navbar() {
   const location = useLocation();
-  const language = useUIStore((state) => state.language);
+  const language = useUIStore((state) => state.language as Language);
   const setLanguage = useUIStore((state) => state.setLanguage);
+  const [isOpen, setIsOpen] = useState(false);
+
+  const languageLabel = language === "zh-TW" ? "繁體中文" : language === "en" ? "English" : "日本語";
 
   return (
     <nav className="sticky top-0 z-50 bg-white border-b border-[#DCE3DD]">
@@ -45,34 +46,45 @@ export default function Navbar() {
                 }`}
               >
                 <r.icon className="w-4 h-4" />
-                {r.label}
+                {t(language as Language, r.key)}
               </Link>
             ))}
           </div>
           <div className="flex items-center gap-3">
             <div className="relative">
               <button
-                onClick={() => {}}
+                onClick={() => setIsOpen((prev) => !prev)}
+                aria-expanded={isOpen}
                 className="flex items-center gap-1 px-3 py-2 text-sm font-medium rounded-lg border border-[#DCE3DD] bg-white text-[#27332F] hover:bg-[#E9F0E9]"
               >
                 <Globe className="w-4 h-4" />
-                <span>{language === "zh-TW" ? "繁體中文" : language === "en" ? "English" : "日本語"}</span>
+                <span>{languageLabel}</span>
+                <ChevronDown className={`w-3 h-3 transition-transform ${isOpen ? "rotate-180" : ""}`} />
               </button>
-              <div className="absolute right-0 mt-1 w-32 bg-white border border-[#DCE3DD] rounded-lg shadow-lg py-1 z-50">
-                {LANGUAGE_OPTIONS.map((o) => (
-                  <button
-                    key={o.value}
-                    onClick={() => setLanguage(o.value)}
-                    className={`w-full text-left px-3 py-2 text-sm ${
-                      o.value === language ? "bg-[#E9F0E9] font-semibold text-[#0ea5e9]" : "text-[#27332F] hover:bg-[#F7F8F5]"
-                    }`}
-                  >
-                    {o.label}
-                  </button>
-                ))}
-              </div>
+              {isOpen && (
+                <div className="absolute right-0 mt-1 w-32 bg-white border border-[#DCE3DD] rounded-lg shadow-lg py-1 z-50">
+                  {LANGUAGE_OPTIONS.map((o) => (
+                    <button
+                      key={o.value}
+                      onClick={() => {
+                        setLanguage(o.value as Language);
+                        setIsOpen(false);
+                      }}
+                      className={`w-full text-left px-3 py-2 text-sm ${
+                        o.value === language
+                          ? "bg-[#E9F0E9] font-semibold text-[#0ea5e9]"
+                          : "text-[#27332F] hover:bg-[#F7F8F5]"
+                      }`}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
-            <Link to="/chat" className="btn-primary hidden sm:block">開始對話</Link>
+            <Link to="/chat" className="btn-primary hidden sm:block">
+              {t(language as Language, "nav_start_chat")}
+            </Link>
             <button
               onClick={() => {}}
               className="md:hidden p-2 text-[#27332F] hover:bg-[#E9F0E9] rounded-lg"
