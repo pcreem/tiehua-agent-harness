@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { MapPin, Sun, Route, Loader2, X, MessageCircle, AlertCircle } from "lucide-react";
 import { Attraction, ChatMessage } from "@/types";
 import { useChatStream } from "@/hooks/useChatStream";
+import { useUIStore } from "@/stores";
 
 const MODE_LABELS: Record<string, string> = {
   driving: "開車",
@@ -21,18 +22,6 @@ const ROLE_DESCRIPTIONS: Record<string, string> = {
   cultural_expert: "文化專家視角，說明景點背後的文化意義與故事。",
 };
 
-const LANGUAGE_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: "zh-TW", label: "繁體中文" },
-  { value: "en", label: "English" },
-  { value: "ja", label: "日本語" },
-];
-
-const LANGUAGE_DESCRIPTIONS: Record<string, string> = {
-  "zh-TW": "使用繁體中文回答。",
-  en: "Answer in English.",
-  ja: "日本語で回答します。",
-};
-
 export default function ChatPage() {
   const [input, setInput] = useState("");
   const [conversationId, setConversationId] = useState<string | undefined>(undefined);
@@ -44,7 +33,7 @@ export default function ChatPage() {
   const [pageError, setPageError] = useState<string | null>(null);
   const [info, setInfo] = useState<{ weather?: any; transport?: any; attractions?: any[] }>({});
   const [role, setRole] = useState("local_guide");
-  const [language, setLanguage] = useState("zh-TW");
+  const language = useUIStore((state) => state.language);
   const [lastQuery, setLastQuery] = useState<string>("");
   const [notice, setNotice] = useState<{ kind: "fallback" | "empty"; message: string } | null>(null);
 
@@ -144,7 +133,7 @@ export default function ChatPage() {
         return [...prev, msg];
       });
     }, role, language);
-  }, [conversationId, sendStream, role, language]);
+  }, [conversationId, sendStream, role]);
 
   const handleAbort = useCallback(() => {
     abort();
@@ -376,7 +365,7 @@ export default function ChatPage() {
               <div ref={bottomRef} />
           </div>
 
-          {/* 控制面板：角色 / 語系 */}
+          {/* 控制面板：角色 */}
           <div className="border-t border-[#DCE3DD] bg-[#F7F8F5] p-3 sm:p-4">
             <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm">
               <span className="text-[#6B7280] font-medium">角色：</span>
@@ -393,21 +382,6 @@ export default function ChatPage() {
               </select>
               <span className="text-xs text-[#6B7280] ml-2">
                 {ROLE_DESCRIPTIONS[role]}
-              </span>
-              <span className="text-[#6B7280] font-medium">語系：</span>
-              <select
-                value={language}
-                onChange={(e) => setLanguage(e.target.value)}
-                className="px-2 py-1.5 rounded border border-[#DCE3DD] bg-white text-sm"
-              >
-                {LANGUAGE_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-              <span className="text-xs text-[#6B7280] ml-2">
-                {LANGUAGE_DESCRIPTIONS[language]}
               </span>
             </div>
           </div>

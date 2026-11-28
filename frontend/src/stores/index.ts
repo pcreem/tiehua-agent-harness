@@ -113,6 +113,8 @@ interface UIState {
   setSidebarOpen: (open: boolean) => void;
   theme: "light" | "dark";
   setTheme: (theme: "light" | "dark") => void;
+  language: "zh-TW" | "en" | "ja";
+  setLanguage: (language: "zh-TW" | "en" | "ja") => void;
 }
 
 export const useUIStore = create<UIState>((set) => ({
@@ -120,4 +122,6 @@ export const useUIStore = create<UIState>((set) => ({
   setSidebarOpen: (open) => set({ sidebarOpen: open }),
   theme: "light",
   setTheme: (theme) => set({ theme }),
+  language: "zh-TW",
+  setLanguage: (language) => set({ language }),
 }));

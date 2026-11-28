@@ -1,5 +1,6 @@
 import { Link, useLocation } from "react-router-dom";
-import { MessageSquare, Activity, Home, Info } from "lucide-react";
+import { MessageSquare, Activity, Home, Info, Globe } from "lucide-react";
+import { useUIStore } from "@/stores";
 
 const routes = [
   { path: "/", label: "首頁", icon: Home },
@@ -8,8 +9,16 @@ const routes = [
   { path: "/about", label: "專案介紹", icon: Info },
 ];
 
+const LANGUAGE_OPTIONS: Array<{ value: "zh-TW" | "en" | "ja"; label: string }> = [
+  { value: "zh-TW", label: "繁體中文" },
+  { value: "en", label: "English" },
+  { value: "ja", label: "日本語" },
+];
+
 export default function Navbar() {
   const location = useLocation();
+  const language = useUIStore((state) => state.language);
+  const setLanguage = useUIStore((state) => state.setLanguage);
 
   return (
     <nav className="sticky top-0 z-50 bg-white border-b border-[#DCE3DD]">
@@ -41,6 +50,28 @@ export default function Navbar() {
             ))}
           </div>
           <div className="flex items-center gap-3">
+            <div className="relative">
+              <button
+                onClick={() => {}}
+                className="flex items-center gap-1 px-3 py-2 text-sm font-medium rounded-lg border border-[#DCE3DD] bg-white text-[#27332F] hover:bg-[#E9F0E9]"
+              >
+                <Globe className="w-4 h-4" />
+                <span>{language === "zh-TW" ? "繁體中文" : language === "en" ? "English" : "日本語"}</span>
+              </button>
+              <div className="absolute right-0 mt-1 w-32 bg-white border border-[#DCE3DD] rounded-lg shadow-lg py-1 z-50">
+                {LANGUAGE_OPTIONS.map((o) => (
+                  <button
+                    key={o.value}
+                    onClick={() => setLanguage(o.value)}
+                    className={`w-full text-left px-3 py-2 text-sm ${
+                      o.value === language ? "bg-[#E9F0E9] font-semibold text-[#0ea5e9]" : "text-[#27332F] hover:bg-[#F7F8F5]"
+                    }`}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <Link to="/chat" className="btn-primary hidden sm:block">開始對話</Link>
             <button
               onClick={() => {}}
