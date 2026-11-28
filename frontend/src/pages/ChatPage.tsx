@@ -20,9 +20,9 @@ const ROLE_OPTIONS: Array<{ value: string; labelKey: string }> = [
 ];
 
 const ROLE_DESCRIPTION_KEYS: Record<string, string> = {
-  local_guide: "local_guide_desc",
-  professional_cs: "professional_cs_desc",
-  cultural_expert: "cultural_expert_desc",
+  local_guide: "role_local_guide_desc",
+  professional_cs: "role_professional_cs_desc",
+  cultural_expert: "role_cultural_expert_desc",
 };
 
 export default function ChatPage() {
