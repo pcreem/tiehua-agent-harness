@@ -96,6 +96,8 @@ class ChatService:
             duration_ms=duration_ms,
             retry_count=retry_count,
             evaluation_status=eval_status,
+            tool_calls=json.dumps(tool_calls, ensure_ascii=False),
+            tool_results=json.dumps(tool_results, ensure_ascii=False),
         )
         db.add(run)
         db.commit()
@@ -127,52 +129,100 @@ class ChatService:
         language: str,
         emit: Optional[Callable[[dict], None]] = None,
     ) -> dict[str, Any]:
+        import json as _json
+
         from src.agent_core.agent_core import AgentCore
         from src.state import AgentState
+        from src.harness.graph import HarnessGraphRunner, create_harness_graph_runner
+        from src.evaluation.deterministic import evaluate as deterministic_evaluate
 
-        state = AgentState(
-            query=query,
-            language=language,
-        )
-        state.metadata["conversation_id"] = conversation_id
+        run_id = str(uuid.uuid4())
+
         agent = AgentCore()
+
+        def _json_safe(obj: Any) -> Any:
+            """將物件遞歸轉為 JSON 可序列化的純 Python 結構。"""
+            if obj is None or isinstance(obj, (str, int, float, bool)):
+                return obj
+            if isinstance(obj, dict):
+                return {str(k): _json_safe(v) for k, v in obj.items()}
+            if isinstance(obj, (list, tuple)):
+                return [_json_safe(v) for v in obj]
+            if hasattr(obj, "model_dump"):
+                return _json_safe(obj.model_dump())
+            if hasattr(obj, "to_dict"):
+                return _json_safe(obj.to_dict())
+            if hasattr(obj, "__dict__"):
+                return _json_safe(obj.__dict__)
+            return str(obj)
 
         def _emit(event_type: str, **payload) -> None:
             if emit is not None:
-                emit({"event": event_type, "payload": payload})
+                emit({"event": event_type, "payload": _json_safe(payload)})
 
-        _emit("run_started", run_id=state.metadata.get("run_id", str(uuid.uuid4())))
-        final_state = agent.run_with_state(state)
-        final_state.set_status("passed")
+        _emit("run_started", run_id=run_id)
 
-        tool_calls = [
+        def agent_fn(state: AgentState) -> AgentState:
+            # 設定 Prompt 組合所需的 metadata（role / output_format / conversation_id）
+            state.metadata["role"] = "local_guide"
+            state.metadata["output_format"] = "markdown_output"
+            state.metadata["conversation_id"] = conversation_id
+            # 重試時清空之前的工具結果與答案，讓 Agent 在回饋下重新執行
+            if state.attempt > 0:
+                state.tool_calls = []
+                state.tool_results = []
+                state.answer = None
+            return agent.run_with_state(state)
+
+        harness_runner = create_harness_graph_runner(
+            agent_fn=agent_fn,
+            evaluator_fn=deterministic_evaluate,
+            max_retries=2,
+            enable_safety=True,
+            thread_id=run_id,
+        )
+
+        final_state = harness_runner.run(query, thread_id=run_id)
+
+        status = getattr(final_state, "status", "passed")
+        answer = final_state.answer or ""
+
+        tool_calls = _json_safe([
             {"id": tc.get("id", ""), "name": tc.get("name", ""), "arguments": tc.get("arguments", {})}
             for tc in final_state.tool_calls
-        ]
-        for tc in tool_calls:
-            _emit("tool_started", name=tc.get("name"), arguments=tc.get("arguments"))
-
-        tool_results = [
+        ])
+        tool_results = _json_safe([
             {"name": tr.get("name", ""), "arguments": tr.get("arguments", {}), "result": tr.get("result", {})}
             for tr in final_state.tool_results
-        ]
+        ])
+
+        # 發送 SSE 工具事件（供前端即時顯示）
+        for tc in tool_calls:
+            _emit("tool_started", name=tc.get("name"), arguments=tc.get("arguments"))
         for tr in tool_results:
             _emit("tool_completed", name=tr.get("name"), result=tr.get("result"))
 
-        structured = ChatService._extract_structured_data(tool_results)
+        evaluation_raw = _json_safe(getattr(final_state, "evaluation", None))
+        if isinstance(evaluation_raw, dict):
+            evaluation_raw["evaluator"] = "deterministic"
+        _emit("evaluation", status=status, items=evaluation_raw)
 
-        status = getattr(final_state, "status", "passed")
-        _emit("evaluation", status=status, items=getattr(final_state, "evaluation", None))
+        structured = ChatService._extract_structured_data(tool_results)
+        structured["safety_violations"] = _json_safe(getattr(final_state, "safety_violations", []))
+        structured["prompt_version"] = _json_safe(final_state.metadata.get("prompt_version", {}))
+        structured["user_intent"] = final_state.user_intent
+        structured["intent_confidence"] = final_state.intent_confidence
+        structured["language"] = final_state.language
 
         return {
-            "run_id": final_state.run_id or str(uuid.uuid4()),
+            "run_id": final_state.run_id or run_id,
             "status": status,
-            "answer": final_state.answer or "",
+            "answer": answer,
             "retry_count": getattr(final_state, "attempt", 0),
             "tool_calls": tool_calls,
             "tool_results": tool_results,
-            "evaluation": final_state.evaluation,
-            "structured_data": structured,
+            "evaluation": evaluation_raw,
+            "structured_data": _json_safe(structured),
         }
 
     @staticmethod

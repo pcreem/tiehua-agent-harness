@@ -111,6 +111,27 @@ class AttractionResult(BaseModel):
     attraction_classes: Optional[List[int]] = None
     distance_km: Optional[float] = None
 
+    def keys(self):
+        """Backward-compatible dict-style .keys() for tests."""
+        return self.model_fields.keys()
+
+    def __getitem__(self, key):
+        """Backward-compatible dict-style item access for tests."""
+        if hasattr(self, key):
+            return getattr(self, key)
+        raise KeyError(key)
+
+    def __contains__(self, key):
+        """Support 'key in item' for tests."""
+        return hasattr(self, key)
+
+    def get(self, key, default=None):
+        """Backward-compatible dict-style .get() for tests."""
+        try:
+            return self[key]
+        except KeyError:
+            return default
+
 
 class AttractionSearchOutput(BaseModel):
     """Output schema for attraction search tool."""

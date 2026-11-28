@@ -65,7 +65,7 @@ class AgentCore:
         prompt_manager=None,  # Lazy import to avoid circular dependency
         kilo_api_key: Optional[str] = None,
     ):
-        self.max_tool_calls = 2
+        self.max_tool_calls = max_tool_calls
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.model = model

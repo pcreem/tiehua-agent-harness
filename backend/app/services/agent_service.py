@@ -19,16 +19,36 @@ class AgentService:
     def list(self, db, limit: int = 50, offset: int = 0) -> AgentRunListResponse:
         runs = self.repo.list_all(limit=limit, offset=offset)
         total = db.query(__import__("app.models.agent_run", fromlist=["AgentRun"]).AgentRun).count()
-        return AgentRunListResponse(
-            items=[AgentRunResponse.model_validate(r) for r in runs],
-            total=total,
-        )
+        items = []
+        for r in runs:
+            items.append(AgentRunResponse(
+                run_id=r.id,
+                conversation_id=r.conversation_id,
+                status=r.status,
+                query=r.query,
+                tool_calls=r.tool_calls_parsed,
+                tool_results=r.tool_results_parsed,
+                retry_count=r.retry_count,
+                duration_ms=r.duration_ms or 0,
+                created_at=r.created_at,
+            ))
+        return AgentRunListResponse(items=items, total=total)
 
     def get(self, db, run_id: str) -> AgentRunResponse | None:
         run = self.repo.get(run_id)
         if not run:
             return None
-        return AgentRunResponse.model_validate(run)
+        return AgentRunResponse(
+            run_id=run.id,
+            conversation_id=run.conversation_id,
+            status=run.status,
+            query=run.query,
+            tool_calls=run.tool_calls_parsed,
+            tool_results=run.tool_results_parsed,
+            retry_count=run.retry_count,
+            duration_ms=run.duration_ms or 0,
+            created_at=run.created_at,
+        )
 
     def get_traces(self, db, run_id: str) -> list[TraceEventResponse]:
         from app.models.trace_event import TraceEvent
@@ -87,15 +107,15 @@ class AgentService:
                 error_rate=0.0, tool_usage={}, status_distribution={}, intent_distribution={},
             )
         passed = sum(1 for r in runs if r.status == "passed")
-        error = sum(1 for r in runs if r.status == "error")
+        error = sum(1 for r in runs if r.status == "failed")
         retried = sum(1 for r in runs if (r.retry_count or 0) > 0)
 
         durations = [r.duration_ms for r in runs if r.duration_ms is not None]
-        tool_counts = [len(r.tool_calls or []) for r in runs]
+        tool_counts = [len(r.tool_calls_parsed) for r in runs]
 
         tool_usage: dict[str, int] = {}
         for r in runs:
-            for tc in r.tool_calls or []:
+            for tc in r.tool_calls_parsed:
                 name = tc.get("name", "unknown") if isinstance(tc, dict) else "unknown"
                 tool_usage[name] = tool_usage.get(name, 0) + 1
 

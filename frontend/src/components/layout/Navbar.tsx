@@ -1,20 +1,15 @@
 import { Link, useLocation } from "react-router-dom";
-import { MapPin, MessageSquare, List, Activity, Home, Info } from "lucide-react";
-import { useFavoritesStore, useItineraryStore } from "@/stores";
+import { MessageSquare, Activity, Home, Info } from "lucide-react";
 
 const routes = [
   { path: "/", label: "首頁", icon: Home },
   { path: "/chat", label: "AI 助理", icon: MessageSquare },
-  { path: "/explore", label: "景點探索", icon: MapPin },
-  { path: "/itinerary", label: "行程規劃", icon: List },
   { path: "/agent-lab", label: "Agent Lab", icon: Activity },
   { path: "/about", label: "專案介紹", icon: Info },
 ];
 
 export default function Navbar() {
   const location = useLocation();
-  const { favorites } = useFavoritesStore();
-  const { itinerary } = useItineraryStore();
 
   return (
     <nav className="sticky top-0 z-50 bg-white border-b border-[#DCE3DD]">
@@ -44,10 +39,6 @@ export default function Navbar() {
                 {r.label}
               </Link>
             ))}
-            <span className="flex items-center gap-2 text-xs text-[#6B7280]">
-              <span className="bg-[#E9F0E9] px-2 py-0.5 rounded text-[#183F35]">{favorites.length}</span>
-              <span className="bg-[#DCFCE7] px-2 py-0.5 rounded text-[#16a34a]">{itinerary.length}</span>
-            </span>
           </div>
           <div className="flex items-center gap-3">
             <Link to="/chat" className="btn-primary hidden sm:block">開始對話</Link>

@@ -22,8 +22,9 @@ export interface UseChatStreamOptions {
   onToolStart?: (toolName: string) => void;
   onToolEnd?: (toolName: string, result: any) => void;
   onEvaluation?: (status: string) => void;
-  onFinal?: (answer: string, conversationId: string) => void;
+  onFinal?: (answer: string, conversationId: string, structuredData?: any) => void;
   onError?: (error: string) => void;
+  onSafetyBlock?: (violations: any[]) => void;
 }
 
 export function useChatStream(options: UseChatStreamOptions = {}) {
@@ -71,7 +72,10 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
     async (
       message: string,
       conversationId: string | undefined,
-      appendMessage: (msg: ChatMessage) => void
+      appendMessage: (msg: ChatMessage) => void,
+      role = "local_guide",
+      language = "zh-TW",
+      outputFormat = "markdown_output"
     ) => {
       if (abortRef.current) {
         abortRef.current.abort();
@@ -110,7 +114,9 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           body: JSON.stringify({
             message,
             conversation_id: conversationId,
-            language: "zh-TW",
+            language,
+            role,
+            output_format: outputFormat,
           }),
           signal: controller.signal,
         });
@@ -129,8 +135,6 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
               break;
             case "tool_start":
               options.onToolStart?.(event.data.name);
-              // 不在此新增獨立 assistant 訊息，避免出現重複的「AI 助理 回應中…」
-              // 與載入狀態永不結束；工具呼叫資訊會在 final 事件的 structured_data 統一呈現。
               break;
             case "tool_end":
               options.onToolEnd?.(event.data.name, event.data.result);
@@ -143,15 +147,24 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
             case "final": {
               const answer = event.data.answer || "";
               const convId = event.data.conversation_id || conversationId || "";
+              const structuredData = event.data.structured_data || {};
+
+              // Safety block: if blocked, show violations and use refusal answer
+              const safetyViolations = structuredData.safety_violations || [];
+              if (safetyViolations.length > 0) {
+                options.onSafetyBlock?.(safetyViolations);
+              }
+
               appendMessage({
                 id: assistantMsgId,
                 role: "assistant",
                 content: answer,
                 createdAt: new Date().toISOString(),
                 status: "completed",
-                structuredData: event.data.structured_data || {},
+                structuredData,
+                tool_results: event.data.tool_results || [],
               });
-              options.onFinal?.(answer, convId);
+              options.onFinal?.(answer, convId, structuredData);
               break;
             }
             case "error":

@@ -50,7 +50,7 @@ export default function AgentLabPage() {
   const fetchRuns = async () => {
     try {
       const res = await agentService.getRuns({ limit: 20 });
-      setRuns(res.data || []);
+      setRuns(res.data?.items || []);
     } catch (e) {
       console.error(e);
     }
@@ -378,12 +378,17 @@ export default function AgentLabPage() {
                 <button
                   onClick={() => {
                     setLoading(true);
-                    agentService.retryRun(selectedRun.run_id).then((res) => {
-                      setSelectedRun(res.data);
-                      fetchRuns();
-                      fetchMetrics();
-                      setLoading(false);
-                    }).catch(() => setLoading(false));
+                    agentService
+                      .retryRun(selectedRun.run_id)
+                      .then(async (res) => {
+                        // 重試回傳只有 run_id/status/conversation_id，需重新查詢完整 run
+                        const full = await agentService.getRun(res.data.run_id);
+                        setSelectedRun(full.data);
+                        fetchRuns();
+                        fetchMetrics();
+                        setLoading(false);
+                      })
+                      .catch(() => setLoading(false));
                   }}
                   disabled={loading}
                   className="btn-primary w-full"

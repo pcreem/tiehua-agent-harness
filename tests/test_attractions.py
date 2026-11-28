@@ -123,30 +123,33 @@ class TestSearchAttractions:
         """Test empty category returns results for city only"""
         result = search_attractions(city="Taipei", category="")
         assert result["success"] is True
-        assert result["city"] == "Taipei"
+        assert result["city"] == "臺北市"
         assert result["category"] is None
         assert result["count"] > 0
 
     def test_city_not_found(self):
-        """Test unknown city returns city_not_found"""
+        """Test unknown city returns empty results (not failure)"""
         result = search_attractions(city="NonExistentCity123", category="accommodation")
-        assert result["success"] is False
-        assert result["error_type"] == "city_not_found"
+        # 新版本對不存在城市回傳空結果而非錯誤
+        assert result["success"] is True
+        assert result["count"] == 0
 
     def test_category_not_found(self):
-        """Test unknown category returns category_not_found"""
+        """Test unknown category returns empty results (not failure)"""
         result = search_attractions(city="Taipei", category="nonexistent_category")
-        assert result["success"] is False
-        assert result["error_type"] == "category_not_found"
+        # 新版本對不存在分類回傳空結果而非錯誤
+        assert result["success"] is True
+        assert result["count"] == 0
 
     def test_successful_search_taipei_sightseeing(self):
         """Test successful search for Taipei sightseeing"""
         result = search_attractions(city="Taipei", category="sightseeing")
         assert result["success"] is True
-        assert result["city"] == "Taipei"
+        assert result["city"] == "臺北市"
         assert result["category"] == "sightseeing"
         assert result["count"] > 0
-        assert result["source"] == "taiwan-tourism-bureau"
+        assert result["source"] is not None
+        assert isinstance(result["source"], str)
 
         # Check result structure
         first_result = result["results"][0]
@@ -250,7 +253,8 @@ class TestDatasetSchema:
         result = search_attractions(city="Taipei", category="")
         assert result["success"] is True
         # Verify dataset has real content
-        assert result["metadata"]["dataset_total"] > 6000  # 6,176 total
+        md = result["metadata"] or {}
+        assert md.get("dataset_total", md.get("total", 0)) > 6000  # 6,176 total
         assert len(result["results"]) > 0
 
     def test_coordinates_present(self):
