@@ -33,17 +33,31 @@ export default function ChatPage() {
   const [info, setInfo] = useState<{ weather?: any; transport?: any; attractions?: any[] }>({});
   const [role, setRole] = useState("local_guide");
   const [language, setLanguage] = useState("zh-TW");
+  const [lastQuery, setLastQuery] = useState<string>("");
+  const [notice, setNotice] = useState<{ kind: "fallback" | "empty"; message: string } | null>(null);
 
   const { send: sendStream, abort, isStreaming } = useChatStream({
     onStatus: (stage) => setAgentStage(stage),
-    onFinal: (_answer, convId, structuredData) => {
+    onFinal: (answer, convId, structuredData, status) => {
       setConversationId(convId);
       setAgentStage(null);
+      setNotice(null);
       // 提取結構化資料到右側欄
       if (structuredData?.weather) setInfo((prev) => ({ ...prev, weather: structuredData.weather }));
       if (structuredData?.transport) setInfo((prev) => ({ ...prev, transport: structuredData.transport }));
       if (structuredData?.attraction_ids) {
         // attraction_ids 是 ID 列表，景點卡片由 tool_results 呈現
+      }
+      if (status === "fallback") {
+        setNotice({
+          kind: "fallback",
+          message: "系統以備援模式回覆：答案可能未完全遵守您選擇的角色或語系，建議重新發送。",
+        });
+      } else if (!answer || !answer.trim()) {
+        setNotice({
+          kind: "empty",
+          message: "未能取得回答，請重新發送或換個方式提問。",
+        });
       }
     },
     onError: (err) => {
@@ -107,6 +121,8 @@ export default function ChatPage() {
   }, [input, isStreaming]);
 
   const handleSendQuery = useCallback(async (query: string) => {
+    setLastQuery(query);
+    setNotice(null);
     await sendStream(query, conversationId, (msg) => {
       setMessages((prev) => {
         const existing = prev.find((m) => m.id === msg.id);
@@ -122,6 +138,13 @@ export default function ChatPage() {
     abort();
     setAgentStage(null);
   }, [abort]);
+
+  const handleRetry = useCallback(() => {
+    setNotice(null);
+    if (lastQuery) {
+      handleSendQuery(lastQuery);
+    }
+  }, [lastQuery, handleSendQuery]);
 
   const renderToolResult = (tr: any) => {
     const rd = tr.result || {};
@@ -324,8 +347,21 @@ export default function ChatPage() {
                   </button>
                 </div>
               </div>
-            )}
-            <div ref={bottomRef} />
+              )}
+              {notice && (
+                <div className="flex justify-center">
+                  <div className="bg-[#FEF3C7] border border-[#FDE047] text-[#92400e] px-4 py-3 rounded-lg text-sm max-w-md mx-auto">
+                    {notice.message}
+                    <button
+                      onClick={handleRetry}
+                      className="ml-2 text-xs underline font-medium hover:text-[#b45309]"
+                    >
+                      重新發送
+                    </button>
+                  </div>
+                </div>
+              )}
+              <div ref={bottomRef} />
           </div>
 
           {/* 控制面板：角色 / 語系 */}

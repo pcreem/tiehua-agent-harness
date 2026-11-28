@@ -22,7 +22,7 @@ export interface UseChatStreamOptions {
   onToolStart?: (toolName: string) => void;
   onToolEnd?: (toolName: string, result: any) => void;
   onEvaluation?: (status: string) => void;
-  onFinal?: (answer: string, conversationId: string, structuredData?: any) => void;
+  onFinal?: (answer: string, conversationId: string, structuredData?: any, status?: string) => void;
   onError?: (error: string) => void;
   onSafetyBlock?: (violations: any[]) => void;
 }
@@ -164,7 +164,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
                 structuredData,
                 tool_results: event.data.tool_results || [],
               });
-              options.onFinal?.(answer, convId, structuredData);
+              options.onFinal?.(answer, convId, structuredData, event.data.status);
               break;
             }
             case "error":

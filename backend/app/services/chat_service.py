@@ -103,7 +103,7 @@ class ChatService:
         db.commit()
 
         # Persist trace events + tool executions + evaluation
-        self._persist_trace(db, run_id, tool_calls, tool_results)
+        self._persist_trace(db, run_id, tool_calls, tool_results, status)
         self._persist_evaluation(db, run_id, evaluation_raw, status)
 
         structured_data = result.get("structured_data", {}) if isinstance(result, dict) else {}
@@ -141,6 +141,20 @@ class ChatService:
         run_id = str(uuid.uuid4())
 
         agent = AgentCore()
+
+        def _fallback_build_answer(state: AgentState) -> AgentState:
+            """Build a non-empty, language-appropriate answer for the fallback path."""
+            answer = agent._build_fallback_answer(state)
+            if not answer or not answer.strip():
+                if state.language == "en":
+                    answer = "Sorry, I'm unable to generate an answer right now. Please try again later."
+                elif state.language == "ja":
+                    answer = "申し訳ありません。現在回答を生成できません。しばらく経ってからもう一度お試しください。"
+                else:
+                    answer = "抱歉，目前無法產生回答，請稍後再試。"
+            state.set_answer(answer)
+            state.add_message("assistant", answer)
+            return state
 
         def _json_safe(obj: Any) -> Any:
             """將物件遞歸轉為 JSON 可序列化的純 Python 結構。"""
@@ -183,6 +197,7 @@ class ChatService:
             max_retries=2,
             enable_safety=True,
             thread_id=run_id,
+            fallback_fn=_fallback_build_answer,
         )
 
         final_state = harness_runner.run(query, thread_id=run_id)
@@ -260,7 +275,7 @@ class ChatService:
                     }
         return data
 
-    def _persist_trace(self, db, run_id: str, tool_calls: list, tool_results: list) -> None:
+    def _persist_trace(self, db, run_id: str, tool_calls: list, tool_results: list, status: str = "completed") -> None:
         from datetime import datetime
 
         from app.models.tool_execution import ToolExecution
@@ -288,7 +303,7 @@ class ChatService:
                 input=str(tr.get("arguments")), output=str(tr.get("result")),
                 status="success" if (isinstance(tr.get("result"), dict) and tr.get("result", {}).get("success")) else "failed",
             ))
-        add("run_completed", payload={"run_id": run_id, "status": "completed"})
+        add("run_completed", payload={"run_id": run_id, "status": status})
         db.commit()
 
     def _persist_evaluation(self, db, run_id: str, evaluation_raw: dict[str, Any] | None, status: str) -> None:

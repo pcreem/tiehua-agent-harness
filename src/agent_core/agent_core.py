@@ -48,6 +48,97 @@ SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢台灣�
 - 嚴禁把新北、嘉義、新竹的景點說成是台北
 - 嚴禁在工具結果不足時捏造替代內容"""
 
+# ------------------------------------------------------------------
+# Multilingual keyword detection for rule-based tool pre-calling.
+# Covers zh-TW / en / ja so non-Chinese queries also trigger tools.
+# ------------------------------------------------------------------
+
+WEATHER_KEYWORDS = [
+    # zh-TW
+    "天氣", "氣溫", "下雨", "雨", "天気",
+    # en
+    "weather", "temperature", "rain", "rainy", "forecast", "°c", "celsius", "fahrenheit",
+    # ja
+    "気温", "降雨", "天候",
+]
+
+ATTRACTION_KEYWORDS = [
+    # zh-TW
+    "景點", "推薦", "去哪", "玩", "親子", "古蹟", "歷史", "看海", "海景", "散步", "公園",
+    "美食", "餐廳", "住宿", "飯店", "民宿", "自然", "賞鯨", "賞鳥", "鯨", "鳥", "日落",
+    "賞日", "海", "山", "森林", "瀑布", "湖", "河", "溪", "步道", "登山", "踏青",
+    "騎腳踏車", "腳踏車", "自行車", "單車", "騎車", "附近",
+    # en
+    "cycling", "bike", "attraction", "attractions", "sightseeing", "sightsee", "recommend",
+    "recommendation", "visit", "visit", "park", "parks", "museum", "museums", "temple",
+    "temples", "hotel", "hotels", "accommodation", "restaurant", "restaurants", "food",
+    "activity", "activities", "beach", "beaches", "nature", "hiking", "stay", "sleep",
+    # ja
+    "自転車", "観光", "観光地", "スポット", "ホテル", "旅館", "民宿", "食事", "レストラン",
+    "公園", "寺", "神社", "ビーチ", "自然", "ハイキング", "ホステル", "宿泊", "アクティビティ",
+    "おすすめ", "勧め", "行きたい", "訪れる", "遊ぶ",
+]
+
+TRANSPORT_KEYWORDS = [
+    # zh-TW
+    "交通", "路線", "開車", "走路", "騎車", "騎腳踏車", "自行車", "單車",
+    "多久", "多遠", "距離", "怎麼去", "怎樣去", "抵達", "到達", "出發", "移動", "路程", "車程",
+    # en
+    "commute", "travel time", "distance", "route", "drive", "driving", "walk", "walking",
+    "cycle", "cycling", "bike", "how long", "how far", "how to get", "from", "to",
+    # ja
+    "自転車", "交通", "ルート", "距離", "時間", "車で", "歩いて", "自転車で",
+]
+
+TRANSPORT_SEPARATORS = ["到", "往", "→", "➔", "至", "抵達", "到達", "從", "from", "to", "から", "まで"]
+
+TRANSPORT_CLEAR_QUESTION = [
+    # zh-TW
+    "開車多久", "走路多久", "騎車多久", "多遠", "多長時間", "交通時間", "車程",
+    "怎麼去", "怎樣去", "交通方式",
+    # en
+    "how long", "how far", "driving time", "walking time", "cycling time", "route",
+    "how to get", "directions",
+    # ja
+    "どれくらい", "どのくらい", "時間", "車で", "歩いて", "ルート",
+]
+
+ACCOMMODATION_KEYWORDS = [
+    "住宿", "飯店", "民宿", "旅館", "露營",
+    "睡覺", "住一晚", "過夜", "歇宿", "住宿處",
+    "睡哪", "住哪", "住的地方", "可以睡", "好睡",
+    "安頓", "落腳", "棲身",
+    "accommodation", "hotel", "hostel", "sleep", "stay", "overnight",
+    "lodging", "where to stay", "place to sleep",
+    "宿泊", "ホテル", "宿", "宿泊施設",
+]
+
+FOOD_KEYWORDS = [
+    "美食", "餐廳", "小吃", "宵夜", "好吃", "吃", "夜市",
+    "food", "restaurant", "dining", "eat", "meal",
+    "グルメ", "レストラン", "食べる",
+]
+
+ACTIVITY_KEYWORDS = [
+    "活動", "activity", "アクティビティ", "体験", "參加",
+]
+
+NATURE_KEYWORDS = [
+    "自然", "森林", "nature", "森林浴", "公園", "綠地",
+    "賞鯨", "賞鳥", "鯨", "鳥", "日落", "看日落", "賞日", "海景", "看海",
+    "海", "山", "森林", "瀑布", "湖", "河", "溪", "步道", "登山", "踏青",
+    "sunset", "sea view", "ocean view", "whale", "bird",
+    "日の出", "日の入り", "海景", "絶景",
+]
+
+RELAX_KEYWORDS = [
+    "躺平", "放鬆", "休息", "發呆", "吹冷氣", "避暑",
+    "溫泉", "spa", "SPA", "按摩", "足療", "汗蒸",
+    "咖啡廳", "書店", "圖書館", "商場", "百貨",
+    "悠閒", "慢活", "偷得浮生半日閒", "療癒", "解壓",
+    "偷懶", "待著", "呆著", "發呆", "不想動", "不想出門",
+]
+
 
 class AgentCore:
     """Core agent orchestration logic."""
@@ -255,21 +346,40 @@ class AgentCore:
     # ------------------------------------------------------------------
 
     TRANSPORT_KEYWORDS = [
+        # zh-TW
         "交通", "路線", "開車", "走路", "騎車", "騎腳踏車", "自行車", "單車",
         "多久", "多遠", "距離", "怎麼去", "怎樣去", "抵達", "到達", "出發", "移動", "路程", "車程",
-        "commute", "travel time", "distance", "route",
+        # en
+        "commute", "travel time", "distance", "route", "drive", "driving", "walk", "walking",
+        "cycle", "cycling", "bike", "how long", "how far", "how to get", "from", "to",
+        # ja
+        "自転車", "交通", "ルート", "距離", "時間", "車で", "歩いて", "自転車で",
     ]
 
     # When a query asks for attractions, don't treat it as pure transport
     # unless there's an explicit travel-time/distance question.
     ATTRACTION_INDICATORS = [
+        # zh-TW
         "推薦景點", "景點", "推薦", "有什麼", "什麼景點", "好玩", "玩什麼",
         "哪些", "去哪", "哪裡", "哪兒",
+        # en
+        "attraction", "attractions", "sightseeing", "sightsee", "recommend",
+        "recommendation", "visit", "visit", "park", "parks", "museum",
+        "temples", "temple", "hotel", "hotels", "accommodation", "restaurant",
+        # ja
+        "観光", "観光地", "スポット", "ホテル", "寺", "神社", "ビーチ",
+        "おすすめ", "勧め", "行きたい", "訪れる", "遊ぶ",
     ]
 
     CLEAR_TRANSPORT_QUESTION = [
+        # zh-TW
         "開車多久", "走路多久", "騎車多久", "多遠", "多長時間", "交通時間", "車程",
         "怎麼去", "怎樣去", "交通方式",
+        # en
+        "how long", "how far", "driving time", "walking time", "cycling time",
+        "route", "how to get", "directions",
+        # ja
+        "どれくらい", "どのくらい", "時間", "車で", "歩いて", "ルート",
     ]
 
     def _looks_like_transport_query(self, query: str) -> bool:
@@ -284,7 +394,10 @@ class AgentCore:
 
         if not any(k in q for k in self.TRANSPORT_KEYWORDS):
             return False
-        separators = ["到", "往", "→", "➔", "至", "抵達", "到達", "從"]
+        separators = [
+            "到", "往", "→", "➔", "至", "抵達", "到達", "從",
+            "from", "to", "から", "まで",
+        ]
         return any(sep in query for sep in separators)
 
     def _extract_transport_origin_destination(self, query: str) -> Optional[tuple]:
@@ -389,8 +502,8 @@ class AgentCore:
         if state.tool_results:
             return False
         
-        has_weather = any(k in query for k in ["天氣", "氣溫", "下雨", "雨", "天気"])
-        has_attraction = any(k in query for k in ["景點", "推薦", "去哪", "玩", "親子", "古蹟", "歷史", "看海", "海景", "散步", "公園", "美食", "餐廳", "住宿", "飯店", "民宿", "自然", "賞鯨", "賞鳥", "鯨", "鳥", "日落", "賞日", "賞鳥", "海", "山", "森林", "瀑布", "湖", "河", "溪", "步道", "登山", "踏青", "踏青", "騎腳踏車", "腳踏車", "自行車", "單車", "騎車", "cycling", "bike", "自転車"])
+        has_weather = any(k in query for k in WEATHER_KEYWORDS)
+        has_attraction = any(k in query for k in ATTRACTION_KEYWORDS)
         has_transport = self._looks_like_transport_query(query)
 
         # Transport requests take a dedicated tool call when two locations are identifiable.
@@ -467,7 +580,7 @@ class AgentCore:
                 pass
         
         # Attractions
-        if any(k in query for k in ["景點", "推薦", "去哪", "玩", "親子", "古蹟", "歷史", "看海", "海景", "散步", "公園", "美食", "餐廳", "住宿", "飯店", "民宿", "自然", "賞鯨", "賞鳥", "鯨", "鳥", "日落", "賞日", "賞鳥", "海", "山", "森林", "瀑布", "湖", "河", "溪", "步道", "登山", "踏青", "踏青", "騎腳踏車", "腳踏車", "自行車", "單車", "騎車", "cycling", "bike", "自転車"]):
+        if any(k in query for k in ATTRACTION_KEYWORDS):
             try:
                 # Use resolver for consistent geographic context
                 ctx = resolver.resolve(query)
@@ -520,8 +633,8 @@ class AgentCore:
         # Pre-call rule-based tools for clear attraction/weather queries
         # This ensures we have data even if LLM makes wrong tool choice
         query = state.query or ""
-        has_weather = any(k in query for k in ["天氣", "氣溫", "下雨", "雨", "天気"])
-        has_attraction = any(k in query for k in ["景點", "推薦", "去哪", "玩", "親子", "古蹟", "歷史", "看海", "海景", "散步", "公園", "美食", "餐廳", "住宿", "飯店", "民宿", "自然", "賞鯨", "賞鳥", "鯨", "鳥", "日落", "賞日", "賞鳥", "海", "山", "森林", "瀑布", "湖", "河", "溪", "步道", "登山", "踏青", "踏青", "騎腳踏車", "腳踏車", "自行車", "單車", "騎車", "cycling", "bike", "自転車", "附近"])
+        has_weather = any(k in query for k in WEATHER_KEYWORDS)
+        has_attraction = any(k in query for k in ATTRACTION_KEYWORDS)
         has_transport = self._looks_like_transport_query(query)
 
         # Pre-call tools for clear queries
@@ -607,9 +720,10 @@ class AgentCore:
                 args = json.loads(tool_call["function"]["arguments"])
                 tool_call_id = tool_call["id"]
 
-                # Inject language from state into tool arguments
-                if "language" not in args and state.language:
-                    args["language"] = state.language
+                # Inject language from state into tool arguments. The user's
+                # interface language selection always takes precedence over any
+                # language the LLM may have guessed from the query text.
+                args["language"] = state.language or "zh-TW"
 
                 # Infer category for search_attractions when not specified by LLM
                 if name == "search_attractions" and "category" not in args:
@@ -660,27 +774,188 @@ class AgentCore:
 
         return state
 
+    # ------------------------------------------------------------------
+    # Answer synthesis (role + language aware)
+    # ------------------------------------------------------------------
+
+    _LANGUAGE_NAMES: Dict[str, str] = {
+        "zh-TW": "繁體中文",
+        "zh-CN": "繁體中文",
+        "en": "English",
+        "ja": "日本語",
+    }
+
+    _ROLE_TONE: Dict[str, str] = {
+        "local_guide": "溫暖親切，像在地朋友一樣聊天，可適當使用語氣詞。",
+        "professional_cs": "專業、高效、標準化；使用條列式與結構化資訊，並標註資料來源。",
+        "cultural_expert": "具有文化解說深度；說明景點背後的文化意義與故事，而不只是列出名稱。",
+    }
+
+    _ROLE_TONE_EN: Dict[str, str] = {
+        "local_guide": "Warm and friendly, like a local friend chatting; can use casual particles.",
+        "professional_cs": "Professional, efficient, standardized; use bullet points and structured information, citing sources.",
+        "cultural_expert": "Deep cultural interpretation; explain the cultural meaning and stories behind attractions, not just list names.",
+    }
+
+    _ROLE_TONE_JA: Dict[str, str] = {
+        "local_guide": "温かく親しみやすく、地元の友人のように話す。",
+        "professional_cs": "プロフェッショナルで効率的、標準化された案内。箇条書きや構造化された情報を使い、情報源を明記する。",
+        "cultural_expert": "文化的な解説の深さ。観光地の背後にある文化的意味や物語を説明し、名前を列挙するだけではない。",
+    }
+
+    # Common Chinese values returned by tools, translated for non-zh-TW languages.
+    _WEATHER_DESC_ZH_TO_EN = {
+        "晴朗": "Clear", "多雲": "Cloudy", "陰天": "Overcast", "下雨": "Rainy",
+        "小雨": "Light rain", "大雨": "Heavy rain", "雷雨": "Thunderstorm", "快晴": "Clear",
+        "曇り": "Cloudy",
+    }
+    _WEATHER_DESC_ZH_TO_JA = {
+        "晴朗": "晴れ", "多雲": "曇り", "陰天": "曇り", "下雨": "雨",
+        "小雨": "小雨", "大雨": "大雨", "雷雨": "雷雨", "快晴": "快晴",
+    }
+
+    _DISTRICT_ZH_TO_EN = {
+        "士林區": "Shilin District", "北投區": "Beitou District", "信義區": "Xinyi District",
+        "中正區": "Zhongzheng District", "大安區": "Da'an District", "萬華區": "Wanhua District",
+        "中山區": "Zhongshan District", "南港區": "Nangang District", "內湖區": "Neihu District",
+        "文山區": "Wenshan District", "松山區": "Songshan District", "大同區": "Datong District",
+    }
+    _DISTRICT_ZH_TO_JA = {
+        "士林區": "士林区", "北投區": "北投区", "信義區": "信義区",
+        "中正區": "中正区", "大安區": "大安区", "萬華區": "万華区",
+        "中山區": "中山区", "南港區": "南港区", "內湖區": "内湖区",
+        "文山區": "文山区", "松山區": "松山区", "大同區": "大同区",
+    }
+
+    def _no_info_message(self, language: str) -> str:
+        """Localized message used when no tool data is available at all."""
+        messages = {
+            "zh-TW": "抱歉，我目前沒有足夠的資訊來回答您的問題。請嘗試換個方式詢問，或提供更詳細的地點與需求。",
+            "en": "Sorry, I don't have enough information to answer your question. Please try rephrasing or provide more details about the location and your needs.",
+            "ja": "申し訳ありません。お問い合わせにお答えする十分な情報がありません。言い方を変えて再度お尋ねいただくか、詳細な場所やご要望をお知らせください。",
+        }
+        return messages.get(language, messages["zh-TW"])
+
+    def _context_labels(self, language: str) -> Dict[str, str]:
+        """Return language-appropriate labels for tool-result context snippets."""
+        labels = {
+            "zh-TW": {
+                "weather": "目前天氣：",
+                "temperature": "溫度",
+                "precipitation": "降雨機率",
+                "attractions_header": "周邊可推薦地點：",
+                "attractions_none": "目前沒有找到符合『{category}』的地點。",
+                "transport": "到 {dest}，{mode_label} 約 {distance} 公里、{duration} 分鐘",
+                "mode_driving": "開車",
+                "mode_walking": "步行",
+                "mode_cycling": "騎車",
+                "knowledge_header": "相關資訊：",
+                "unknown": "未知",
+                "district_suffix": "（{district}）",
+            },
+            "en": {
+                "weather": "Weather in {city}:",
+                "temperature": "Temperature",
+                "precipitation": "Precipitation",
+                "attractions_header": "Nearby recommended attractions:",
+                "attractions_none": "No attractions found matching '{category}' in {city}.",
+                "transport": "{origin} to {destination}, {mode_label} about {distance} km, {duration} minutes",
+                "mode_driving": "driving",
+                "mode_walking": "walking",
+                "mode_cycling": "cycling",
+                "knowledge_header": "Related information:",
+                "unknown": "Unknown",
+                "district_suffix": ", {district}",
+            },
+            "ja": {
+                "weather": "{city}の天気：",
+                "temperature": "気温",
+                "precipitation": "降水確率",
+                "attractions_header": "おすすめ観光地：",
+                "attractions_none": "{city}では『{category}』に合う観光地が見つかりませんでした。",
+                "transport": "{origin} から {destination} まで、{mode_label} 約 {distance} キロメートル、{duration} 分",
+                "mode_driving": "車で",
+                "mode_walking": "歩いて",
+                "mode_cycling": "自転車で",
+                "knowledge_header": "関連情報：",
+                "unknown": "不明",
+                "district_suffix": "（{district}）",
+            },
+        }
+        return labels.get(language, labels["zh-TW"])
+
+    def _translate_value(self, value: str, language: str) -> str:
+        """Translate common Chinese tool-returned values into the target language.
+
+        Tools return Chinese data (weather descriptions, district names, etc.).
+        When the UI language is en/ja, translate the most common values so even
+        the raw fallback path stays in the user's selected language.
+        """
+        if language == "zh-TW":
+            return value
+        if language == "en":
+            # Weather description
+            for zh, en in self._WEATHER_DESC_ZH_TO_EN.items():
+                value = value.replace(zh, en)
+            # District suffixes
+            for zh, en in self._DISTRICT_ZH_TO_EN.items():
+                value = value.replace(zh, en)
+            return value
+        if language == "ja":
+            for zh, ja in self._WEATHER_DESC_ZH_TO_JA.items():
+                value = value.replace(zh, ja)
+            for zh, ja in self._DISTRICT_ZH_TO_JA.items():
+                value = value.replace(zh, ja)
+            return value
+        return value
+
     def _build_fallback_answer(self, state) -> str:
-        """Legacy fallback - kept for compatibility. Use _synthesize_answer for LLM-based synthesis."""
+        """Fallback answer when the normal flow produced nothing.
+
+        Delegates to the shared, language- and role-aware synthesiser so a
+        fallback run never returns an empty answer.
+        """
         return self._synthesize_answer(state)
 
     def _synthesize_answer(self, state) -> str:
-        """Use LLM to synthesize a natural, conversational answer from tool results."""
-        context_parts = []
-        
+        """Use LLM to synthesize a natural, conversational answer from tool results.
+
+        The selected language (``state.language``) and role
+        (``state.metadata["role"]``) are honoured: the composed system prompt
+        (role + language style + format + safety) is reused, and the final
+        answer is explicitly required in ``state.language``. Tool data is kept
+        language-neutral; only the generated text follows the UI selection.
+        """
+        from src.llm.types import LLMMessage
+
+        # Defensive: ensure prompt composition metadata exists.
+        state.metadata.setdefault("role", self.default_role)
+        state.metadata.setdefault("output_format", self.default_output_format)
+
+        language = state.language or "zh-TW"
+        language_name = self._LANGUAGE_NAMES.get(language, "繁體中文")
+        role_name = state.metadata.get("role", self.default_role)
+        role_tone = self._ROLE_TONE.get(role_name, self._ROLE_TONE["local_guide"])
+
+        # --- Build language-neutral context from tool results --------------
+        context_parts: List[str] = []
+        lb = self._context_labels(language)
+
         # Weather context
         if state.has_called_tool("get_weather"):
             wd = state.get_latest_tool_result("get_weather")
             if wd and wd.get("success"):
                 city = wd.get("city", "")
                 temp = wd.get("temperature")
-                weather = wd.get("weather_description") or wd.get("weather", "")
+                weather = self._translate_value(
+                    wd.get("weather_description") or wd.get("weather", ""), language
+                )
                 precip = wd.get("precipitation_probability")
-                wi = f"{city}目前天氣：{weather}，溫度 {temp}°C"
+                wi = lb["weather"].format(city=city) + f" {weather}, {lb['temperature']} {temp}°C"
                 if precip is not None:
-                    wi += f"，降雨機率 {precip}%"
+                    wi += f", {lb['precipitation']} {precip}%"
                 context_parts.append(wi)
-        
+
         # Attraction context
         if state.has_called_tool("search_attractions"):
             ad = state.get_latest_tool_result("search_attractions")
@@ -691,16 +966,20 @@ class AgentCore:
                 if results:
                     spots = []
                     for r in results[:5]:
-                        name = r.get("name", "未知")
-                        dist = r.get("district", "")
+                        name = self._translate_value(
+                            r.get("name", lb["unknown"]), language
+                        )
+                        dist = self._translate_value(r.get("district", ""), language)
                         if dist:
-                            spots.append(f"{name}（{dist}）")
+                            spots.append(f"{name}{lb['district_suffix'].format(district=dist)}")
                         else:
                             spots.append(name)
-                    context_parts.append(f"周邊可推薦地點：{', '.join(spots)}")
+                    context_parts.append(lb["attractions_header"] + ", ".join(spots))
                 else:
-                    context_parts.append(f"{city} 目前沒有找到符合『{category}』的地點。")
-        
+                    context_parts.append(
+                        lb["attractions_none"].format(city=city, category=category)
+                    )
+
         # Transport context
         if state.has_called_tool("get_transport_info"):
             td = state.get_latest_tool_result("get_transport_info")
@@ -710,8 +989,17 @@ class AgentCore:
                 mode = td.get("mode", "driving")
                 distance_km = td.get("distance_km")
                 duration_min = td.get("duration_min")
-                mode_label = {"driving": "開車", "walking": "步行", "cycling": "騎車"}.get(mode, mode)
-                ti = f"{origin} 到 {destination}，{mode_label} 約 {distance_km} 公里、{duration_min} 分鐘"
+                mode_key = {"driving": "mode_driving", "walking": "mode_walking", "cycling": "mode_cycling"}.get(
+                    mode, "mode_driving"
+                )
+                mode_label = lb[mode_key]
+                ti = lb["transport"].format(
+                    origin=origin,
+                    destination=destination,
+                    mode_label=mode_label,
+                    distance=distance_km,
+                    duration=duration_min,
+                )
                 context_parts.append(ti)
 
         # Knowledge base context
@@ -724,17 +1012,17 @@ class AgentCore:
                     for r in results[:3]:
                         text = (r.get("text") or "").strip()
                         meta = r.get("metadata", {}) or {}
-                        name = meta.get("name") or r.get("document_name") or "未知"
+                        name = meta.get("name") or r.get("document_name") or lb["unknown"]
                         if text:
                             items.append(f"{name}: {text[:100]}")
-                    context_parts.append("相關資訊：" + "；".join(items))
-        
+                    context_parts.append(lb["knowledge_header"] + "；".join(items))
+
         if not context_parts:
-            return "抱歉，我目前沒有足夠的資訊來回答您的問題。請嘗試換個方式詢問，或提供更詳細的地點與需求。"
-        
+            return self._no_info_message(language)
+
         context_text = "\n".join(context_parts)
         user_query = state.query or ""
-        
+
         intent_hint = ""
         q_lower = user_query.lower()
         if any(k in q_lower for k in ["躺平", "放鬆", "休息", "發呆", "避暑", "療癒", "解壓"]):
@@ -747,12 +1035,21 @@ class AgentCore:
             intent_hint = "用戶找住宿，推薦評價好、交通便利的飯店/民宿。"
         elif any(k in q_lower for k in ["開車", "走路", "騎車", "多久", "多遠", "距離", "怎麼去", "交通", "路線"]):
             intent_hint = "用戶詢問兩地交通，請直接說明出發地、目的地、預估時間與里程。"
-        
-        intent_display = intent_hint if intent_hint else "一般推薦"
+
+        # Compose the standard system prompt (role + language style + format + safety),
+        # then layer synthesis-specific directives on top.
+        try:
+            base_system_prompt = self.prompt_manager.compose_system_prompt(state)
+        except Exception:
+            base_system_prompt = SYSTEM_PROMPT
+
         sys_prompt_lines = [
-            "你是台灣在地導遊，用親切、自然的繁體中文回覆（像朋友聊天）。",
+            base_system_prompt,
             "",
-            "根據以下資訊，為用戶生成 150-300 字的回覆：",
+            f"最終回答語言：必須使用 {language_name} 撰寫回覆，全文不得使用其他語言。",
+            f"角色語氣：{role_tone}",
+            "",
+            "根據以下參考資訊與用戶提問，生成回覆：",
             "",
             "參考資訊：",
             context_text,
@@ -761,30 +1058,79 @@ class AgentCore:
             intent_hint,
             "",
             "回覆要求：",
-            "1. 先簡要回應天氣/現況（若有天氣資訊）",
-            "2. 根據用戶需求（" + intent_display + "）挑選 2-3 個最適合的地點",
-            "3. 說明『為什麼適合』（如：冷氣強、有沙發、安靜、適合發呆、親子設施佳等）",
-            "4. 語氣溫暖、像朋友建議，不要列表式、不要輸出標籤 [category]",
-            "5. 若資訊不足，誠實說明並建議提供更多細節",
-            "6. 適度使用語氣詞（如：喔、耶、呢、唷）增加親切感",
+            f"1. 全文使用 {language_name} 回覆。",
+            "2. 若有天氣資訊，先簡要回應天氣/現況。",
+            "3. 根據用戶需求挑選 2-3 個最適合的地點，並說明『為什麼適合』。",
+            "4. 語氣需符合所選角色（在地導遊親切口語 / 專業客服結構化正式 / 文化專家具文化解說深度）。",
+            "5. 所有景點、天氣、資訊必須來自參考資訊，禁止編造工具未回傳的內容。",
+            "6. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。",
         ]
         sys_prompt = "\n".join(sys_prompt_lines)
-        
-        try:
-            from src.llm.types import LLMMessage
-            response = self.llm_client.complete(
-                messages=[
-                    LLMMessage.system(sys_prompt),
-                    LLMMessage.user(user_query),
-                ],
-                temperature=0.5,
-                max_tokens=1500,
-            )
-            if response.content and response.content.strip():
-                return response.content.strip()
-        except Exception:
-            pass
-        
+
+        # Retry the LLM synthesis a few times: the gateway may transiently
+        # return empty content, and we want to avoid falling back to a raw
+        # data dump whenever a retry can produce a proper answer.
+        last_content = None
+        for attempt in range(3):
+            try:
+                response = self.llm_client.complete(
+                    messages=[
+                        LLMMessage.system(sys_prompt),
+                        LLMMessage.user(user_query),
+                    ],
+                    temperature=0.5,
+                    max_tokens=1500,
+                )
+                last_content = response.content or ""
+                if last_content.strip():
+                    return last_content.strip()
+            except Exception:
+                last_content = ""
+                continue
+
+        # Main synthesis failed: try once more with a short, direct prompt
+        # that only asks the model to present the retrieved data in the
+        # user's selected language. This keeps even the fallback path in the
+        # correct language instead of returning raw Chinese tool output.
+        role_tone_translated = {
+            "zh-TW": role_tone,
+            "en": self._ROLE_TONE_EN.get(role_name, self._ROLE_TONE_EN["local_guide"]),
+            "ja": self._ROLE_TONE_JA.get(role_name, self._ROLE_TONE_JA["local_guide"]),
+        }[language]
+        simple_prompt_lines = [
+            f"You are a helpful travel assistant. Reply ONLY in {language_name}.",
+            f"Role tone: {role_tone_translated}",
+            "",
+            "Present the following information to the user based on their question:",
+            "",
+            "Retrieved information:",
+            "\n".join(context_parts),
+            "",
+            f"User question: {user_query}",
+            "",
+            f"Requirements: write everything in {language_name}. Do not use other languages.",
+            "Match the role tone above.",
+            "If information is missing, say so honestly in " + language_name + ".",
+        ]
+        simple_prompt = "\n".join(simple_prompt_lines)
+        # Retry the simplified fallback a few times as well.
+        for attempt in range(3):
+            try:
+                response = self.llm_client.complete(
+                    messages=[
+                        LLMMessage.system(simple_prompt),
+                        LLMMessage.user(user_query),
+                    ],
+                    temperature=0.3,
+                    max_tokens=1000,
+                )
+                content = response.content or ""
+                if content.strip():
+                    return content.strip()
+            except Exception:
+                continue
+
+        # Last resort: language-aware context summary (never empty).
         return "\n\n".join(context_parts)
 
     def _prepare_messages(self, state):
