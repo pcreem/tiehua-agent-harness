@@ -60,7 +60,7 @@ class ChatService:
         # Run the agent harness (off the event loop)
         start = time.time()
         try:
-            result = await asyncio.to_thread(self._run_agent, req.message, conversation_id, req.language, _emit)
+            result = await asyncio.to_thread(self._run_agent, req.message, conversation_id, req.language, req.role, req.output_format, _emit)
             status = result.get("status", "passed")
             answer = result.get("answer", "")
             run_id = result.get("run_id", str(uuid.uuid4()))
@@ -127,6 +127,8 @@ class ChatService:
         query: str,
         conversation_id: str,
         language: str,
+        role: str = "local_guide",
+        output_format: str = "markdown_output",
         emit: Optional[Callable[[dict], None]] = None,
     ) -> dict[str, Any]:
         import json as _json
@@ -163,10 +165,11 @@ class ChatService:
         _emit("run_started", run_id=run_id)
 
         def agent_fn(state: AgentState) -> AgentState:
-            # 設定 Prompt 組合所需的 metadata（role / output_format / conversation_id）
-            state.metadata["role"] = "local_guide"
-            state.metadata["output_format"] = "markdown_output"
+            # 設定 Prompt 組合所需的 metadata（role / output_format / conversation_id / language）
+            state.metadata["role"] = role or "local_guide"
+            state.metadata["output_format"] = output_format or "markdown_output"
             state.metadata["conversation_id"] = conversation_id
+            state.language = language or "zh-TW"
             # 重試時清空之前的工具結果與答案，讓 Agent 在回饋下重新執行
             if state.attempt > 0:
                 state.tool_calls = []

@@ -172,6 +172,14 @@ export default function AgentLabPage() {
         ))}
       </div>
 
+      <div className="text-xs text-[#6B7280] mb-6 max-w-4xl">
+        <strong>指標計算方式：</strong>資料來自 SQLite 真實執行紀錄（`agent_runs` 表）。<br />
+        • <strong>總執行次數</strong>：所有 Agent Run 筆數。<br />
+        • <strong>成功率</strong>：`status = "passed"` 的筆數 &#247; 總執行次數 &#215; 100%。<br />
+        • <strong>重試率</strong>：`retry_count &gt; 0` 的筆數 &#247; 總執行次數 &#215; 100%。<br />
+        • <strong>平均耗時</strong>：所有有 `duration_ms` 紀錄的執行平均值（毫秒）。
+      </div>
+
       <div className="flex gap-1 mb-6 border-b border-[#DCE3DD]">
         {TABS.map((t) => (
           <button

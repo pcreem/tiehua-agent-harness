@@ -147,7 +147,7 @@ export default function ChatPage() {
                     <img src={a.images[0].url} alt={a.name} className="w-12 h-12 rounded object-cover" />
                   )}
                   <div>
-                    <div className="text-sm font-bold text-[#27332F] truncate">{a.name}</div>
+                    <div className="text-sm font-bold text-[#27332F] truncate max-w-[120px]">{a.name}</div>
                     {a.district && <div className="text-xs text-[#6B7280]">{a.district}</div>}
                   </div>
                 </div>

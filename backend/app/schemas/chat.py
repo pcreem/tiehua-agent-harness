@@ -10,6 +10,8 @@ class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=5000, description="使用者訊息")
     conversation_id: str | None = Field(default=None, description="對話 ID")
     language: str = Field(default="zh-TW", description="回應語言")
+    role: str = Field(default="local_guide", description="AI 角色（local_guide / professional_cs / cultural_expert）")
+    output_format: str = Field(default="markdown_output", description="輸出格式（markdown_output / structured_text / json_output）")
 
 
 class ChatResponse(BaseModel):

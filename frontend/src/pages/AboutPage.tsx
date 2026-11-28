@@ -70,16 +70,6 @@ export default function AboutPage() {
               <td className="px-4 py-2">自然語言問答、景點推薦、天氣、交通</td>
             </tr>
             <tr>
-              <td className="px-4 py-2">景點探索</td>
-              <td className="px-4 py-2 font-mono text-xs">/explore</td>
-              <td className="px-4 py-2">搜尋、篩選、地圖、詳細資訊</td>
-            </tr>
-            <tr>
-              <td className="px-4 py-2">行程規劃</td>
-              <td className="px-4 py-2 font-mono text-xs">/itinerary</td>
-              <td className="px-4 py-2">收藏、行程排序、交通資訊</td>
-            </tr>
-            <tr>
               <td className="px-4 py-2">Agent Lab</td>
               <td className="px-4 py-2 font-mono text-xs">/agent-lab</td>
               <td className="px-4 py-2">Tool Calling、Evaluator、Retry、Tracing</td>
