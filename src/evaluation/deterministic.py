@@ -113,15 +113,17 @@ class DeterministicEvaluator(BaseEvaluator):
 
         # Check 2: Attraction tool called if needed
         if self._needs_attraction(query):
-            passed = state.has_called_tool("search_attractions")
+            # Accept either search_attractions (structured) or search_knowledge (semantic/RAG)
+            passed = state.has_called_tool("search_attractions") or state.has_called_tool("search_knowledge")
+            tool_name = "search_attractions" if state.has_called_tool("search_attractions") else "search_knowledge"
             criteria_results.append(CriterionResult(
                 criterion=EvaluationCriterion.ATTRACTION_TOOL_CALLED,
                 passed=passed,
                 score=1.0 if passed else 0.0,
-                message="Attraction query must call search_attractions tool" if not passed else "",
+                message=f"Attraction query must call {tool_name} tool" if not passed else "",
             ))
             if not passed:
-                all_feedback.append("查詢景點/住宿/活動相關問題但未呼叫 search_attractions 工具")
+                all_feedback.append("查詢景點/住宿/活動相關問題但未呼叫 search_attractions 或 search_knowledge 工具")
 
         # Check 3: Answer not empty
         answer = state.answer or ""
@@ -181,10 +183,14 @@ class DeterministicEvaluator(BaseEvaluator):
 
     def _check_rain_suitability(self, state: AgentState) -> tuple:
         """Check rain suitability and return (passed, feedback)."""
-        if not state.has_called_tool("search_attractions"):
+        # Accept either search_attractions (structured) or search_knowledge (semantic/RAG)
+        if not state.has_called_tool("search_attractions") and not state.has_called_tool("search_knowledge"):
             return False, ["詢問雨天活動但未搜尋景點"]
 
+        # Prefer search_attractions result, fall back to search_knowledge
         latest_result = state.get_latest_tool_result("search_attractions")
+        if not latest_result or not latest_result.get("success"):
+            latest_result = state.get_latest_tool_result("search_knowledge")
         if not latest_result or not latest_result.get("success"):
             return False, ["景點搜尋失敗或無結果"]
 
@@ -194,7 +200,7 @@ class DeterministicEvaluator(BaseEvaluator):
 
         for r in results[:5]:
             category = (r.get("category") or "").lower()
-            desc = (r.get("description") or "").lower()
+            desc = (r.get("description") or r.get("text") or "").lower()
             indoor = (r.get("indoor_outdoor") or "").lower()
 
             if category == "accommodation":
