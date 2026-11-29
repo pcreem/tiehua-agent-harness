@@ -11,6 +11,10 @@ pydantic
 pydantic-settings
 sqlalchemy
 
+# RAG / Vector search (used by search_knowledge tool)
+sentence-transformers
+chromadb
+
 # Optional: Dashboard (install with: pip install -e .[dashboard])
 # streamlit
 # pandas

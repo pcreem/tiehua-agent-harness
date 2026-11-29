@@ -228,11 +228,17 @@ pytest
 ### In Progress / Planned
 ```text
 LangGraph        # Harness workflow orchestration (src/harness/graph.py)
-Chroma / PGVector # Vector store for RAG (P4)
 structlog        # Structured logging (P3)
 prometheus-client # Metrics (P3)
 opentelemetry    # Distributed tracing (P3)
 LLM-as-a-Judge   # Quality evaluation (P1)
+```
+
+### RAG (Implemented)
+```text
+ChromaDB         # Vector store for RAG (data/chroma)
+sentence-transformers # Multilingual embedding model
+search_knowledge   # Semantic search tool (hybrid retrieval)
 ```
 
 ---
@@ -240,16 +246,18 @@ LLM-as-a-Judge   # Quality evaluation (P1)
 ## ✅ Current Implementation Status
 
 **Implemented (Baseline)**
-- Agent core with Function Calling (`weather`, `attractions`)
+- Agent core with Function Calling (`weather`, `attractions`, `search_knowledge`)
 - Tool dispatch & structured results
 - AgentState (history, tool calls/results, retry metadata, intent/language)
 - Weather tool (Open-Meteo, geocoding, WMO mapping)
 - Attractions tool (6,176 records, 22 cities, 6 categories, provenance)
+- RAG / Vector search (ChromaDB + sentence-transformers, 6,312 attractions indexed)
 - Deterministic Evaluator v0.2 + evaluator tests
 - Intent classification & language detection
-- Dashboard (chat UI)
+- Safety guardrails (Prompt Injection, PII, content filter, tool guard, bias detection)
 - Data update script (`scripts/update_data.py`)
-- Test suite: **93 tests passing** (agent/weather/attractions/evaluator)
+- Vector index rebuild (`scripts/rebuild_vectorstore.py`)
+- Test suite: **98 tests passing** (agent/weather/attractions/knowledge/rag/evaluator/safety/transport)
 
 **In Progress (per DEVELOPMENT_GUIDE)**
 - LangGraph harness (`src/harness/graph.py`) — safety routing, retry/feedback loop, human review, fallback
@@ -263,7 +271,6 @@ LLM-as-a-Judge   # Quality evaluation (P1)
 - Evaluator Registry + Dataset + LLM Judge CI integration (P1)
 - Standardized Tool API (`BaseTool`, `ToolRegistry`, LLM client abstraction) (P2)
 - Structured logging / Prometheus / OpenTelemetry (P3)
-- RAG pipeline with Chroma/PGVector (`search_knowledge`) (P4)
 - Full guardrails & safety audit (P5)
 - Docker/Compose/K8s, health/readiness, secrets/config (P6)
 

@@ -22,7 +22,7 @@ Safety guardrails wrap every stage: input check (Prompt Injection / PII / toxic 
 
 1. Data sources: Taiwan Tourism Bureau open data (AttractionList / FeeList / ServiceTimeList / RestaurantList / EventList).
 2. Processing: `scripts/update_data.py` + `scripts/merge_attraction_data.py` -> unified schema v2.
-3. Storage: `data/processed/*.json`, `data/vectorstore` (Chroma).
+3. Storage: `data/processed/*.json`, `data/chroma` (Chroma).
 4. Retrieval: hybrid vector + keyword search with metadata filtering by category/tags/city.
 5. Execution: LangGraph harness routes input through safety -> agent -> safety -> evaluation -> retry/fallback.
 6. Evaluation: deterministic evaluator + optional LLM Judge against test datasets in `evaluation/datasets/`.
