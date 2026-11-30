@@ -32,41 +32,67 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const parseSSEStream = async (
-    reader: ReadableStreamDefaultReader<Uint8Array>,
-    onEvent: (event: SSEEvent) => void
-  ) => {
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let currentEvent: SSEEventType | null = null;
-    let currentData = "";
+    const parseSSEStream = async (
+      reader: ReadableStreamDefaultReader<Uint8Array>,
+      onEvent: (event: SSEEvent) => void
+    ) => {
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let currentEvent: SSEEventType | null = null;
+      let currentData = "";
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
+      const flushEvent = () => {
+        if (!currentEvent) return;
+        try {
+          const data = currentData ? JSON.parse(currentData) : {};
+          onEvent({ event: currentEvent, data });
+        } catch {
+          // 忽略解析錯誤，但仍標記事件已處理
+        }
+        currentEvent = null;
+        currentData = "";
+      };
 
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || "";
-
-      for (const line of lines) {
-        if (line.startsWith("event:")) {
-          currentEvent = line.slice(6).trim() as SSEEventType;
-        } else if (line.startsWith("data:")) {
-          currentData += line.slice(5).trim();
-        } else if (line === "" && currentEvent) {
-          try {
-            const data = currentData ? JSON.parse(currentData) : {};
-            onEvent({ event: currentEvent, data });
-          } catch {
-            // ignore parse errors
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) {
+          // 流結束時，處理剩餘的緩衝數據
+          if (buffer.trim()) {
+            buffer += "\n";
+            const lines = buffer.split("\n");
+            buffer = "";
+            for (const line of lines) {
+              if (line.startsWith("event:")) {
+                currentEvent = line.slice(6).trim() as SSEEventType;
+              } else if (line.startsWith("data:")) {
+                currentData += line.slice(5).trim();
+              } else if (line === "" && currentEvent) {
+                flushEvent();
+              }
+            }
           }
-          currentEvent = null;
-          currentData = "";
+          // 處理最後一個未閉合的事件
+          if (currentEvent) {
+            flushEvent();
+          }
+          break;
+        }
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+
+        for (const line of lines) {
+          if (line.startsWith("event:")) {
+            currentEvent = line.slice(6).trim() as SSEEventType;
+          } else if (line.startsWith("data:")) {
+            currentData += line.slice(5).trim();
+          } else if (line === "" && currentEvent) {
+            flushEvent();
+          }
         }
       }
-    }
-  };
+    };
 
   const send = useCallback(
     async (

@@ -563,7 +563,12 @@ export default function ChatPage() {
                 </div>
                 {info.attractions.some((a) => a.latitude && a.longitude) && (
                   <div className="mt-3">
-                    <MapView attractions={info.attractions.filter((a) => a.latitude && a.longitude)} height="200px" />
+                    <MapView
+                      attractions={info
+                        .attractions.filter((a) => a.latitude && a.longitude)
+                        .slice(0, 5)}
+                      height="200px"
+                    />
                   </div>
                 )}
               </div>
