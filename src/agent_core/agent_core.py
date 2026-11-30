@@ -144,6 +144,7 @@ ACCOMMODATION_KEYWORDS = [
 
 FOOD_KEYWORDS = [
     "美食", "餐廳", "小吃", "宵夜", "好吃", "吃", "夜市",
+    "火鍋", "中餐", "西餐", "甜點", "咖啡",
     "food", "restaurant", "dining", "eat", "meal",
     "グルメ", "レストラン", "食べる",
 ]
@@ -681,6 +682,8 @@ class AgentCore:
             try:
                 ctx = resolver.resolve(query)
                 city = ctx.city if ctx else None
+                if not city and state.conversation_memory.get("last_city"):
+                    city = state.conversation_memory["last_city"]
                 city = city or "台北"
                 # Parse price range from query if mentioned
                 min_price = None
@@ -711,6 +714,8 @@ class AgentCore:
             try:
                 ctx = resolver.resolve(query)
                 city = ctx.city if ctx else None
+                if not city and state.conversation_memory.get("last_city"):
+                    city = state.conversation_memory["last_city"]
                 city = city or "台北"
                 category = None
                 food_categories = ["火鍋", "中餐", "西餐", "小吃", "夜市", "咖啡", "甜點"]
@@ -739,6 +744,8 @@ class AgentCore:
             try:
                 ctx = resolver.resolve(query)
                 city = ctx.city if ctx else None
+                if not city and state.conversation_memory.get("last_city"):
+                    city = state.conversation_memory["last_city"]
                 args = {"city": city, "language": state.language or "zh-TW", "limit": 10}
                 result = self._execute_tool("search_events", args)
                 res_dict = result
