@@ -1,85 +1,130 @@
+import { Link } from "react-router-dom";
+
 export default function AboutPage() {
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-      <h1 className="text-3xl font-bold text-[#27332F] mb-8">關於本專案</h1>
+      <h1 className="text-3xl font-bold text-[#27332F] mb-8">關於本作品</h1>
+      <Link
+        to="/agent-lab"
+        className="mb-8 inline-flex rounded-lg bg-[#183F35] px-4 py-2 text-sm font-medium text-white hover:bg-[#27594D]"
+      >
+        前往 Agent Lab：執行案例並檢視流程
+      </Link>
 
       <section className="mb-12">
-        <h2 className="text-xl font-bold text-[#27332F] mb-4">產品定位</h2>
+        <h2 className="text-xl font-bold text-[#27332F] mb-4">作品定位：要解決什麼問題</h2>
         <p className="text-[#6B7280] leading-relaxed mb-4">
-          <strong>Taiwan Tourism AI Agent</strong> 是一個結合「AI 旅遊探索 × 智慧行程規劃 × Agent Harness 技術展示」的平台。
+          這是一個「景點資訊 × Agent Harness」的面試展示作品。它想回答的不是「一個旅遊網站能做什麼」，而是：
         </p>
+        <ul className="list-disc pl-6 text-[#6B7280] space-y-2 leading-relaxed">
+          <li>
+            景點推薦 Agent 如何取得<strong>可追溯的資料</strong>，並提供可檢視的資料依據？
+          </li>
+          <li>
+            Agent 如何<strong>檢查回答品質</strong>，在資料不足、工具失敗或不確定時<strong>重試或拒答</strong>，而非亂編？
+          </li>
+          <li>
+            整個流程是否<strong>可控、可驗證、可恢復</strong>（Harness Engineering）？
+          </li>
+        </ul>
+        <p className="text-[#6B7280] leading-relaxed mt-4">
+          景點資料只是載體；面試重點在於 Agent 控制、評估與恢復能力。住宿、餐飲、天氣、交通等延伸功能見頁面下方「延伸能力」。
+        </p>
+      </section>
+
+      <section className="mb-12">
+        <h2 className="text-xl font-bold text-[#27332F] mb-4">Harness 流程：從問題到答案</h2>
+        <p className="text-[#6B7280] leading-relaxed mb-6 text-sm">
+          使用者提問後，Agent 不直接產出答案，而是經過可追蹤的控制流程：
+        </p>
+        <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3 items-center text-[#6B7280] text-sm font-mono mb-6">
+          <span className="text-[#27332F] font-bold">使用者問題</span>
+          <span>→</span>
+          <span className="text-[#27332F] font-bold">語言／意圖判斷</span>
+          <span>→</span>
+          <span className="text-[#27332F] font-bold">輸入安全檢查</span>
+          <span>→</span>
+          <span className="text-[#27332F] font-bold">Agent／工具／RAG</span>
+          <span>→</span>
+          <span className="text-[#27332F] font-bold">輸出安全檢查</span>
+          <span>→</span>
+          <span className="text-[#27332F] font-bold">評估（Evaluator）</span>
+          <span>→</span>
+          <span className="text-[#27332F] font-bold">通過／重試／Fallback</span>
+        </div>
+        <ul className="list-disc pl-6 text-[#6B7280] space-y-2 leading-relaxed">
+          <li>
+            <strong>語言／意圖判斷：</strong>辨識查詢語言與任務類型，決定後續處理路徑。
+          </li>
+          <li>
+            <strong>景點搜尋／RAG：</strong>依查詢選擇結構化景點工具或語意知識搜尋；Agent Lab 可檢視實際呼叫的工具與結果。
+          </li>
+          <li>
+            <strong>安全檢查：</strong>輸入與輸出均經安全護欄；Prompt Injection 偵測可結合規則、向量相似度與 LLM Judge，檢查器異常時採保守處理。
+          </li>
+          <li>
+            <strong>評估：</strong>以確定性檢查為基礎，LLM-as-a-Judge 可選擇性啟用，檢查回答品質與證據支持。
+          </li>
+          <li>
+            <strong>通過／重試／Fallback：</strong>評估未通過時依錯誤類型與重試上限決定是否重試；安全攔截不走一般重試，達限制時進入受控的結束或備援處理。
+          </li>
+        </ul>
+      </section>
+
+      <section className="mb-12">
+        <h2 className="text-xl font-bold text-[#27332F] mb-4">景點資料案例：資料長什麼樣、怎麼檢索</h2>
+        <ul className="list-disc pl-6 text-[#6B7280] space-y-2 leading-relaxed">
+          <li>
+            <strong>來源與涵蓋：</strong>以專案目前匯入的結構化景點資料為例；實際筆數、縣市涵蓋與來源依資料集內容及更新狀態為準，不宣稱完整涵蓋全台。
+          </li>
+          <li>
+            <strong>分類：</strong>sightseeing、activity、nature、service、accommodation、food。
+          </li>
+          <li>
+            <strong>欄位：</strong>依來源提供名稱、城市、區域、類別、標籤、描述、地址、經緯度、家庭友善、室內/室外、收費、服務時間、電話、網址或圖片等資訊。
+          </li>
+          <li>
+            <strong>檢索方式：</strong>依查詢內容使用結構化欄位篩選或 ChromaDB + sentence-transformers 語意搜尋；實際使用方式以 Agent 選擇的工具為準。
+          </li>
+          <li>
+            <strong>可追溯性：</strong>景點工具結果可包含 source 與 source_url 等來源欄位，可在 Agent Lab 的工具輸出中檢視；回答是否逐筆顯示引用，依目前回答格式而定。
+          </li>
+        </ul>
+      </section>
+
+      <section className="mb-12">
+        <h2 className="text-xl font-bold text-[#27332F] mb-4">延伸能力（簡述）</h2>
         <p className="text-[#6B7280] leading-relaxed">
-          一般使用者可以將其當作好用的台灣旅遊網站；技術愛好者與評審則可以進入
-          <strong>Agent Lab</strong> 區域，觀察 Agent 如何選擇工具、執行任務、驗證答案、失敗重試及狀態恢復。
+          除景點外，作品尚支援住宿、餐飲、活動、天氣（Open-Meteo）與開車路線（OSRM + OpenStreetMap）查詢，這些在本作品中屬延伸功能，不在此頁逐項展開。
         </p>
-      </section>
-
-      <section className="mb-12">
-        <h2 className="text-xl font-bold text-[#27332F] mb-4">核心功能</h2>
-        <ul className="list-disc pl-6 text-[#6B7280] space-y-2">
-          <li>多輪對話記憶：跨輪延續城市與景點實體，支援條件追問（例如「宜蘭」→「家庭景點」→「下雨天」）</li>
-          <li>三種角色切換：在地導遊（親切口語）、專業客服（結構化正式）、文化專家（文化解說深度），工具呼叫與資料正確性保持一致</li>
-          <li>語義模糊搜尋：關鍵字規則優先，未匹配時自動啟動向量檢索（ChromaDB + sentence-transformers）作為後備</li>
-          <li>條件篩選：依城市、價格區間、星等、類別、日期等欄位篩選景點、住宿、餐廳、活動</li>
-          <li>開車路線：兩地間里程與預估行駛時間（OSRM + OpenStreetMap）</li>
-          <li>天氣預報：即時天氣與未來 7 天預報（溫度、降雨機率、天氣狀況）</li>
-        </ul>
-      </section>
-
-      <section className="mb-12">
-        <h2 className="text-xl font-bold text-[#27332F] mb-4">資料來源</h2>
-        <ul className="list-disc pl-6 text-[#6B7280] space-y-2">
-          <li>景點資料：交通部觀光署開放資料，共 6,312 筆景點（全台 22 個縣市）</li>
-          <li>住宿資料：台灣觀光局 Hotel-json，共 15,700 筆飯店/民宿（含價格、星等、地址、電話、經緯度）</li>
-          <li>餐飲資料：台灣觀光局 Restaurant-json，共 4,650 筆餐廳/小吃（含菜色類別、地址、電話、經緯度）</li>
-          <li>活動資料：台灣觀光局 Event-json，共 1,211 筆節慶/活動（含日期、地點、費用、經緯度）</li>
-          <li>天氣資料：Open-Meteo API（免費，無需註冊），支援即時天氣與未來 7 天預報</li>
-          <li>交通路線：OSRM 公開伺服器（免費，無需 API Key）</li>
-          <li>地圖底圖：OpenStreetMap（Leaflet）</li>
-          <li>向量檢索：ChromaDB + sentence-transformers（用於景點語義搜尋與 Prompt Injection 向量預篩）</li>
-        </ul>
-      </section>
-
-      <section className="mb-12">
-        <h2 className="text-xl font-bold text-[#27332F] mb-4">安全防護</h2>
-        <ul className="list-disc pl-6 text-[#6B7280] space-y-2">
-          <li>輸入端安全防護：Prompt Injection 偵測於 Agent 處理前執行，fail-closed（保守攔截）</li>
-          <li>Prompt Injection 偵測：regex 關鍵字匹配（三層模式，涵蓋中英文變體，新增資料編造與驗證繞過規則）</li>
-          <li>向量相似度預篩：與已知注入樣本庫做 cosine similarity 比對，高相似度直接攔截</li>
-          <li>LLM-as-a-Judge 二次確認：向量不確定區間交由 LLM 判斷，減少誤正攔截正常教育性查詢</li>
-          <li>多層防禦順序：regex → 向量相似度 → LLM Judge，失敗則 fail-closed（保守攔截）</li>
-          <li>能力邊界誠實拒絕：多日行程、多站點路線、即時房價、預訂、總預算等超出範圍需求會明確說明限制</li>
-        </ul>
       </section>
 
       <section className="mb-12">
         <h2 className="text-xl font-bold text-[#27332F] mb-4">技術架構</h2>
         <div className="grid md:grid-cols-2 gap-6">
-          <div className="card p-4">
+          <div className="card p-4 border border-[#DCE3DD] rounded bg-[#F7F8F5]">
             <h3 className="font-semibold text-[#27332F] mb-2">後端</h3>
             <ul className="text-sm text-[#6B7280] space-y-1">
-              <li>Python 3.14 + FastAPI</li>
-              <li>LangGraph（Agent 工作流）</li>
-              <li>LangChain Core</li>
-              <li>Pydantic（資料驗證）</li>
+              <li>Python 3.11+ + FastAPI</li>
+              <li>LangGraph（Agent 工作流 / Harness 控制）</li>
+              <li>LangChain Core、Pydantic（資料驗證）</li>
               <li>ChromaDB + sentence-transformers（向量檢索）</li>
             </ul>
           </div>
-          <div className="card p-4">
+          <div className="card p-4 border border-[#DCE3DD] rounded bg-[#F7F8F5]">
             <h3 className="font-semibold text-[#27332F] mb-2">前端</h3>
             <ul className="text-sm text-[#6B7280] space-y-1">
               <li>React 18 + Vite + TypeScript</li>
               <li>Tailwind CSS</li>
-              <li>TanStack React Query v5（伺服器狀態快取）</li>
+              <li>TanStack React Query v5、Zustand</li>
               <li>Leaflet + OpenStreetMap（地圖）</li>
-              <li>Zustand（用戶端狀態管理）</li>
             </ul>
           </div>
         </div>
       </section>
 
       <section>
-        <h2 className="text-xl font-bold text-[#27332F] mb-4">四個主要區域</h2>
+        <h2 className="text-xl font-bold text-[#27332F] mb-4">頁面與路徑</h2>
         <table className="w-full text-left border-collapse border border-[#DCE3DD]">
           <thead>
             <tr className="bg-[#F7F8F5] border-b border-[#DCE3DD]">
@@ -97,17 +142,17 @@ export default function AboutPage() {
             <tr>
               <td className="px-4 py-2">AI 助理</td>
               <td className="px-4 py-2 font-mono text-xs">/chat</td>
-              <td className="px-4 py-2">自然語言問答、景點、住宿、餐飲、活動、天氣、交通</td>
+              <td className="px-4 py-2">自然語言問答、景點推薦</td>
             </tr>
             <tr>
               <td className="px-4 py-2">Agent Lab</td>
               <td className="px-4 py-2 font-mono text-xs">/agent-lab</td>
-              <td className="px-4 py-2">Tool Calling、Evaluator、Retry、Tracing</td>
+              <td className="px-4 py-2">Tool Calling、Evaluator、Retry、Tracing（Harness 核心展示區）</td>
             </tr>
             <tr>
-              <td className="px-4 py-2">專案介紹</td>
+              <td className="px-4 py-2">作品說明</td>
               <td className="px-4 py-2 font-mono text-xs">/about</td>
-              <td className="px-4 py-2">架構、資料來源、技術說明、安全防護</td>
+              <td className="px-4 py-2">作品定位、Harness 流程、景點資料、技術架構</td>
             </tr>
           </tbody>
         </table>
