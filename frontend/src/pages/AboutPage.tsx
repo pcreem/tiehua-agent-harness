@@ -21,6 +21,17 @@ export default function AboutPage() {
           <li>天氣資料：Open-Meteo API（免費，無需註冊）</li>
           <li>交通路線：OSRM 公開伺服器（免費，無需 API Key）</li>
           <li>地圖底圖：OpenStreetMap（Leaflet）</li>
+          <li>向量檢索：ChromaDB + sentence-transformers（用於景點語義搜尋與 Prompt Injection 向量預篩）</li>
+        </ul>
+      </section>
+
+      <section className="mb-12">
+        <h2 className="text-xl font-bold text-[#27332F] mb-4">安全防護</h2>
+        <ul className="list-disc pl-6 text-[#6B7280] space-y-2">
+          <li>Prompt Injection 偵測：regex 關鍵字匹配（三層模式，涵蓋中英文變體）</li>
+          <li>向量相似度預篩：與已知注入樣本庫做 cosine similarity 比對，高相似度直接攔截</li>
+          <li>LLM-as-a-Judge 二次確認：向量不確定區間交由 LLM 判斷，減少誤正攔截正常教育性查詢</li>
+          <li>多層防禦順序：regex → 向量相似度 → LLM Judge，失敗則 fail-closed（保守攔截）</li>
         </ul>
       </section>
 
@@ -30,10 +41,11 @@ export default function AboutPage() {
           <div className="card p-4">
             <h3 className="font-semibold text-[#27332F] mb-2">後端</h3>
             <ul className="text-sm text-[#6B7280] space-y-1">
-              <li>Python 3.10 + FastAPI</li>
+              <li>Python 3.14 + FastAPI</li>
               <li>LangGraph（Agent 工作流）</li>
               <li>LangChain Core</li>
               <li>Pydantic（資料驗證）</li>
+              <li>ChromaDB + sentence-transformers（向量檢索）</li>
             </ul>
           </div>
           <div className="card p-4">
@@ -41,8 +53,9 @@ export default function AboutPage() {
             <ul className="text-sm text-[#6B7280] space-y-1">
               <li>React 18 + Vite + TypeScript</li>
               <li>Tailwind CSS</li>
+              <li>TanStack React Query v5（伺服器狀態快取）</li>
               <li>Leaflet + OpenStreetMap（地圖）</li>
-              <li>Zustand（狀態管理）</li>
+              <li>Zustand（用戶端狀態管理）</li>
             </ul>
           </div>
         </div>
@@ -54,7 +67,7 @@ export default function AboutPage() {
           <thead>
             <tr className="bg-[#F7F8F5] border-b border-[#DCE3DD]">
               <th className="px-4 py-2 font-medium text-[#6B7280]">頁面</th>
-              <th className="px-4 py-2 font-medium text-[#6B7280]">路徑</th>
+              <th className="px-4 py-2 font-mono text-xs">路徑</th>
               <th className="px-4 py-2 font-medium text-[#6B7280]">主要用途</th>
             </tr>
           </thead>
@@ -77,7 +90,7 @@ export default function AboutPage() {
             <tr>
               <td className="px-4 py-2">專案介紹</td>
               <td className="px-4 py-2 font-mono text-xs">/about</td>
-              <td className="px-4 py-2">架構、資料來源、技術說明</td>
+              <td className="px-4 py-2">架構、資料來源、技術說明、安全防護</td>
             </tr>
           </tbody>
         </table>
