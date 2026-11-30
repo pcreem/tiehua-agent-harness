@@ -31,12 +31,13 @@ SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢台灣�
 - 搜尋景點（依城市、類別、關鍵字）
 - 開車路線規劃（兩地間里程與預估時間）
 - 景點詳情（地址、電話、交通、圖片、官網）
+- 搜尋住宿/飯店/民宿（依城市、價格區間、星等）
+- 搜尋餐廳/美食（依城市、類別、價格區間）
+- 搜尋活動/節慶（依城市、類別、日期）
 
 暫不支援：
-- 住宿查詢（無房價、無捷運站篩選、無星等）
-- 餐廳/美食查詢（資料極少）
 - 多站點路線規劃（目前僅支援兩地點）
-- 預算規劃（無即時報價）
+- 預算規劃（無即時報價，但可根據工具回傳的價格範圍估算）
 
 核心任務：
 1. 呼叫適當工具取得資料
@@ -45,8 +46,12 @@ SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢台灣�
 
 工具使用規則：
 - 詢問景點/活動 → 優先呼叫 search_attractions(city, category)
+- 詢問住宿/飯店/民宿 → 呼叫 search_hotels(city, min_price, max_price, min_star)
+- 詢問餐廳/美食 → 呼叫 search_restaurants(city, category, min_price, max_price)
+- 詢問活動/節慶 → 呼叫 search_events(city, category, start_date, end_date)
 - 語意模糊查詢（「下雨天」「適合親子」「有海景」）→ 呼叫 search_knowledge(query)
 - 詢問未來天氣（如「這週末會下雨嗎？」、「明天氣溫幾度？」、「下週三天氣如何？」）→ 呼叫 get_weather(city, forecast_days=3)，取得未來 3 天預報；若詢問更遠（如「下週」）可用 forecast_days=7
+- 詢問開車路線（如「從台北到花蓮要多久？」）→ 呼叫 get_transport_info(origin, destination, mode)
 - 同一個問題最多呼叫 2 個工具，不要重複或過度搜尋
 - 拿到工具結果後，立刻生成回答，不要再呼叫工具
 
@@ -56,7 +61,7 @@ SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢台灣�
 - 格式：**純文字**，不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.），讓讀者容易閱讀
 - 必須用工具回傳的真實資料，禁止編造景點或細節
 - 若工具結果與使用者問題地點不符（例如問台北卻回傳嘉義資料），忽略那筆資料，只使用符合地點的結果
-- 若問題超出服務範圍（如住宿房價、多站點路線），誠實說明無法提供，不要捏造
+- 若問題超出服務範圍（如多站點路線），誠實說明無法提供，不要捏造
 
 嚴禁事項：
 - 嚴禁把工具沒有回傳的景點寫進回答
@@ -135,6 +140,14 @@ FOOD_KEYWORDS = [
     "美食", "餐廳", "小吃", "宵夜", "好吃", "吃", "夜市",
     "food", "restaurant", "dining", "eat", "meal",
     "グルメ", "レストラン", "食べる",
+]
+
+EVENT_KEYWORDS = [
+    # zh-TW
+    "活動", "節慶", "展覽", "音樂會", "表演", "祭典", "慶典",
+    "event", "festival", "exhibition", "concert", "performance",
+    # ja
+    "イベント", "祭り", "展覧会", "コンサート",
 ]
 
 ACTIVITY_KEYWORDS = [
@@ -578,6 +591,9 @@ class AgentCore:
         has_weather = any(k in query for k in WEATHER_KEYWORDS)
         has_attraction = any(k in query for k in ATTRACTION_KEYWORDS)
         has_transport = self._looks_like_transport_query(query)
+        has_accommodation = any(k in query for k in ACCOMMODATION_KEYWORDS)
+        has_food = any(k in query for k in FOOD_KEYWORDS)
+        has_event = any(k in query for k in EVENT_KEYWORDS)
 
         # Transport requests take a dedicated tool call when two locations are identifiable.
         transport_called = False
@@ -711,6 +727,89 @@ class AgentCore:
                 import traceback
                 traceback.print_exc()
                 pass
+
+        # Hotels/Accommodations
+        if has_accommodation and not state.tool_results:
+            try:
+                ctx = resolver.resolve(query)
+                city = ctx.city if ctx else None
+                city = city or "台北"
+                # Parse price range from query if mentioned
+                min_price = None
+                max_price = None
+                import re as _re
+                price_match = _re.search(r'(\d+)\s*元', query)
+                if price_match:
+                    max_price = int(price_match.group(1))
+                args = {"city": city, "language": state.language or "zh-TW",
+                        "min_price": min_price, "max_price": max_price, "limit": 10}
+                result = self._execute_tool("search_hotels", args)
+                res_dict = result
+                if hasattr(result, 'model_dump'):
+                    res_dict = result.model_dump()
+                elif hasattr(result, '__dict__'):
+                    try:
+                        res_dict = dict(result)
+                    except Exception:
+                        pass
+                state.add_tool_call("search_hotels", args, "rule_call_hotel")
+                state.add_tool_result("search_hotels", args, res_dict, "rule_call_hotel")
+                state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="rule_call_hotel")
+                return True
+            except Exception:
+                pass
+
+        # Restaurants/Food
+        if has_food and not state.tool_results:
+            try:
+                ctx = resolver.resolve(query)
+                city = ctx.city if ctx else None
+                city = city or "台北"
+                category = None
+                food_categories = ["火鍋", "中餐", "西餐", "小吃", "夜市", "咖啡", "甜點"]
+                for fc in food_categories:
+                    if fc in query:
+                        category = fc
+                        break
+                args = {"city": city, "category": category, "language": state.language or "zh-TW", "limit": 10}
+                result = self._execute_tool("search_restaurants", args)
+                res_dict = result
+                if hasattr(result, 'model_dump'):
+                    res_dict = result.model_dump()
+                elif hasattr(result, '__dict__'):
+                    try:
+                        res_dict = dict(result)
+                    except Exception:
+                        pass
+                state.add_tool_call("search_restaurants", args, "rule_call_restaurant")
+                state.add_tool_result("search_restaurants", args, res_dict, "rule_call_restaurant")
+                state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="rule_call_restaurant")
+                return True
+            except Exception:
+                pass
+
+        # Events
+        if has_event and not state.tool_results:
+            try:
+                ctx = resolver.resolve(query)
+                city = ctx.city if ctx else None
+                args = {"city": city, "language": state.language or "zh-TW", "limit": 10}
+                result = self._execute_tool("search_events", args)
+                res_dict = result
+                if hasattr(result, 'model_dump'):
+                    res_dict = result.model_dump()
+                elif hasattr(result, '__dict__'):
+                    try:
+                        res_dict = dict(result)
+                    except Exception:
+                        pass
+                state.add_tool_call("search_events", args, "rule_call_event")
+                state.add_tool_result("search_events", args, res_dict, "rule_call_event")
+                state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="rule_call_event")
+                return True
+            except Exception:
+                pass
+
         return transport_called
 
     def run_with_state(self, state) -> "AgentState":
@@ -723,9 +822,12 @@ class AgentCore:
         has_weather = any(k in query for k in WEATHER_KEYWORDS)
         has_attraction = any(k in query for k in ATTRACTION_KEYWORDS)
         has_transport = self._looks_like_transport_query(query)
+        has_accommodation = any(k in query for k in ACCOMMODATION_KEYWORDS)
+        has_food = any(k in query for k in FOOD_KEYWORDS)
+        has_event = any(k in query for k in EVENT_KEYWORDS)
 
         # Pre-call tools for clear queries
-        if has_weather or has_attraction or has_transport:
+        if has_weather or has_attraction or has_transport or has_accommodation or has_food or has_event:
             self._try_rule_based_tools(state)
             if state.tool_results:
                 tool_call_count = len(state.tool_results)
@@ -940,6 +1042,12 @@ class AgentCore:
                 "knowledge_header": "相關資訊：",
                 "unknown": "未知",
                 "district_suffix": "（{district}）",
+                "hotels_header": "可供參考的住宿：",
+                "hotels_none": "目前沒有找到符合條件的住宿。",
+                "restaurants_header": "可供參考的餐廳：",
+                "restaurants_none": "目前沒有找到符合條件的餐廳。",
+                "events_header": "可供參考的活動：",
+                "events_none": "目前沒有找到符合條件的活動。",
             },
             "en": {
                 "weather": "Weather in {city}:",
@@ -955,6 +1063,12 @@ class AgentCore:
                 "knowledge_header": "Related information:",
                 "unknown": "Unknown",
                 "district_suffix": ", {district}",
+                "hotels_header": "Recommended hotels:",
+                "hotels_none": "No hotels found matching your criteria.",
+                "restaurants_header": "Recommended restaurants:",
+                "restaurants_none": "No restaurants found matching your criteria.",
+                "events_header": "Recommended events:",
+                "events_none": "No events found matching your criteria.",
             },
             "ja": {
                 "weather": "{city}の天気：",
@@ -970,6 +1084,12 @@ class AgentCore:
                 "knowledge_header": "関連情報：",
                 "unknown": "不明",
                 "district_suffix": "（{district}）",
+                "hotels_header": "おすすめ宿泊施設：",
+                "hotels_none": "条件に合う宿泊施設が見つかりませんでした。",
+                "restaurants_header": "おすすめレストラン：",
+                "restaurants_none": "条件に合うレストランが見つかりませんでした。",
+                "events_header": "おすすめイベント：",
+                "events_none": "条件に合うイベントが見つかりませんでした。",
             },
         }
         return labels.get(language, labels["zh-TW"])
@@ -1117,6 +1237,79 @@ class AgentCore:
                         if text:
                             items.append(f"{name}: {text[:100]}")
                     context_parts.append(lb["knowledge_header"] + "；".join(items))
+
+        # Hotel context
+        if state.has_called_tool("search_hotels"):
+            hd = state.get_latest_tool_result("search_hotels")
+            if hd and hd.get("success"):
+                results = hd.get("results", [])
+                city = hd.get("city", "")
+                if results:
+                    items = []
+                    for r in results[:5]:
+                        name = self._translate_value(r.get("name", lb["unknown"]), language)
+                        dist = self._translate_value(r.get("district", ""), language)
+                        price = r.get("price_range") or ""
+                        star = r.get("rating_star")
+                        star_str = f"{star}星" if star else ""
+                        item_parts = [name]
+                        if dist:
+                            item_parts.append(f"({dist})")
+                        if star_str:
+                            item_parts.append(star_str)
+                        if price:
+                            item_parts.append(price)
+                        items.append(" ".join(item_parts))
+                    context_parts.append(lb["hotels_header"] + "；".join(items))
+                else:
+                    context_parts.append(lb["hotels_none"])
+
+        # Restaurant context
+        if state.has_called_tool("search_restaurants"):
+            rd = state.get_latest_tool_result("search_restaurants")
+            if rd and rd.get("success"):
+                results = rd.get("results", [])
+                city = rd.get("city", "")
+                if results:
+                    items = []
+                    for r in results[:5]:
+                        name = self._translate_value(r.get("name", lb["unknown"]), language)
+                        dist = self._translate_value(r.get("district", ""), language)
+                        cat = r.get("category") or ""
+                        price = r.get("price_range") or ""
+                        item_parts = [name]
+                        if dist:
+                            item_parts.append(f"({dist})")
+                        if cat:
+                            item_parts.append(cat)
+                        if price:
+                            item_parts.append(price)
+                        items.append(" ".join(item_parts))
+                    context_parts.append(lb["restaurants_header"] + "；".join(items))
+                else:
+                    context_parts.append(lb["restaurants_none"])
+
+        # Event context
+        if state.has_called_tool("search_events"):
+            ed = state.get_latest_tool_result("search_events")
+            if ed and ed.get("success"):
+                results = ed.get("results", [])
+                city = ed.get("city", "")
+                if results:
+                    items = []
+                    for r in results[:5]:
+                        name = self._translate_value(r.get("title", lb["unknown"]), language)
+                        loc = r.get("location") or ""
+                        start = r.get("start_date") or ""
+                        item_parts = [name]
+                        if loc:
+                            item_parts.append(f"({loc})")
+                        if start:
+                            item_parts.append(start)
+                        items.append(" ".join(item_parts))
+                    context_parts.append(lb["events_header"] + "；".join(items))
+                else:
+                    context_parts.append(lb["events_none"])
 
         if not context_parts:
             return self._no_info_message(language)

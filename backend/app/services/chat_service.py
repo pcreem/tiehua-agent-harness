@@ -247,7 +247,7 @@ class ChatService:
 
     @staticmethod
     def _extract_structured_data(tool_results: list) -> dict[str, Any]:
-        data = {"attraction_ids": [], "weather": None, "transport": None}
+        data = {"attraction_ids": [], "weather": None, "transport": None, "hotels": None, "restaurants": None, "events": None}
         for tr in tool_results:
             name = tr.get("name", "")
             result = tr.get("result", {})
@@ -275,6 +275,27 @@ class ChatService:
                         "mode": result.get("mode"),
                         "distance_km": result.get("distance_km"),
                         "duration_min": result.get("duration_min"),
+                    }
+            elif name == "search_hotels":
+                if result.get("success"):
+                    data["hotels"] = {
+                        "city": result.get("city"),
+                        "count": result.get("count"),
+                        "results": result.get("results", []),
+                    }
+            elif name == "search_restaurants":
+                if result.get("success"):
+                    data["restaurants"] = {
+                        "city": result.get("city"),
+                        "count": result.get("count"),
+                        "results": result.get("results", []),
+                    }
+            elif name == "search_events":
+                if result.get("success"):
+                    data["events"] = {
+                        "city": result.get("city"),
+                        "count": result.get("count"),
+                        "results": result.get("results", []),
                     }
         return data
 

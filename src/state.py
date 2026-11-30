@@ -64,6 +64,11 @@ class AgentState:
     user_intent: str = "unknown"     # Classified intent: weather, attraction, general, mixed
     intent_confidence: float = 0.0   # Confidence score for intent classification
 
+    # Conversation memory for multi-turn dialogue (P2)
+    conversation_memory: Dict[str, Any] = field(default_factory=dict)  # Summary & key entities
+    conversation_turns: int = 0                               # Turn counter
+    referenced_entities: List[str] = field(default_factory=list)  # Cities, attractions mentioned
+
     # Metadata
     created_at: str = field(default_factory=lambda: datetime.now().isoformat())
     updated_at: str = field(default_factory=lambda: datetime.now().isoformat())
@@ -78,6 +83,41 @@ class AgentState:
         msg.update(kwargs)
         self.messages.append(msg)
         self.update_timestamp()
+        # Increment turn count for assistant messages
+        if role == "assistant":
+            self.conversation_turns += 1
+
+    def update_conversation_memory(self, key: str, value: Any):
+        """Update conversation memory with key-value pair (e.g., city, budget, preferences)."""
+        self.conversation_memory[key] = value
+        self.update_timestamp()
+
+    def get_conversation_memory(self, key: str, default: Any = None) -> Any:
+        """Get a value from conversation memory."""
+        return self.conversation_memory.get(key, default)
+
+    def add_referenced_entity(self, entity: str):
+        """Add an entity (city, attraction name) to referenced entities list."""
+        if entity and entity not in self.referenced_entities:
+            self.referenced_entities.append(entity)
+            self.update_timestamp()
+
+    def get_memory_summary(self) -> str:
+        """Get a human-readable summary of conversation memory for LLM context."""
+        parts = []
+        if self.conversation_turns > 0:
+            parts.append(f"對話輪數：{self.conversation_turns}")
+        if self.conversation_memory:
+            mem_items = []
+            for k, v in self.conversation_memory.items():
+                mem_items.append(f"{k}：{v}")
+            if mem_items:
+                parts.append(f"已記錄資訊：{', '.join(mem_items)}")
+        if self.referenced_entities:
+            parts.append(f"提及過的地點/景點：{', '.join(self.referenced_entities)}")
+        if not parts:
+            return "（本次對話尚無歷史記憶）"
+        return " | ".join(parts)
 
     def add_tool_call(self, name: str, arguments: Dict[str, Any], call_id: str):
         """Record a tool call."""
@@ -175,6 +215,10 @@ class AgentState:
             "safety_violations": self.safety_violations,
             "human_review_decision": self.human_review_decision,
             "review_status": self.review_status,
+            # Conversation memory fields
+            "conversation_memory": self.conversation_memory,
+            "conversation_turns": self.conversation_turns,
+            "referenced_entities": self.referenced_entities,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -206,6 +250,9 @@ class AgentState:
             safety_violations=data.get("safety_violations", []),
             human_review_decision=data.get("human_review_decision"),
             review_status=data.get("review_status", "none"),
+            conversation_memory=data.get("conversation_memory", {}),
+            conversation_turns=data.get("conversation_turns", 0),
+            referenced_entities=data.get("referenced_entities", []),
             created_at=data.get("created_at", datetime.now().isoformat()),
             updated_at=data.get("updated_at", datetime.now().isoformat()),
         )

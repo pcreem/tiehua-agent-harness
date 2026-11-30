@@ -89,7 +89,7 @@ export default function AboutPage() {
             <tr>
               <td className="px-4 py-2">AI 助理</td>
               <td className="px-4 py-2 font-mono text-xs">/chat</td>
-              <td className="px-4 py-2">自然語言問答、景點推薦、天氣、交通</td>
+              <td className="px-4 py-2">自然語言問答、景點、住宿、餐飲、活動、天氣、交通</td>
             </tr>
             <tr>
               <td className="px-4 py-2">Agent Lab</td>
