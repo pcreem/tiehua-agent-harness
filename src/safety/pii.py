@@ -52,13 +52,14 @@ class PIIDetector:
             self.anonymizer = None
 
         # Custom regex patterns for Taiwan-specific PII
+        # NOTE: Business contact info (phone, URL) is NOT PII in travel context
+        # - PHONE_TW and URL are public business contact details, not personal PII
+        # - Removed to prevent false positives on restaurant/hotel/attraction listings
         self.custom_patterns = [
             (PIIEntityType.ID_CARD, self.TW_ID_PATTERN, 0.95),
-            (PIIEntityType.PHONE_TW, self.TW_PHONE_PATTERN, 0.9),
             (PIIEntityType.EMAIL, self.EMAIL_PATTERN, 0.95),
             (PIIEntityType.CREDIT_CARD, self.CREDIT_CARD_PATTERN, 0.9),
             (PIIEntityType.IP_ADDRESS, self.IP_PATTERN, 0.8),
-            (PIIEntityType.URL, self.URL_PATTERN, 0.85),
         ]
 
     def check(self, text: str, location: str = "input") -> 'SafetyCheckResult':
@@ -134,13 +135,14 @@ class PIIDetector:
         mapping = {
             "PERSON": PIIEntityType.PERSON_NAME,
             "EMAIL_ADDRESS": PIIEntityType.EMAIL,
-            "PHONE_NUMBER": PIIEntityType.PHONE,
+            "PHONE_NUMBER": None,  # Business phone is not PII in travel context
             "CREDIT_CARD": PIIEntityType.CREDIT_CARD,
             "IP_ADDRESS": PIIEntityType.IP_ADDRESS,
-            "URL": PIIEntityType.URL,
+            "URL": None,  # Business URL is not PII in travel context
             "LOCATION": PIIEntityType.ADDRESS,
         }
-        return mapping.get(presidio_type)
+        mapped = mapping.get(presidio_type)
+        return mapped
 
     def _redact_value(self, entity_type: 'PIIEntityType', value: str) -> str:
         """Generate redacted version of PII value."""
