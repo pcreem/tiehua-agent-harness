@@ -1322,16 +1322,16 @@ class AgentCore:
                 category = ad.get("category", "")
                 if results:
                     spots = []
-                    for r in results[:5]:
+                    for i, r in enumerate(results[:5], 1):
                         name = self._translate_value(
                             r.get("name", lb["unknown"]), language
                         )
                         dist = self._translate_value(r.get("district", ""), language)
                         if dist:
-                            spots.append(f"{name}{lb['district_suffix'].format(district=dist)}")
+                            spots.append(f"{i}. {name}{lb['district_suffix'].format(district=dist)}")
                         else:
-                            spots.append(name)
-                    context_parts.append(lb["attractions_header"] + ", ".join(spots))
+                            spots.append(f"{i}. {name}")
+                    context_parts.append(lb["attractions_header"] + "\n" + "\n".join(spots))
                 else:
                     context_parts.append(
                         lb["attractions_none"].format(city=city, category=category)
@@ -1366,13 +1366,13 @@ class AgentCore:
                 results = kd.get("results", [])
                 if results:
                     items = []
-                    for r in results[:3]:
+                    for i, r in enumerate(results[:3], 1):
                         text = (r.get("text") or "").strip()
                         meta = r.get("metadata", {}) or {}
                         name = meta.get("name") or r.get("document_name") or lb["unknown"]
                         if text:
-                            items.append(f"{name}: {text[:100]}")
-                    context_parts.append(lb["knowledge_header"] + "；".join(items))
+                            items.append(f"{i}. {name}: {text[:80]}")
+                    context_parts.append(lb["knowledge_header"] + "\n" + "\n".join(items))
 
         # Hotel context
         if state.has_called_tool("search_hotels"):
@@ -1407,11 +1407,11 @@ class AgentCore:
                         if web:
                             item_parts.append(f"網址 {web}")
                         if desc:
-                            item_parts.append(f"簡介：{desc[:80]}")
+                            item_parts.append(f"簡介：{desc[:40]}")
                         if imgs:
                             item_parts.append(f"圖片 {len(imgs)} 張")
-                        items.append(" ｜ ".join(item_parts))
-                    context_parts.append(lb["hotels_header"] + "；".join(items))
+                        items.append(f"{len(items)+1}. {name} ｜ {' ｜ '.join(item_parts[1:]) if len(item_parts) > 1 else name}")
+                    context_parts.append(lb["hotels_header"] + "\n" + "\n".join(items))
                 else:
                     context_parts.append(lb["hotels_none"])
 
@@ -1423,7 +1423,7 @@ class AgentCore:
                 city = rd.get("city", "")
                 if results:
                     items = []
-                    for r in results[:5]:
+                    for i, r in enumerate(results[:5], 1):
                         name = self._translate_value(r.get("name", lb["unknown"]), language)
                         dist = self._translate_value(r.get("district", ""), language)
                         cat = r.get("category") or ""
@@ -1432,23 +1432,20 @@ class AgentCore:
                         phones = r.get("phones") or []
                         if not tel and phones:
                             tel = phones[0]
-                        web = r.get("WebsiteUrl") or r.get("website_url") or ""
                         desc = r.get("Description") or r.get("description") or ""
-                        item_parts = [name]
+                        parts = []
                         if dist:
-                            item_parts.append(f"({dist})")
+                            parts.append(f"({dist})")
                         if cat:
-                            item_parts.append(cat)
+                            parts.append(cat)
                         if price:
-                            item_parts.append(f"每人約 {price} 元")
+                            parts.append(f"每人約 {price} 元")
                         if tel:
-                            item_parts.append(f"電話 {tel}")
-                        if web:
-                            item_parts.append(f"網址 {web}")
+                            parts.append(f"電話 {tel}")
                         if desc:
-                            item_parts.append(f"簡介：{desc[:80]}")
-                        items.append(" ｜ ".join(item_parts))
-                    context_parts.append(lb["restaurants_header"] + "；".join(items))
+                            parts.append(f"簡介：{desc[:40]}")
+                        items.append(f"{i}. {name} ｜ {' ｜ '.join(parts)}")
+                    context_parts.append(lb["restaurants_header"] + "\n" + "\n".join(items))
                 else:
                     context_parts.append(lb["restaurants_none"])
 
