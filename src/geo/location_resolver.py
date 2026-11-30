@@ -875,16 +875,9 @@ class LocationResolver:
         if not query:
             return None
             
-        # 1. Landmark precise match
-        for landmark, (city_short, district) in self.LANDMARKS.items():
-            if landmark in query:
-                return GeoContext(
-                    city=self.CITY_NORMALIZATION.get(city_short, city_short),
-                    district=district,
-                    source="landmark"
-                )
-        
-        # 2. City + district match
+        # 1. City + district match (checked first so city names take priority
+        # over landmark substrings, e.g. "備案" contains "望安" which is a
+        # landmark in 澎湖, but the user likely means a city like 苗栗).
         for city_short, districts in self.CITY_DISTRICTS.items():
             if city_short in query:
                 for d in districts:
@@ -899,6 +892,15 @@ class LocationResolver:
                     city=self.CITY_NORMALIZATION.get(city_short, city_short),
                     district=None,
                     source="city_only"
+                )
+        
+        # 2. Landmark precise match
+        for landmark, (city_short, district) in self.LANDMARKS.items():
+            if landmark in query:
+                return GeoContext(
+                    city=self.CITY_NORMALIZATION.get(city_short, city_short),
+                    district=district,
+                    source="landmark"
                 )
         
         # 3. Region fallback

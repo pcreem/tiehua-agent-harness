@@ -7,7 +7,9 @@ Nominatim (OpenStreetMap) is used only to geocode place names into coordinates.
 
 import re
 import time
-from typing import Dict, Any, Optional, Tuple
+import json
+import os
+from typing import Dict, Any, Optional, Tuple, List
 
 import requests
 from pydantic import BaseModel, Field
@@ -193,6 +195,38 @@ class TransportTool(BaseTool[TransportInput, TransportOutput]):
             self._geocode_cache[place] = LOCAL_CITY_COORDS[key]
             return LOCAL_CITY_COORDS[key]
 
+        # Try Nominatim external geocoding.
+        try:
+            coords = self._geocode_via_nominatim(place)
+            if coords is not None:
+                self._geocode_cache[place] = coords
+                return coords
+        except Exception:
+            pass
+
+        # Fallback: search attractions database for matching place name.
+        coords = self._geocode_from_attractions_db(place)
+        if coords is not None:
+            self._geocode_cache[place] = coords
+            return coords
+
+        # Last resort: strip common geographic suffixes and retry.
+        for suffix in ["市區", "地區", "市", "縣", "鄉", "鎮", "區"]:
+            if key.endswith(suffix) and len(key) > len(suffix):
+                stripped = key[: -len(suffix)].strip()
+                if stripped in LOCAL_CITY_COORDS:
+                    self._geocode_cache[place] = LOCAL_CITY_COORDS[stripped]
+                    return LOCAL_CITY_COORDS[stripped]
+                coords2 = self._geocode_from_attractions_db(stripped)
+                if coords2 is not None:
+                    self._geocode_cache[place] = coords2
+                    return coords2
+
+        self._geocode_cache[place] = None
+        return None
+
+    def _geocode_via_nominatim(self, place: str) -> Optional[Tuple[float, float]]:
+        """Call Nominatim API to geocode a place name."""
         params = {
             "q": place,
             "format": "json",
@@ -214,10 +248,8 @@ class TransportTool(BaseTool[TransportInput, TransportOutput]):
                 if data:
                     lat = float(data[0]["lat"])
                     lon = float(data[0]["lon"])
-                    self._geocode_cache[place] = (lat, lon)
                     return (lat, lon)
                 # Empty results: not found, don't retry.
-                self._geocode_cache[place] = None
                 return None
             except requests.exceptions.HTTPError as e:
                 # 429/403: back off and retry; other 4xx: not retriable.
@@ -231,8 +263,51 @@ class TransportTool(BaseTool[TransportInput, TransportOutput]):
                     time.sleep(1.5 * (attempt + 1))
                     continue
                 break
-        self._geocode_cache[place] = None
         return None
+
+    _ATTRACTIONS_COORDS: Optional[Dict[str, Tuple[float, float]]] = None
+
+    def _geocode_from_attractions_db(self, place: str) -> Optional[Tuple[float, float]]:
+        """Fallback geocoding: search the attractions JSON database for a matching
+        place name and return its coordinates."""
+        if self._ATTRACTIONS_COORDS is None:
+            self._ATTRACTIONS_COORDS = self._load_attractions_coords()
+        place_lower = place.lower().strip()
+        # Direct match
+        if place_lower in self._ATTRACTIONS_COORDS:
+            return self._ATTRACTIONS_COORDS[place_lower]
+        # Substring match: attraction name contains place or vice versa
+        for name, coords in self._ATTRACTIONS_COORDS.items():
+            if place_lower in name or name in place_lower:
+                return coords
+        return None
+
+    def _load_attractions_coords(self) -> Dict[str, Tuple[float, float]]:
+        """Load name->(lat,lon) mapping from the attractions JSON database."""
+        coords: Dict[str, Tuple[float, float]] = {}
+        data_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+            "data",
+            "processed",
+            "attractions.json",
+        )
+        try:
+            with open(data_path, encoding="utf-8") as f:
+                data = json.load(f)
+            attractions = data.get("attractions", [])
+            for a in attractions:
+                name = a.get("name", "").strip()
+                lat = a.get("latitude")
+                lon = a.get("longitude")
+                if name and lat is not None and lon is not None:
+                    coords[name.lower()] = (float(lat), float(lon))
+                    # Also index by city+name for disambiguation
+                    city = a.get("city", "").strip()
+                    if city:
+                        coords[f"{city} {name}".lower()] = (float(lat), float(lon))
+        except Exception:
+            pass
+        return coords
 
     def _route(
         self, lat1: float, lon1: float, lat2: float, lon2: float, mode: str

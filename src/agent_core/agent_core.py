@@ -68,11 +68,13 @@ ATTRACTION_KEYWORDS = [
     "美食", "餐廳", "住宿", "飯店", "民宿", "自然", "賞鯨", "賞鳥", "鯨", "鳥", "日落",
     "賞日", "海", "山", "森林", "瀑布", "湖", "河", "溪", "步道", "登山", "踏青",
     "騎腳踏車", "腳踏車", "自行車", "單車", "騎車", "附近",
+    "一日遊", "兩天一夜", "行程", "安排", "規劃", "出發", "同行",
     # en
     "cycling", "bike", "attraction", "attractions", "sightseeing", "sightsee", "recommend",
     "recommendation", "visit", "visit", "park", "parks", "museum", "museums", "temple",
     "temples", "hotel", "hotels", "accommodation", "restaurant", "restaurants", "food",
     "activity", "activities", "beach", "beaches", "nature", "hiking", "stay", "sleep",
+    "itinerary", "day trip", "plan", "arrange",
     # ja
     "自転車", "観光", "観光地", "スポット", "ホテル", "旅館", "民宿", "食事", "レストラン",
     "公園", "寺", "神社", "ビーチ", "自然", "ハイキング", "ホステル", "宿泊", "アクティビティ",
@@ -373,7 +375,7 @@ class AgentCore:
 
     CLEAR_TRANSPORT_QUESTION = [
         # zh-TW
-        "開車多久", "走路多久", "騎車多久", "多遠", "多長時間", "交通時間", "車程",
+        "開車多久", "走路多久", "騎車多久", "多久", "多遠", "多長時間", "交通時間", "車程",
         "怎麼去", "怎樣去", "交通方式",
         # en
         "how long", "how far", "driving time", "walking time", "cycling time",
@@ -385,6 +387,13 @@ class AgentCore:
     def _looks_like_transport_query(self, query: str) -> bool:
         """Return True if the query implies a two-point transport request."""
         q = query.lower()
+
+        # Explicit mode keyword + two-point separator => definitely transport,
+        # even if attraction keywords are also present (e.g. route options).
+        has_mode = any(k in q for k in ["開車", "走路", "騎車", "騎腳踏車", "自行車", "單車", "驅車", "搭車"])
+        has_separator = any(sep in query for sep in ["到", "往", "→", "➔", "至", "抵達", "到達", "從", "from", "to"])
+        if has_mode and has_separator:
+            return True
 
         # If user is asking for attractions, don't treat as pure transport
         # unless there's an explicit travel-time/distance question.
@@ -401,24 +410,57 @@ class AgentCore:
         return any(sep in query for sep in separators)
 
     def _extract_transport_origin_destination(self, query: str) -> Optional[tuple]:
-        """Heuristically split a transport query into (origin, destination)."""
+        """Heuristically split a transport query into (origin, destination).
+
+        Handles queries like "從台北開車到花蓮要多久？有什麼景點推薦嗎？"
+        by stripping travel-mode words and trailing question/noise from the
+        destination side.
+        """
         for sep in ["→", "➔", "至", "抵達", "到達", "到", "往"]:
             if sep in query:
                 parts = query.split(sep, 1)
                 if len(parts) == 2:
                     origin = parts[0].strip()
                     dest = parts[1].strip()
-                    # Strip leading/trailing prepositions and trailing noise
-                    for prep in ["從", "去", "前往", "到", "往", "抵達", "到達"]:
-                        if origin.startswith(prep):
-                            origin = origin[len(prep):].strip()
-                        if dest.startswith(prep):
-                            dest = dest[len(prep):].strip()
-                    for noise in ["開車多久", "開車", "走路多久", "走路", "騎車多久", "騎車", "多遠", "怎麼去", "怎樣去", "路程", "車程", "時間"]:
+                    # Strip leading prepositions and mode words from origin
+                    for prep in ["從", "去", "前往", "開車", "走路", "騎車"]:
+                        origin = origin.replace(prep, "").strip()
+                    # Remove trailing punctuation and question particles
+                    dest = dest.rstrip("？。！，、；：")
+                    # If dest contains a comma/顿号 followed by extra text
+                    # (e.g. "關子嶺溫泉區，大概要花多少時間"), keep only the part
+                    # before the punctuation as the place name.
+                    for punc in ["，", "、", "。", "？", "！", "；", ":", ","]:
+                        if punc in dest:
+                            dest = dest.split(punc, 1)[0].strip()
+                    # Strip trailing noise/questions from destination (longest first)
+                    noise_suffixes = [
+                        "大概要花多少時間", "大概要花多少", "大概要花",
+                        "大概要", "大概",
+                        "要多久", "多久", "多遠", "時間", "車程", "路程",
+                        "花多少時間", "花多少", "需要多久", "要花",
+                        "怎麼去", "怎樣去", "怎樣",
+                        "有什麼景點推薦", "景點推薦", "推薦的",
+                        "有什麼", "什麼", "推薦",
+                    ]
+                    for noise in noise_suffixes:
                         if dest.endswith(noise):
                             dest = dest[: -len(noise)].strip()
-                    # Validate: origin and destination should be substantial,
-                    # not just pronouns or sentence fragments.
+                            dest = dest.rstrip("？。！，、；：")
+                            break
+                    # Remove trailing question particles (嗎/呢/呀/吧)
+                    for p in ["嗎", "呢", "呀", "吧"]:
+                        if dest.endswith(p):
+                            dest = dest[: -len(p)].strip()
+                    # If destination still contains noise (e.g. "花蓮要多久"),
+                    # use resolver to extract just the city name.
+                    try:
+                        ctx = resolver.resolve(dest)
+                        if ctx and ctx.city:
+                            dest = ctx.city
+                    except Exception:
+                        pass
+                    # Validate
                     if origin and dest and len(origin) >= 2 and len(dest) >= 2:
                         if origin not in ("我", "我想", "我要", "我想要", "你", "你要"):
                             return origin, dest
@@ -533,6 +575,10 @@ class AgentCore:
                     state.add_tool_result("get_transport_info", args, res_dict, "rule_call_transport")
                     state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="rule_call_transport")
                     transport_called = True
+                    # Remember destination city so attraction search can use it
+                    dest_city = args.get("destination")
+                    if dest_city:
+                        state.metadata["transport_destination"] = dest_city
                 except Exception:
                     pass
         
@@ -582,15 +628,23 @@ class AgentCore:
         # Attractions
         if any(k in query for k in ATTRACTION_KEYWORDS):
             try:
-                # Use resolver for consistent geographic context
-                ctx = resolver.resolve(query)
-                city = ctx.city if ctx else None
+                # If a transport destination was just resolved, prefer it as
+                # the city for attraction search (e.g. "台北到花蓮...景點").
+                transport_dest = state.metadata.get("transport_destination")
+                if transport_dest:
+                    city = transport_dest
+                    district = None
+                else:
+                    # Use resolver for consistent geographic context
+                    ctx = resolver.resolve(query)
+                    city = ctx.city if ctx else None
+                    district = ctx.district if ctx else None
                 # If no specific city but query mentions sea/ocean view, search coastal cities
                 coastal_cities = ["基隆", "新北", "桃園", "新竹", "苗栗", "台中", "彰化", "雲林", "嘉義", "台南", "高雄", "屏東", "宜蘭", "花蓮", "台東", "澎湖", "金門", "馬祖"]
                 if not city and any(k in query for k in ["海景", "看海", "海邊", "海灘", "沙灘", "衝浪", "海"]):
                     city = "高雄"  # Default to Kaohsiung for sea view queries
                 city = city or "台北"
-                district = ctx.district if ctx else self._extract_district_from_query(query)
+                district = district or self._extract_district_from_query(query)
                 # Apply district for all major cities
                 city_normalized = city
                 # Use resolver's normalized city directly; handle district suffix
@@ -845,7 +899,7 @@ class AgentCore:
                 "precipitation": "降雨機率",
                 "attractions_header": "周邊可推薦地點：",
                 "attractions_none": "目前沒有找到符合『{category}』的地點。",
-                "transport": "到 {dest}，{mode_label} 約 {distance} 公里、{duration} 分鐘",
+                "transport": "到 {destination}，{mode_label} 約 {distance} 公里、{duration} 分鐘",
                 "mode_driving": "開車",
                 "mode_walking": "步行",
                 "mode_cycling": "騎車",
