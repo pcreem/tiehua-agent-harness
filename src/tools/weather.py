@@ -54,6 +54,7 @@ class WeatherInput(BaseModel):
     """Input schema for weather tool."""
     city: str = Field(..., description="City name (e.g., Taitung, Taipei, 台東, 台北)")
     language: str = Field(default="zh-TW", description="Response language: zh-TW, en, ja")
+    forecast_days: int = Field(default=1, ge=1, le=7, description="Number of daily forecast days (1-7)")
 
 
 class WeatherOutput(BaseModel):
@@ -69,6 +70,8 @@ class WeatherOutput(BaseModel):
     weather_description: Optional[str] = None  # Localized description
     source: str = "open-meteo"
     language: str = "zh-TW"
+    # 7-day daily forecast (optional, only present when forecast requested)
+    daily_forecast: Optional[list] = None
 
 
 class WeatherTool(BaseTool[WeatherInput, WeatherOutput]):
@@ -139,14 +142,22 @@ class WeatherTool(BaseTool[WeatherInput, WeatherOutput]):
         except requests.exceptions.RequestException as e:
             return {"success": False, "error_type": "api_error", "message": f"Geocoding API request failed: {str(e)}"}
 
-    def _fetch_weather(self, latitude: float, longitude: float, language: str = "zh-TW") -> dict:
+    def _fetch_weather(self, latitude: float, longitude: float, language: str = "zh-TW", forecast_days: int = 1) -> dict:
         """Fetch weather data from Open-Meteo Forecast API."""
+        daily_params = (
+            "temperature_2m_max,"
+            "temperature_2m_min,"
+            "precipitation_probability_max,"
+            "precipitation_sum,"
+            "weather_code"
+        )
         params = {
             "latitude": latitude,
             "longitude": longitude,
             "current": "temperature_2m,precipitation_probability,weather_code",
-            "daily": "precipitation_probability_max",
-            "timezone": "auto"
+            "daily": daily_params,
+            "timezone": "auto",
+            "forecast_days": forecast_days,
         }
 
         try:
@@ -165,6 +176,22 @@ class WeatherTool(BaseTool[WeatherInput, WeatherOutput]):
             weather = WEATHER_CODE_MAP.get(weather_code, "unknown")
             weather_description = self._get_localized_weather(weather, language)
 
+            # Build daily forecast list
+            daily_forecast = []
+            times = daily.get("time", [])
+            for i in range(min(len(times), forecast_days)):
+                wc = daily.get("weather_code", [None])[i]
+                daily_forecast.append({
+                    "date": times[i],
+                    "temperature_max": daily.get("temperature_2m_max", [None])[i],
+                    "temperature_min": daily.get("temperature_2m_min", [None])[i],
+                    "precipitation_probability_max": daily.get("precipitation_probability_max", [None])[i],
+                    "precipitation_sum": daily.get("precipitation_sum", [None])[i],
+                    "weather_code": wc,
+                    "weather": WEATHER_CODE_MAP.get(wc, "unknown") if wc is not None else None,
+                    "weather_description": self._get_localized_weather(WEATHER_CODE_MAP.get(wc, "unknown"), language) if wc is not None else None,
+                })
+
             return {
                 "success": True,
                 "temperature": current.get("temperature_2m"),
@@ -172,7 +199,8 @@ class WeatherTool(BaseTool[WeatherInput, WeatherOutput]):
                 "weather_code": weather_code,
                 "weather": weather,
                 "weather_description": weather_description,
-                "daily_precipitation_probability_max": daily.get("precipitation_probability_max", [None])[0]
+                "daily_precipitation_probability_max": daily.get("precipitation_probability_max", [None])[0],
+                "daily_forecast": daily_forecast,
             }
 
         except requests.exceptions.Timeout:
@@ -204,7 +232,8 @@ class WeatherTool(BaseTool[WeatherInput, WeatherOutput]):
         weather_result = self._fetch_weather(
             geocode_result["latitude"],
             geocode_result["longitude"],
-            language
+            language,
+            input.forecast_days,
         )
         if not weather_result["success"]:
             return ToolResult.fail(
@@ -226,16 +255,17 @@ class WeatherTool(BaseTool[WeatherInput, WeatherOutput]):
             weather_description=weather_result["weather_description"],
             source="open-meteo",
             language=language,
+            daily_forecast=weather_result.get("daily_forecast"),
         )
 
         return ToolResult.ok(output)
 
 
 # Backward compatibility function
-def get_weather(city: str, language: str = "zh-TW") -> dict:
+def get_weather(city: str, language: str = "zh-TW", forecast_days: int = 1) -> dict:
     """Backward compatible function."""
     tool = WeatherTool()
-    result = tool(WeatherInput(city=city, language=language))
+    result = tool(WeatherInput(city=city, language=language, forecast_days=forecast_days))
     if result.success:
         data = result.data.model_dump()
         data["success"] = True

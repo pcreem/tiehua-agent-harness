@@ -27,13 +27,12 @@ SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢台灣�
 
 【服務範圍】
 可處理：
-- 查詢台灣各縣市即時天氣（溫度、降雨機率、天氣狀況）
+- 查詢台灣各縣市即時天氣與未來 7 天預報（溫度、降雨機率、天氣狀況）
 - 搜尋景點（依城市、類別、關鍵字）
 - 開車路線規劃（兩地間里程與預估時間）
 - 景點詳情（地址、電話、交通、圖片、官網）
 
-無法處理：
-- 未來天氣預報（下週、這週末、明天氣溫）— 只有即時天氣
+暫不支援：
 - 住宿查詢（無房價、無捷運站篩選、無星等）
 - 餐廳/美食查詢（資料極少）
 - 多站點路線規劃（目前僅支援兩地點）
@@ -47,6 +46,7 @@ SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢台灣�
 工具使用規則：
 - 詢問景點/活動 → 優先呼叫 search_attractions(city, category)
 - 語意模糊查詢（「下雨天」「適合親子」「有海景」）→ 呼叫 search_knowledge(query)
+- 詢問未來天氣（如「這週末會下雨嗎？」、「明天氣溫幾度？」、「下週三天氣如何？」）→ 呼叫 get_weather(city, forecast_days=3)，取得未來 3 天預報；若詢問更遠（如「下週」）可用 forecast_days=7
 - 同一個問題最多呼叫 2 個工具，不要重複或過度搜尋
 - 拿到工具結果後，立刻生成回答，不要再呼叫工具
 
@@ -56,7 +56,7 @@ SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢台灣�
 - 格式：**純文字**，不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.），讓讀者容易閱讀
 - 必須用工具回傳的真實資料，禁止編造景點或細節
 - 若工具結果與使用者問題地點不符（例如問台北卻回傳嘉義資料），忽略那筆資料，只使用符合地點的結果
-- 若問題超出服務範圍（如未來天氣、住宿房價），誠實說明無法提供，不要捏造
+- 若問題超出服務範圍（如住宿房價、多站點路線），誠實說明無法提供，不要捏造
 
 嚴禁事項：
 - 嚴禁把工具沒有回傳的景點寫進回答
@@ -491,6 +491,21 @@ class AgentCore:
             return "cycling"
         return "driving"
 
+    def _get_forecast_days(self, query: str) -> int:
+        """Determine forecast days based on query keywords.
+
+        Returns 3 for near-future (this weekend, tomorrow, coming days),
+        7 for farther future (next week).
+        """
+        q = query.lower()
+        farther = ["下週", "下个", "next week", "一週後", "七天", "7天"]
+        if any(k in q for k in farther):
+            return 7
+        near = ["週末", "周末", "這週", "這个", "明天", "後天", "這幾天", "未來", "預報", "forecast"]
+        if any(k in q for k in near):
+            return 3
+        return 1
+
     def _build_tool_instructions(self) -> str:
         """Build tool usage instructions."""
         tool_descriptions = []
@@ -603,7 +618,8 @@ class AgentCore:
             # Call weather first
             try:
                 city = self._extract_city_from_query(query) or "台北"
-                args = {"city": city, "language": state.language or "zh-TW"}
+                forecast_days = self._get_forecast_days(query)
+                args = {"city": city, "language": state.language or "zh-TW", "forecast_days": forecast_days}
                 result = self._execute_tool("get_weather", args)
                 res_dict = result
                 if hasattr(result, 'model_dump'):
@@ -624,7 +640,8 @@ class AgentCore:
         elif has_weather:
             try:
                 city = self._extract_city_from_query(query) or "台北"
-                args = {"city": city, "language": state.language or "zh-TW"}
+                forecast_days = self._get_forecast_days(query)
+                args = {"city": city, "language": state.language or "zh-TW", "forecast_days": forecast_days}
                 result = self._execute_tool("get_weather", args)
                 res_dict = result
                 if hasattr(result, 'model_dump'):
@@ -913,6 +930,7 @@ class AgentCore:
                 "weather": "目前天氣：",
                 "temperature": "溫度",
                 "precipitation": "降雨機率",
+                "forecast_header": "未來預報：",
                 "attractions_header": "周邊可推薦地點：",
                 "attractions_none": "目前沒有找到符合『{category}』的地點。",
                 "transport": "到 {destination}，{mode_label} 約 {distance} 公里、{duration} 分鐘",
@@ -927,6 +945,7 @@ class AgentCore:
                 "weather": "Weather in {city}:",
                 "temperature": "Temperature",
                 "precipitation": "Precipitation",
+                "forecast_header": "Forecast:",
                 "attractions_header": "Nearby recommended attractions:",
                 "attractions_none": "No attractions found matching '{category}' in {city}.",
                 "transport": "{origin} to {destination}, {mode_label} about {distance} km, {duration} minutes",
@@ -941,6 +960,7 @@ class AgentCore:
                 "weather": "{city}の天気：",
                 "temperature": "気温",
                 "precipitation": "降水確率",
+                "forecast_header": "予報：",
                 "attractions_header": "おすすめ観光地：",
                 "attractions_none": "{city}では『{category}』に合う観光地が見つかりませんでした。",
                 "transport": "{origin} から {destination} まで、{mode_label} 約 {distance} キロメートル、{duration} 分",
@@ -1024,6 +1044,17 @@ class AgentCore:
                 wi = lb["weather"].format(city=city) + f" {weather}, {lb['temperature']} {temp}°C"
                 if precip is not None:
                     wi += f", {lb['precipitation']} {precip}%"
+                # Add daily forecast if available (forecast_days > 1)
+                daily = wd.get("daily_forecast") or []
+                if daily:
+                    wi += f" {lb.get('forecast_header', '未來預報：')}"
+                    for day in daily:
+                        date = day.get("date", "")
+                        tmax = day.get("temperature_max")
+                        tmin = day.get("temperature_min")
+                        pp = day.get("precipitation_probability_max")
+                        wdesc = day.get("weather_description", "")
+                        wi += f" {date} {wdesc} {tmin}-{tmax}°C, 雨機率 {pp}%;"
                 context_parts.append(wi)
 
         # Attraction context

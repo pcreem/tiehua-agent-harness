@@ -264,6 +264,7 @@ class ChatService:
                         "temperature": result.get("temperature"),
                         "weather_description": result.get("weather_description"),
                         "precipitation_probability": result.get("precipitation_probability"),
+                        "daily_forecast": result.get("daily_forecast"),
                         "data_time": result.get("data_time"),
                     }
             elif name == "get_transport_info":

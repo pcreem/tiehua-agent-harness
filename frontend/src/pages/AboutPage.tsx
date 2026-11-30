@@ -18,10 +18,19 @@ export default function AboutPage() {
         <h2 className="text-xl font-bold text-[#27332F] mb-4">資料來源</h2>
         <ul className="list-disc pl-6 text-[#6B7280] space-y-2">
           <li>景點資料：交通部觀光署開放資料（data.gov.tw/dataset/7777），共 6,000+ 筆景點</li>
-          <li>天氣資料：Open-Meteo API（免費，無需註冊）</li>
+          <li>天氣資料：Open-Meteo API（免費，無需註冊），支援即時天氣與未來 7 天預報</li>
           <li>交通路線：OSRM 公開伺服器（免費，無需 API Key）</li>
           <li>地圖底圖：OpenStreetMap（Leaflet）</li>
           <li>向量檢索：ChromaDB + sentence-transformers（用於景點語義搜尋與 Prompt Injection 向量預篩）</li>
+        </ul>
+      </section>
+
+      <section className="mb-12">
+        <h2 className="text-xl font-bold text-[#27332F] mb-4">資料擴充建議</h2>
+        <ul className="list-disc pl-6 text-[#6B7280] space-y-2">
+          <li>住宿資料：台灣觀光局 Hotel-json（可擴充飯店、民宿房價與捷運站距離）</li>
+          <li>餐飲資料：台灣觀光局 Restaurant-json（可擴充餐廳、小吃、夜市資訊）</li>
+          <li>活動資料：台灣觀光局 Event-json（可擴充節慶、活動資訊）</li>
         </ul>
       </section>
 
