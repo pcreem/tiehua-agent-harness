@@ -350,9 +350,9 @@ export default function ChatPage() {
                     e.stopPropagation();
                     setSelectedAttraction(null);
                   }}
-                  className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+                  className="absolute inset-0 z-0 bg-black/40 backdrop-blur-sm"
                 />
-                <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85vh] overflow-y-auto border border-[#DCE3DD]">
+                <div className="relative z-20 bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85vh] overflow-y-auto border border-[#DCE3DD]">
                   <div className="p-4 border-b border-[#DCE3DD] flex items-center justify-between">
                     <h2 className="text-lg font-bold text-[#27332F]">{selectedAttraction.name}</h2>
                     <button

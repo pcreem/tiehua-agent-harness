@@ -46,12 +46,11 @@ async def chat_stream(req: ChatRequest, db=Depends(get_db)):
         try:
             run_task = asyncio.create_task(svc.run(db, req, emit=emit))
 
-            while True:
+            # Drain events while the agent task is still running
+            while not run_task.done():
                 try:
-                    event = await asyncio.wait_for(queue.get(), timeout=1.0)
+                    event = await asyncio.wait_for(queue.get(), timeout=0.5)
                 except asyncio.TimeoutError:
-                    if run_task.done():
-                        break
                     continue
 
                 if event is None:
@@ -60,6 +59,27 @@ async def chat_stream(req: ChatRequest, db=Depends(get_db)):
                 event_type = event.get("event", "message")
                 payload = event.get("payload", {})
 
+                if event_type == "run_started":
+                    rid = payload.get("run_id") or run_id
+                    run_id = rid
+                    yield f"event: run_started\ndata: {json.dumps({'run_id': run_id, 'status': 'running'}, ensure_ascii=False)}\n\n"
+                elif event_type == "tool_started":
+                    yield f"event: tool_start\ndata: {json.dumps({'name': payload.get('name'), 'arguments': payload.get('arguments', {})}, ensure_ascii=False)}\n\n"
+                elif event_type == "tool_completed":
+                    yield f"event: tool_end\ndata: {json.dumps({'name': payload.get('name'), 'result': payload.get('result')}, ensure_ascii=False)}\n\n"
+                elif event_type == "evaluation":
+                    yield f"event: evaluation\ndata: {json.dumps({'status': payload.get('status', 'passed')}, ensure_ascii=False)}\n\n"
+
+            # Drain any remaining events queued after the task finished
+            while True:
+                try:
+                    event = queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+                if event is None:
+                    break
+                event_type = event.get("event", "message")
+                payload = event.get("payload", {})
                 if event_type == "run_started":
                     rid = payload.get("run_id") or run_id
                     run_id = rid
