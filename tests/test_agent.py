@@ -117,8 +117,8 @@ class TestAgentRun:
         assert result["final_answer"]  # non-empty answer
 
     def test_single_tool_call_attractions(self):
-        """Test single search_attractions tool call"""
-        tool_call = create_mock_tool_call("call_1", "search_attractions", {"city": "Taitung", "category": "accommodation"})
+        """Test single search_hotels tool call (replaces search_attractions for accommodation queries)"""
+        tool_call = create_mock_tool_call("call_1", "search_hotels", {"city": "Taitung"})
         responses = [
             create_mock_llm_response(content="我來找台東住宿", tool_calls=[tool_call]),
             create_mock_llm_response(content="台東有 56 間住宿，推薦蘭舍民宿、背包倉庫肆零居..."),
@@ -131,8 +131,7 @@ class TestAgentRun:
 
         assert result["success"] is True
         assert len(result["tool_calls"]) == 1
-        assert result["tool_calls"][0]["name"] == "search_attractions"
-        assert result["tool_calls"][0]["arguments"]["category"] == "accommodation"
+        assert result["tool_calls"][0]["name"] == "search_hotels"
         # 規則式預呼叫會正規化城市名（Taitung -> 臺東縣）
         city_arg = result["tool_calls"][0]["arguments"]["city"]
         assert city_arg in ("Taitung", "臺東", "臺東縣"), f"Unexpected city: {city_arg}"

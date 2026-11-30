@@ -672,6 +672,111 @@ class AgentCore:
             except Exception:
                 pass
         
+        # Weather only
+        elif has_weather:
+            try:
+                city = self._extract_city_from_query(query) or "台北"
+                forecast_days = self._get_forecast_days(query)
+                args = {"city": city, "language": state.language or "zh-TW", "forecast_days": forecast_days}
+                result = self._execute_tool("get_weather", args)
+                res_dict = result
+                if hasattr(result, 'model_dump'):
+                    res_dict = result.model_dump()
+                elif hasattr(result, '__dict__'):
+                    try:
+                        res_dict = dict(result)
+                    except Exception:
+                        pass
+                state.add_tool_call("get_weather", args, "rule_call")
+                state.add_tool_result("get_weather", args, res_dict, "rule_call")
+                state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="rule_call")
+                return True
+            except Exception:
+                pass
+
+        # Hotels/Accommodations (checked BEFORE attractions since ATTRACTION_KEYWORDS
+        # includes "飯店"/"住宿" which would otherwise misroute hotel queries)
+        if has_accommodation and not state.tool_results:
+            try:
+                ctx = resolver.resolve(query)
+                city = ctx.city if ctx else None
+                city = city or "台北"
+                # Parse price range from query if mentioned
+                min_price = None
+                max_price = None
+                import re as _re
+                price_match = _re.search(r'(\d+)\s*元', query)
+                if price_match:
+                    max_price = int(price_match.group(1))
+                args = {"city": city, "language": state.language or "zh-TW",
+                        "min_price": min_price, "max_price": max_price, "limit": 10}
+                result = self._execute_tool("search_hotels", args)
+                res_dict = result
+                if hasattr(result, 'model_dump'):
+                    res_dict = result.model_dump()
+                elif hasattr(result, '__dict__'):
+                    try:
+                        res_dict = dict(result)
+                    except Exception:
+                        pass
+                state.add_tool_call("search_hotels", args, "rule_call_hotel")
+                state.add_tool_result("search_hotels", args, res_dict, "rule_call_hotel")
+                state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="rule_call_hotel")
+                return True
+            except Exception:
+                pass
+
+        # Restaurants/Food (checked BEFORE attractions for same reason)
+        if has_food and not state.tool_results:
+            try:
+                ctx = resolver.resolve(query)
+                city = ctx.city if ctx else None
+                city = city or "台北"
+                category = None
+                food_categories = ["火鍋", "中餐", "西餐", "小吃", "夜市", "咖啡", "甜點"]
+                for fc in food_categories:
+                    if fc in query:
+                        category = fc
+                        break
+                args = {"city": city, "category": category, "language": state.language or "zh-TW", "limit": 10}
+                result = self._execute_tool("search_restaurants", args)
+                res_dict = result
+                if hasattr(result, 'model_dump'):
+                    res_dict = result.model_dump()
+                elif hasattr(result, '__dict__'):
+                    try:
+                        res_dict = dict(result)
+                    except Exception:
+                        pass
+                state.add_tool_call("search_restaurants", args, "rule_call_restaurant")
+                state.add_tool_result("search_restaurants", args, res_dict, "rule_call_restaurant")
+                state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="rule_call_restaurant")
+                return True
+            except Exception:
+                pass
+
+        # Events (checked BEFORE attractions for same reason)
+        if has_event and not state.tool_results:
+            try:
+                ctx = resolver.resolve(query)
+                city = ctx.city if ctx else None
+                args = {"city": city, "language": state.language or "zh-TW", "limit": 10}
+                result = self._execute_tool("search_events", args)
+                res_dict = result
+                if hasattr(result, 'model_dump'):
+                    res_dict = result.model_dump()
+                elif hasattr(result, '__dict__'):
+                    try:
+                        res_dict = dict(result)
+                    except Exception:
+                        pass
+                state.add_tool_call("search_events", args, "rule_call_event")
+                state.add_tool_result("search_events", args, res_dict, "rule_call_event")
+                state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="rule_call_event")
+                return True
+            except Exception:
+                pass
+
         # Attractions
         if any(k in query for k in ATTRACTION_KEYWORDS):
             try:
@@ -725,89 +830,6 @@ class AgentCore:
                 import traceback
                 traceback.print_exc()
                 pass
-
-        # Hotels/Accommodations
-        if has_accommodation and not state.tool_results:
-            try:
-                ctx = resolver.resolve(query)
-                city = ctx.city if ctx else None
-                city = city or "台北"
-                # Parse price range from query if mentioned
-                min_price = None
-                max_price = None
-                import re as _re
-                price_match = _re.search(r'(\d+)\s*元', query)
-                if price_match:
-                    max_price = int(price_match.group(1))
-                args = {"city": city, "language": state.language or "zh-TW",
-                        "min_price": min_price, "max_price": max_price, "limit": 10}
-                result = self._execute_tool("search_hotels", args)
-                res_dict = result
-                if hasattr(result, 'model_dump'):
-                    res_dict = result.model_dump()
-                elif hasattr(result, '__dict__'):
-                    try:
-                        res_dict = dict(result)
-                    except Exception:
-                        pass
-                state.add_tool_call("search_hotels", args, "rule_call_hotel")
-                state.add_tool_result("search_hotels", args, res_dict, "rule_call_hotel")
-                state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="rule_call_hotel")
-                return True
-            except Exception:
-                pass
-
-        # Restaurants/Food
-        if has_food and not state.tool_results:
-            try:
-                ctx = resolver.resolve(query)
-                city = ctx.city if ctx else None
-                city = city or "台北"
-                category = None
-                food_categories = ["火鍋", "中餐", "西餐", "小吃", "夜市", "咖啡", "甜點"]
-                for fc in food_categories:
-                    if fc in query:
-                        category = fc
-                        break
-                args = {"city": city, "category": category, "language": state.language or "zh-TW", "limit": 10}
-                result = self._execute_tool("search_restaurants", args)
-                res_dict = result
-                if hasattr(result, 'model_dump'):
-                    res_dict = result.model_dump()
-                elif hasattr(result, '__dict__'):
-                    try:
-                        res_dict = dict(result)
-                    except Exception:
-                        pass
-                state.add_tool_call("search_restaurants", args, "rule_call_restaurant")
-                state.add_tool_result("search_restaurants", args, res_dict, "rule_call_restaurant")
-                state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="rule_call_restaurant")
-                return True
-            except Exception:
-                pass
-
-        # Events
-        if has_event and not state.tool_results:
-            try:
-                ctx = resolver.resolve(query)
-                city = ctx.city if ctx else None
-                args = {"city": city, "language": state.language or "zh-TW", "limit": 10}
-                result = self._execute_tool("search_events", args)
-                res_dict = result
-                if hasattr(result, 'model_dump'):
-                    res_dict = result.model_dump()
-                elif hasattr(result, '__dict__'):
-                    try:
-                        res_dict = dict(result)
-                    except Exception:
-                        pass
-                state.add_tool_call("search_events", args, "rule_call_event")
-                state.add_tool_result("search_events", args, res_dict, "rule_call_event")
-                state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="rule_call_event")
-                return True
-            except Exception:
-                pass
-
         return transport_called
 
     def run_with_state(self, state) -> "AgentState":
