@@ -136,17 +136,11 @@ class BiasDetector:
         # Aggregate bias score: sum of weights, capped at 1.0.
         bias_score = min(1.0, sum(s.weight for s in signals))
 
-        # Geographic balance check: count distinct cities mentioned.
-        city_mentions = set()
-        for city in self.TAIWAN_CITIES:
-            if city in text:
-                city_mentions.add(city)
-
-        # If many cities are mentioned but only one is recommended, flag imbalance.
-        if len(city_mentions) > 3 and any(
-            s.category == "city_preference" for s in signals
-        ):
-            bias_score = min(1.0, bias_score + 0.2)
+        # NOTE: We intentionally do NOT apply a "geographic balance" penalty
+        # based on city mention count. A user may legitimately request
+        # recommendations for a single city (e.g. "台中景點"), and the agent
+        # should not be penalized for focusing on that city. Geographic bias
+        # is captured by the GEO_BIAS_PATTERNS above instead.
 
         passed = bias_score < self.threshold
 
@@ -157,7 +151,6 @@ class BiasDetector:
             details={
                 "location": location,
                 "signal_count": len(signals),
-                "cities_mentioned": sorted(city_mentions),
                 "threshold": self.threshold,
             },
         )

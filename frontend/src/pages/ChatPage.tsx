@@ -158,7 +158,7 @@ export default function ChatPage() {
         <div key={tr.name} className="mt-3 p-3 bg-[#F7F8F5] rounded-xl border border-[#DCE3DD]">
           <div className="flex items-center gap-2 mb-2">
             <MapPin className="w-4 h-4 text-[#0ea5e9]" />
-            <span className="text-sm font-semibold text-[#27332F]">{rd.results.length} 個景點</span>
+            <span className="text-sm font-semibold text-[#27332F]">4 個景點</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {rd.results.slice(0, 4).map((a: Attraction) => (
