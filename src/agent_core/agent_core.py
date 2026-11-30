@@ -481,14 +481,12 @@ class AgentCore:
                     for p in ["嗎", "呢", "呀", "吧"]:
                         if dest.endswith(p):
                             dest = dest[: -len(p)].strip()
-                    # If destination still contains noise (e.g. "花蓮要多久"),
-                    # use resolver to extract just the city name.
-                    try:
-                        ctx = resolver.resolve(dest)
-                        if ctx and ctx.city:
-                            dest = ctx.city
-                    except Exception:
-                        pass
+                    # NOTE: Do NOT replace dest with resolver.city here. The
+                    # resolver returns the containing city/county (e.g. "新北市"
+                    # for "九份老街"), which would cause transport to compute
+                    # distance to the wrong centroid. Keep dest as the specific
+                    # place name so the transport tool's geocoder can resolve it
+                    # precisely (LOCAL_CITY_COORDS / Nominatim / attractions DB).
                     # Validate
                     if origin and dest and len(origin) >= 2 and len(dest) >= 2:
                         if origin not in ("我", "我想", "我要", "我想要", "你", "你要"):
