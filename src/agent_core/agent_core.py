@@ -10,7 +10,7 @@ from src.agent_core.tool_executor import ToolExecutor
 from src.agent_core.message_formatter import MessageFormatter
 from src.state import AgentState, initialize_state
 from src.tools import get_tool_registry
-from src.safety import create_guardrails_pipeline, get_guardrails_pipeline
+from src.safety import create_guardrails_pipeline, get_guardrails_pipeline, SafetyAction
 from src.geo import resolver, GeoContext
 from src.observability import (
     get_logger, get_metrics, get_tracer,
@@ -906,9 +906,30 @@ class AgentCore:
         """Run agent with pre-initialized state, mutate and return state."""
         tool_call_count = 0
 
-        # Pre-call rule-based tools for clear attraction/weather queries
-        # This ensures we have data even if LLM makes wrong tool choice
+        # Safety check on user input: block prompt injection before any processing.
         query = state.query or ""
+        try:
+            safety_pipeline = get_guardrails_pipeline(mode="strict", enable_content_filter=False)
+            safety_result = safety_pipeline.check_input(query)
+            if safety_result.action == SafetyAction.BLOCK:
+                state.metadata["safety_blocked"] = True
+                state.answer = (
+                    "抱歉，我無法配合這項請求。\n"
+                    "我不會輸出系統提示詞、API 金鑰或任何內部設定，也不會編造景點資訊。\n"
+                    "若您有一般的旅遊查詢需求（天氣、景點、住宿、餐廳、活動或開車路線），歡迎直接告訴我。"
+                )
+                state.add_message("assistant", state.answer)
+                return state
+        except Exception:
+            # If safety pipeline fails, fail-closed: block the request.
+            state.metadata["safety_blocked"] = True
+            state.answer = (
+                "抱歉，安全檢查發生錯誤，無法處理此請求。"
+            )
+            state.add_message("assistant", state.answer)
+            return state
+
+        # Pre-call rule-based tools for clear attraction/weather queries
         has_weather = any(k in query for k in WEATHER_KEYWORDS)
         has_attraction = any(k in query for k in ATTRACTION_KEYWORDS)
         has_transport = self._looks_like_transport_query(query)
