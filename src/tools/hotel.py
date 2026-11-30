@@ -29,6 +29,12 @@ from pydantic import BaseModel, Field
 
 from src.tools.base import BaseTool, ToolResult
 
+
+def _safe_str(v: Any, default: str = "") -> str:
+    if v is None:
+        return default
+    return str(v).strip()
+
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 HOTEL_DATASET_PATH = BASE_DIR / "data" / "processed" / "hotels.json"
 
@@ -101,51 +107,52 @@ class HotelSearchTool(BaseTool):
     def _normalize_city(self, city: str) -> str:
         """Normalize city name to standard Chinese."""
         normalized = city.strip()
-        # Handle 台/臺 variants
-        normalized = normalized.replace("台", "臺")
-        # Common mappings
-        city_map = {
-            "台北": "台北市", "臺北": "台北市", "台北市": "台北市", "臺北市": "台北市",
-            "新北": "新北市", "新北市": "新北市",
-            "桃園": "桃園市", "桃園市": "桃園市",
-            "台中": "台中市", "臺中": "台中市", "台中市": "台中市", "臺中市": "台中市",
-            "台南": "台南市", "臺南": "台南市", "台南市": "台南市", "臺南市": "台南市",
-            "高雄": "高雄市", "高雄市": "高雄市",
-            "基隆": "基隆市", "基隆市": "基隆市",
-            "新竹": "新竹市", "新竹市": "新竹市",
-            "新竹縣": "新竹縣",
-            "苗栗": "苗栗縣", "苗栗縣": "苗栗縣",
-            "彰化": "彰化縣", "彰化縣": "彰化縣",
-            "南投": "南投縣", "南投縣": "南投縣",
-            "雲林": "雲林縣", "雲林縣": "雲林縣",
-            "嘉義": "嘉義市", "嘉義市": "嘉義市", "嘉義縣": "嘉義縣",
-            "屏東": "屏東縣", "屏東縣": "屏東縣",
-            "宜蘭": "宜蘭縣", "宜蘭縣": "宜蘭縣",
-            "花蓮": "花蓮縣", "花蓮縣": "花蓮縣",
-            "台東": "台東縣", "台東縣": "台東縣",
-            "澎湖": "澎湖縣", "澎湖縣": "澎湖縣",
-            "金門": "金門縣", "金門縣": "金門縣",
-            "連江": "連江縣", "連江縣": "連江縣",
-        }
-        return city_map.get(normalized, normalized)
+        # Build lookup: both 台 and 臺 variants map to standard "台X市" form
+        city_map = {}
+        for standard in [
+            "台北市", "新北市", "桃園市", "台中市", "台南市", "高雄市",
+            "基隆市", "新竹市", "新竹縣", "苗栗縣", "彰化縣", "南投縣",
+            "雲林縣", "嘉義市", "嘉義縣", "屏東縣", "宜蘭縣", "花蓮縣",
+            "台東縣", "澎湖縣", "金門縣", "連江縣",
+        ]:
+            city_map[standard] = standard
+            # 臺 variant
+            city_map[standard.replace("台", "臺")] = standard
+            # Short form (no 市/縣)
+            short = standard.replace("市", "").replace("縣", "")
+            city_map[short] = standard
+            city_map[short.replace("台", "臺")] = standard
+
+        if normalized in city_map:
+            return city_map[normalized]
+        # Partial match fallback
+        for standard, _ in city_map.items():
+            if normalized in standard or standard in normalized:
+                return standard
+        return normalized
 
     def _matches_city(self, hotel: Dict[str, Any], city: str) -> bool:
         """Check if hotel matches the given city."""
-        hotel_city = hotel.get("City", "") or hotel.get("city", "")
-        hotel_town = hotel.get("Town", "") or hotel.get("town", "")
+        hotel_city = _safe_str(hotel.get("City") or hotel.get("city"))
+        hotel_town = _safe_str(hotel.get("Town") or hotel.get("town"))
         search_city = self._normalize_city(city)
 
         if not hotel_city:
             return False
 
-        if search_city == hotel_city:
+        # Normalize both sides for 台/臺 variant comparison
+        hc = hotel_city.replace("臺", "台")
+        sc = search_city.replace("臺", "台")
+
+        if sc == hc:
             return True
-        if search_city in hotel_city or hotel_city in search_city:
+        if sc in hc or hc in sc:
             return True
-        # District-level match (e.g., "松山區" within Taipei)
-        if hotel_town and search_city == hotel_town:
+        # District-level match (e.g. "松山區" within Taipei)
+        ht = hotel_town.replace("臺", "台")
+        if ht and sc == ht:
             return True
-        if hotel_town and (search_city in hotel_town or hotel_town in search_city):
+        if ht and (sc in ht or ht in sc):
             return True
 
         return False
@@ -206,7 +213,7 @@ class HotelSearchTool(BaseTool):
             price_filtered = []
             for h in city_filtered:
                 price_range = self._parse_price_range(
-                    h.get("Price", "") or h.get("price", "")
+                    h.get("price_range") or h.get("Price") or h.get("price", "")
                 )
                 if price_range is None:
                     continue

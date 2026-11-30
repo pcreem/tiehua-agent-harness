@@ -30,6 +30,12 @@ from pydantic import BaseModel, Field
 
 from src.tools.base import BaseTool, ToolResult
 
+
+def _safe_str(v: Any, default: str = "") -> str:
+    if v is None:
+        return default
+    return str(v).strip()
+
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 RESTAURANT_DATASET_PATH = BASE_DIR / "data" / "processed" / "restaurants.json"
 
@@ -101,48 +107,49 @@ class RestaurantSearchTool(BaseTool):
 
     def _normalize_city(self, city: str) -> str:
         """Normalize city name to standard Chinese."""
-        normalized = city.strip().replace("台", "臺")
-        city_map = {
-            "台北市": "台北市", "臺北市": "台北市",
-            "新北市": "新北市",
-            "桃園市": "桃園市",
-            "台中市": "台中市", "臺中市": "台中市",
-            "台南市": "台南市", "臺南市": "台南市",
-            "高雄市": "高雄市",
-            "基隆市": "基隆市",
-            "新竹市": "新竹市",
-            "新竹縣": "新竹縣",
-            "苗栗縣": "苗栗縣",
-            "彰化縣": "彰化縣",
-            "南投縣": "南投縣",
-            "雲林縣": "雲林縣",
-            "嘉義市": "嘉義市", "嘉義縣": "嘉義縣",
-            "屏東縣": "屏東縣",
-            "宜蘭縣": "宜蘭縣",
-            "花蓮縣": "花蓮縣",
-            "台東縣": "台東縣",
-            "澎湖縣": "澎湖縣",
-            "金門縣": "金門縣",
-            "連江縣": "連江縣",
-        }
-        return city_map.get(normalized, normalized)
+        normalized = city.strip()
+        city_map = {}
+        for standard in [
+            "台北市", "新北市", "桃園市", "台中市", "台南市", "高雄市",
+            "基隆市", "新竹市", "新竹縣", "苗栗縣", "彰化縣", "南投縣",
+            "雲林縣", "嘉義市", "嘉義縣", "屏東縣", "宜蘭縣", "花蓮縣",
+            "台東縣", "澎湖縣", "金門縣", "連江縣",
+        ]:
+            city_map[standard] = standard
+            city_map[standard.replace("台", "臺")] = standard
+            short = standard.replace("市", "").replace("縣", "")
+            city_map[short] = standard
+            city_map[short.replace("台", "臺")] = standard
+
+        if normalized in city_map:
+            return city_map[normalized]
+        for standard in city_map.values():
+            if normalized in standard or standard in normalized:
+                return standard
+        return normalized
 
     def _matches_city(self, restaurant: Dict[str, Any], city: str) -> bool:
         """Check if restaurant matches the given city."""
-        rest_city = restaurant.get("City", "") or restaurant.get("city", "")
-        rest_town = restaurant.get("Town", "") or restaurant.get("town", "")
+        rest_city = _safe_str(restaurant.get("City") or restaurant.get("city"))
+        rest_town = _safe_str(restaurant.get("Town") or restaurant.get("town"))
         search_city = self._normalize_city(city)
 
         if not rest_city:
             return False
 
-        if search_city == rest_city:
+        # Normalize both sides for 台/臺 variant comparison
+        rc = rest_city.replace("臺", "台")
+        sc = search_city.replace("臺", "台")
+
+        if sc == rc:
             return True
-        if search_city in rest_city or rest_city in search_city:
+        if sc in rc or rc in sc:
             return True
-        if rest_town and search_city == rest_town:
+        # District-level match (e.g. "松山區" within Taipei)
+        rt = rest_town.replace("臺", "台")
+        if rt and sc == rt:
             return True
-        if rest_town and (search_city in rest_town or rest_town in search_city):
+        if rt and (sc in rt or rt in sc):
             return True
 
         return False
