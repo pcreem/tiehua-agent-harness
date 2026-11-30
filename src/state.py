@@ -48,7 +48,7 @@ class AgentState:
     # Formal version fields (P0)
     run_id: str = field(default_factory=lambda: "")
     attempt: int = 0
-    max_retries: int = 2
+    max_retries: int = 1
     status: str = "running"  # running, passed, failed, fallback, rejected, review_pending
     metadata: Dict[str, Any] = field(default_factory=dict)
 
@@ -263,7 +263,7 @@ class AgentState:
         return copy.deepcopy(self)
 
 
-def initialize_state(query: str, max_retries: int = 2) -> AgentState:
+def initialize_state(query: str, max_retries: int = 1) -> AgentState:
     """Initialize a new AgentState with the user query.
 
     Args:

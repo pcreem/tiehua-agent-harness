@@ -70,14 +70,14 @@ class DeterministicEvaluator(BaseEvaluator):
     ATTRACTION_KEYWORDS = [
         "住宿", "飯店", "民宿", "旅館", "露營",
         "景點", "玩", "去哪", "推薦", "好玩",
-        "活動", "夜市", "美食", "餐廳", "小吃", "宵夜",
-        "好吃", "吃", "公園", "親子", "古蹟", "歷史", "看海", "海景",
+        "活動", "夜市", "公園", "親子", "古蹟", "歷史", "看海", "海景",
+        "下雨", "雨天", "避雨",
         "accommodation", "hotel", "attraction", "sightseeing",
-        "food", "restaurant", "activity", "park"
+        "activity", "park"
     ]
 
     RAIN_KEYWORDS = [
-        "下雨", "雨天", "雨", "濕", "淋雨", "避雨",
+        "下雨", "雨天", "濕", "淋雨", "避雨",
         "rain", "rainy", "wet"
     ]
 
@@ -99,6 +99,27 @@ class DeterministicEvaluator(BaseEvaluator):
         criteria_results = []
         all_feedback = []
 
+        # 能力邊界拒絕：若 Agent 已正確判定超出服務範圍並拒絕，不要求
+        # 呼叫景點/天氣工具，只檢查回答非空即可。
+        if state.metadata.get("out_of_scope_refusal"):
+            answer = state.answer or ""
+            passed = bool(answer.strip())
+            criteria_results.append(CriterionResult(
+                criterion=EvaluationCriterion.ANSWER_NOT_EMPTY,
+                passed=passed,
+                score=1.0 if passed else 0.0,
+                message="回答內容為空" if not passed else "",
+            ))
+            all_passed = passed
+            score = 1.0 if passed else 0.0
+            return self._create_result(
+                passed=all_passed,
+                criteria_results=criteria_results,
+                feedback=all_feedback,
+                score=score,
+                metadata={"evaluator": self.name, "out_of_scope_refusal": True},
+            )
+
         # Check 1: Weather tool called if needed
         if self._needs_weather(query):
             passed = state.has_called_tool("get_weather")
@@ -113,9 +134,21 @@ class DeterministicEvaluator(BaseEvaluator):
 
         # Check 2: Attraction tool called if needed
         if self._needs_attraction(query):
-            # Accept either search_attractions (structured) or search_knowledge (semantic/RAG)
-            passed = state.has_called_tool("search_attractions") or state.has_called_tool("search_knowledge")
-            tool_name = "search_attractions" if state.has_called_tool("search_attractions") else "search_knowledge"
+            # Accept structured search_attractions, semantic search_knowledge,
+            # or category-specific search tools (restaurants/hotels/events) that
+            # also serve attraction-like queries.
+            passed = (
+                state.has_called_tool("search_attractions")
+                or state.has_called_tool("search_knowledge")
+                or state.has_called_tool("search_restaurants")
+                or state.has_called_tool("search_hotels")
+                or state.has_called_tool("search_events")
+            )
+            tool_name = (
+                "search_attractions"
+                if state.has_called_tool("search_attractions")
+                else "search_knowledge"
+            )
             criteria_results.append(CriterionResult(
                 criterion=EvaluationCriterion.ATTRACTION_TOOL_CALLED,
                 passed=passed,

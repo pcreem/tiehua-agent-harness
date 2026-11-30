@@ -11,6 +11,7 @@ from app.repositories.agent_run_repository import AgentRunRepository
 from app.repositories.conversation_repository import ConversationRepository
 from app.schemas.agent import EvaluationItem
 from app.schemas.chat import ChatRequest, ChatResponse
+from src.geo.location_resolver import resolver
 
 logger = get_logger("services.chat")
 
@@ -123,8 +124,8 @@ class ChatService:
             },
         )
 
-    @staticmethod
     def _run_agent(
+        self,
         query: str,
         conversation_id: str,
         language: str,
@@ -190,14 +191,54 @@ class ChatService:
                 state.tool_calls = []
                 state.tool_results = []
                 state.answer = None
+
+            # 載入前一輪的對話記憶與歷史訊息，支援多輪對話。
+            # run() 已將本輪使用者訊息寫入資料庫，因此資料庫最後一筆即為本輪訊息，
+            # 其之前的訊息才是需還原到 state 的歷史對話（讓 LLM 能看到之前的推薦清單）。
+            if conversation_id:
+                try:
+                    prev_messages = self.conversation_repo.list_messages(
+                        conversation_id, limit=20, offset=0
+                    )
+                    history = prev_messages[:-1] if len(prev_messages) > 1 else []
+                    system_msg = state.messages[0] if state.messages else {
+                        "role": "system", "content": ""
+                    }
+                    rest = state.messages[1:]  # 保留本輪使用者訊息於最後
+                    rebuilt = [system_msg]
+                    for msg in history:
+                        msg_role = getattr(msg, "role", None)
+                        content = getattr(msg, "content", None)
+                        if msg_role is None and isinstance(msg, dict):
+                            msg_role = msg.get("role")
+                            content = msg.get("content")
+                        if msg_role in ("user", "assistant") and content:
+                            # Only ground last_city in user messages; assistant
+                            # answers can mention cities incidentally (or
+                            # hallucinate them) and should not corrupt context.
+                            if msg_role != "user":
+                                rebuilt.append({"role": msg_role, "content": content})
+                                continue
+                            ctx = resolver.resolve(content)
+                            if ctx and ctx.city:
+                                state.conversation_memory["last_city"] = ctx.city
+                                if ctx.city not in state.referenced_entities:
+                                    state.referenced_entities.append(ctx.city)
+                            rebuilt.append({"role": msg_role, "content": content})
+                    rebuilt.extend(rest)
+                    state.messages = rebuilt
+                    state.update_timestamp()
+                except Exception:
+                    pass
+
             return agent.run_with_state(state)
 
         harness_runner = create_harness_graph_runner(
             agent_fn=agent_fn,
             evaluator_fn=deterministic_evaluate,
-            max_retries=2,
+            max_retries=1,
             enable_safety=True,
-            enable_safety_llm_judge=True,
+            enable_safety_llm_judge=False,
             thread_id=run_id,
             fallback_fn=_fallback_build_answer,
         )

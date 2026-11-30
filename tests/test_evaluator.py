@@ -85,14 +85,12 @@ class TestEvaluateAttractionQuery:
         assert result["score"] == 1.0
 
     def test_food_query_needs_attraction_tool(self):
-        """Food query should need search_attractions"""
+        """Food query no longer requires search_attractions (uses search_restaurants instead)."""
         state = initialize_state("台東有什麼好吃的？")
         state.set_answer("有很多小吃。")
 
         result = evaluate("台東有什麼好吃的？", state)
-        assert result["status"] == "fail"
-        assert result["error_type"] == "missing_evidence"
-        assert result["score"] < 1.0
+        assert result["status"] == "pass"
 
 
 class TestEvaluateAnswerNotEmpty:

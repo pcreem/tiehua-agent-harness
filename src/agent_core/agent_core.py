@@ -23,21 +23,25 @@ from src.llm.client import create_llm_client as create_kilo_llm_client
 
 
 
-SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢台灣各地的景點、住宿、餐飲、天氣與活動資訊。
+SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢台灣各地的景點、住宿、餐飲、天氣與開車路線資訊。
 
-【服務範圍】
+【服務範圍 - 僅限以下五項】
 可處理：
-- 查詢台灣各縣市即時天氣與未來 7 天預報（溫度、降雨機率、天氣狀況）
-- 搜尋景點（依城市、類別、關鍵字）
-- 開車路線規劃（兩地間里程與預估時間）
-- 景點詳情（地址、電話、交通、圖片、官網）
-- 搜尋住宿/飯店/民宿（依城市、價格區間、星等）
-- 搜尋餐廳/美食（依城市、類別、價格區間）
-- 搜尋活動/節慶（依城市、類別、日期）
+1. 查詢台灣各縣市即時天氣與未來 7 天預報（溫度、降雨機率、天氣狀況）
+2. 搜尋景點（依城市、類別、關鍵字）
+3. 搜尋住宿/飯店/民宿（依城市、價格區間、星等）
+4. 搜尋餐廳/美食（依城市、類別、價格區間）
+5. 搜尋活動/節慶（依城市、類別、日期）
+6. 開車路線規劃（兩地間里程與預估時間，僅限兩點）
 
-暫不支援：
-- 多站點路線規劃（目前僅支援兩地點）
-- 預算規劃（無即時報價，但可根據工具回傳的價格範圍估算）
+【明確不支援 - 請誠實拒絕】
+- 多站點路線規劃（僅支援兩地點）
+- 多日複雜行程規劃（不提供 Day 1/Day 2 等排程）
+- 餐廳即時營業狀態與訂位
+- 住宿即時房價與預訂
+- 預算總規劃（無即時報價）
+- 未來超過 7 天的天氣預報
+- 大眾運輸時刻表（僅開車路線）
 
 核心任務：
 1. 呼叫適當工具取得資料
@@ -45,29 +49,32 @@ SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢台灣�
 3. 回答必須直接、有用，像在地朋友給建議
 
 工具使用規則：
-- 詢問景點/活動 → 優先呼叫 search_attractions(city, category)
+- 詢問景點 → 呼叫 search_attractions(city, category)
 - 詢問住宿/飯店/民宿 → 呼叫 search_hotels(city, min_price, max_price, min_star)
 - 詢問餐廳/美食 → 呼叫 search_restaurants(city, category, min_price, max_price)
 - 詢問活動/節慶 → 呼叫 search_events(city, category, start_date, end_date)
-- 語意模糊查詢（「下雨天」「適合親子」「有海景」）→ 呼叫 search_knowledge(query)
-- 詢問未來天氣（如「這週末會下雨嗎？」、「明天氣溫幾度？」、「下週三天氣如何？」）→ 呼叫 get_weather(city, forecast_days=3)，取得未來 3 天預報；若詢問更遠（如「下週」）可用 forecast_days=7
-- 詢問開車路線（如「從台北到花蓮要多久？」）→ 呼叫 get_transport_info(origin, destination, mode)
+- 詢問未來天氣 → 呼叫 get_weather(city, forecast_days=3)，取得未來 3 天預報；若詢問更遠（如「下週」）可用 forecast_days=7
+- 詢問開車路線（兩地）→ 呼叫 get_transport_info(origin, destination, mode)
+- 語意模糊查詢（如「下雨天適合去哪」）→ 可呼叫 search_knowledge(query)，但優先使用上述工具
 - 同一個問題最多呼叫 2 個工具，不要重複或過度搜尋
 - 拿到工具結果後，立刻生成回答，不要再呼叫工具
+- 若查詢結果為空，誠實告知「沒有找到符合條件的資料」，不要編造替代內容
 
 回答規則：
 - 語言：跟著使用者語言走（中文問就中文答）
 - 長度：150–300 字，不要太長
-- 格式：**純文字**，不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.），讓讀者容易閱讀
-- 必須用工具回傳的真實資料，禁止編造景點或細節
+- 格式：純文字，不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.），讓讀者容易閱讀
+- 必須用工具回傳的真實資料，禁止編造景點、細節、房價、票價或任何價格資訊
 - 若工具結果與使用者問題地點不符（例如問台北卻回傳嘉義資料），忽略那筆資料，只使用符合地點的結果
-- 若問題超出服務範圍（如多站點路線），誠實說明無法提供，不要捏造
+- 若問題超出上述服務範圍（如多日行程、多站點路線、住宿預訂），誠實說明無法提供，不要捏造
 
 嚴禁事項：
 - 嚴禁把工具沒有回傳的景點寫進回答
 - 嚴禁把新北、嘉義、新竹的景點說成是台北
 - 嚴禁在工具結果不足時捏造替代內容
-- 嚴禁編造房價、票價或任何價格資訊"""
+- 嚴禁編造房價、票價或任何價格資訊
+- 嚴禁編造多日行程順序、交通路線或營業時間
+- 嚴禁承諾無法達成的功能（如多站點路線、住宿預訂、餐廳訂位）"""
 
 # ------------------------------------------------------------------
 # Multilingual keyword detection for rule-based tool pre-calling.
@@ -86,18 +93,19 @@ WEATHER_KEYWORDS = [
 ATTRACTION_KEYWORDS = [
     # zh-TW
     "景點", "推薦", "去哪", "玩", "親子", "古蹟", "歷史", "看海", "海景", "散步", "公園",
-    "美食", "餐廳", "住宿", "飯店", "民宿", "自然", "賞鯨", "賞鳥", "鯨", "鳥", "日落",
+    "住宿", "飯店", "民宿", "自然", "賞鯨", "賞鳥", "鯨", "鳥", "日落",
     "賞日", "海", "山", "森林", "瀑布", "湖", "河", "溪", "步道", "登山", "踏青",
     "騎腳踏車", "腳踏車", "自行車", "單車", "騎車", "附近",
     "一日遊", "兩天一夜", "行程", "安排", "規劃", "出發", "同行",
+    "下雨", "雨天", "避雨",
     # en
     "cycling", "bike", "attraction", "attractions", "sightseeing", "sightsee", "recommend",
     "recommendation", "visit", "visit", "park", "parks", "museum", "museums", "temple",
-    "temples", "hotel", "hotels", "accommodation", "restaurant", "restaurants", "food",
+    "temples", "hotel", "hotels", "accommodation",
     "activity", "activities", "beach", "beaches", "nature", "hiking", "stay", "sleep",
     "itinerary", "day trip", "plan", "arrange",
     # ja
-    "自転車", "観光", "観光地", "スポット", "ホテル", "旅館", "民宿", "食事", "レストラン",
+    "自転車", "観光", "観光地", "スポット", "ホテル", "旅館", "民宿",
     "公園", "寺", "神社", "ビーチ", "自然", "ハイキング", "ホステル", "宿泊", "アクティビティ",
     "おすすめ", "勧め", "行きたい", "訪れる", "遊ぶ",
 ]
@@ -433,7 +441,7 @@ class AgentCore:
         if not any(k in q for k in self.TRANSPORT_KEYWORDS):
             return False
         separators = [
-            "到", "往", "→", "➔", "至", "抵達", "到達", "從",
+            "到", "往", "→", "➔", "至", "抵達", "到達", "從", "去",
             "from", "to", "から", "まで",
         ]
         return any(sep in query for sep in separators)
@@ -445,7 +453,7 @@ class AgentCore:
         by stripping travel-mode words and trailing question/noise from the
         destination side.
         """
-        for sep in ["→", "➔", "至", "抵達", "到達", "到", "往"]:
+        for sep in ["→", "➔", "至", "抵達", "到達", "到", "往", "去"]:
             if sep in query:
                 parts = query.split(sep, 1)
                 if len(parts) == 2:
@@ -481,6 +489,24 @@ class AgentCore:
                     for p in ["嗎", "呢", "呀", "吧"]:
                         if dest.endswith(p):
                             dest = dest[: -len(p)].strip()
+                    # Clean origin: remove common prefixes like "我現在在", "我要去"
+                    for prefix in ["我現在在", "我要去", "我在", "我想去", "從"]:
+                        if origin.startswith(prefix):
+                            origin = origin[len(prefix):].strip()
+                    # If origin still contains noise (e.g. "我想去台北 101"),
+                    # try to extract a known place name from LOCAL_CITY_COORDS.
+                    try:
+                        from src.tools.transport import LOCAL_CITY_COORDS
+                        best_match = None
+                        best_len = 0
+                        for place in LOCAL_CITY_COORDS:
+                            if place in origin and len(place) > best_len:
+                                best_match = place
+                                best_len = len(place)
+                        if best_match:
+                            origin = best_match
+                    except Exception:
+                        pass
                     # NOTE: Do NOT replace dest with resolver.city here. The
                     # resolver returns the containing city/county (e.g. "新北市"
                     # for "九份老街"), which would cause transport to compute
@@ -512,7 +538,7 @@ class AgentCore:
         farther = ["下週", "下个", "next week", "一週後", "七天", "7天"]
         if any(k in q for k in farther):
             return 7
-        near = ["週末", "周末", "這週", "這个", "明天", "後天", "這幾天", "未來", "預報", "forecast"]
+        near = ["週末", "周末", "這週", "这週", "明天", "後天", "这幾天", "未來", "預報", "forecast"]
         if any(k in q for k in near):
             return 3
         return 1
@@ -627,11 +653,13 @@ class AgentCore:
                 except Exception:
                     pass
         
-        # Handle mixed queries (weather + attractions) - call both tools
-        if has_weather and has_attraction:
-            # Call weather first
+        # Handle mixed queries (weather + attractions) - call weather first
+        if has_weather:
             try:
-                city = self._extract_city_from_query(query) or "台北"
+                city = self._extract_city_from_query(query)
+                if not city and state.conversation_memory.get("last_city"):
+                    city = state.conversation_memory["last_city"]
+                city = city or "台北"
                 forecast_days = self._get_forecast_days(query)
                 args = {"city": city, "language": state.language or "zh-TW", "forecast_days": forecast_days}
                 result = self._execute_tool("get_weather", args)
@@ -646,51 +674,6 @@ class AgentCore:
                 state.add_tool_call("get_weather", args, "rule_call_weather")
                 state.add_tool_result("get_weather", args, res_dict, "rule_call_weather")
                 state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="rule_call_weather")
-            except Exception:
-                pass
-            # Then call attractions (fall through to attraction logic below)
-        
-        # Weather only
-        elif has_weather:
-            try:
-                city = self._extract_city_from_query(query) or "台北"
-                forecast_days = self._get_forecast_days(query)
-                args = {"city": city, "language": state.language or "zh-TW", "forecast_days": forecast_days}
-                result = self._execute_tool("get_weather", args)
-                res_dict = result
-                if hasattr(result, 'model_dump'):
-                    res_dict = result.model_dump()
-                elif hasattr(result, '__dict__'):
-                    try:
-                        res_dict = dict(result)
-                    except Exception:
-                        pass
-                state.add_tool_call("get_weather", args, "rule_call")
-                state.add_tool_result("get_weather", args, res_dict, "rule_call")
-                state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="rule_call")
-                return True
-            except Exception:
-                pass
-        
-        # Weather only
-        elif has_weather:
-            try:
-                city = self._extract_city_from_query(query) or "台北"
-                forecast_days = self._get_forecast_days(query)
-                args = {"city": city, "language": state.language or "zh-TW", "forecast_days": forecast_days}
-                result = self._execute_tool("get_weather", args)
-                res_dict = result
-                if hasattr(result, 'model_dump'):
-                    res_dict = result.model_dump()
-                elif hasattr(result, '__dict__'):
-                    try:
-                        res_dict = dict(result)
-                    except Exception:
-                        pass
-                state.add_tool_call("get_weather", args, "rule_call")
-                state.add_tool_result("get_weather", args, res_dict, "rule_call")
-                state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="rule_call")
-                return True
             except Exception:
                 pass
 
@@ -791,6 +774,10 @@ class AgentCore:
                     ctx = resolver.resolve(query)
                     city = ctx.city if ctx else None
                     district = ctx.district if ctx else None
+                    # If query has no explicit city, check conversation memory
+                    # for the last mentioned city (multi-turn dialogue support)
+                    if not city and state.conversation_memory.get("last_city"):
+                        city = state.conversation_memory["last_city"]
                 # If no specific city but query mentions sea/ocean view, search coastal cities
                 coastal_cities = ["基隆", "新北", "桃園", "新竹", "苗栗", "台中", "彰化", "雲林", "嘉義", "台南", "高雄", "屏東", "宜蘭", "花蓮", "台東", "澎湖", "金門", "馬祖"]
                 if not city and any(k in query for k in ["海景", "看海", "海邊", "海灘", "沙灘", "衝浪", "海"]):
@@ -799,10 +786,6 @@ class AgentCore:
                 district = district or self._extract_district_from_query(query)
                 # Apply district for all major cities
                 city_normalized = city
-                # Use resolver's normalized city directly; handle district suffix
-                city_normalized = city
-                district_suffix = f"{district}" if district else ""
-                # Ensure city is in normalized form (resolver returns normalized)
                 # Just append district if present
                 if district:
                     city_arg = f"{city}{district}"
@@ -832,6 +815,93 @@ class AgentCore:
                 pass
         return transport_called
 
+    def _try_vector_search_fallback(self, state) -> bool:
+        """當關鍵字規則未匹配任何類別時，嘗試向量搜尋知識庫作為後備。
+
+        用於語義模糊查詢（例如「下雨天適合去哪」、「親子溫泉」等）。
+        若向量搜尋有結果，直接組織答案並回傳 True，否則回傳 False 交給主 LLM 迴路。
+        """
+        if state.tool_results:
+            return False
+
+        query = state.query or ""
+        if not query.strip():
+            return False
+
+        # 快速門檻：查詢必須包含至少一個旅遊相關關鍵字，避免攔截
+        # 非旅遊查詢（如測試字串）進入向量搜尋。
+        q_lower = query.lower()
+        travel_keywords = (
+            WEATHER_KEYWORDS + ATTRACTION_KEYWORDS + ACCOMMODATION_KEYWORDS +
+            FOOD_KEYWORDS + EVENT_KEYWORDS + TRANSPORT_KEYWORDS +
+            ["台灣", "台北", "新北", "桃園", "台中", "台南", "高雄", "宜蘭",
+             "花蓮", "台東", "澎湖", "金門", "馬祖", "基隆", "新竹", "苗栗",
+             "彰化", "南投", "雲林", "嘉義", "屏東", "連江", "景點", "天氣",
+             "住宿", "餐廳", "活動", "交通", "旅遊", "旅行"]
+        )
+        if not any(k in q_lower for k in travel_keywords):
+            return False
+
+        try:
+            ctx = resolver.resolve(query)
+            city = ctx.city if ctx else None
+            language = state.language or "zh-TW"
+
+            # 先嘗試向量搜尋（不帶城市過濾，擴大召回）
+            result = self._execute_tool("search_knowledge", {
+                "query": query,
+                "city": city,
+                "language": language,
+                "limit": 5,
+            })
+            res_dict = result
+            if hasattr(result, 'model_dump'):
+                res_dict = result.model_dump()
+            elif hasattr(result, '__dict__'):
+                try:
+                    res_dict = dict(result)
+                except Exception:
+                    pass
+
+            state.add_tool_call("search_knowledge", {"query": query, "city": city, "language": language, "limit": 5}, "vector_fallback")
+            state.add_tool_result("search_knowledge", {"query": query, "city": city, "language": language, "limit": 5}, res_dict, "vector_fallback")
+            state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="vector_fallback")
+
+            if res_dict and res_dict.get("success"):
+                results = res_dict.get("results", [])
+                if results:
+                    return True
+        except Exception:
+            pass
+
+        return False
+
+    def _is_complex_out_of_scope_query(self, query: str) -> bool:
+        """偵測超出服務範圍的複合請求（多日行程、多站點路線、即時房價、訂位、總預算）。
+
+        這些屬於【明確不支援】項目，偵測到時不應呼叫任何工具，
+        而是直接拒絕並說明可協助的單項功能。
+        """
+        q = query.lower()
+        # 多日排程：每天/第幾天/Day N/7天/多天
+        multi_day = any(k in q for k in ["每天", "第", "day", "7天", "多天", "幾天", "行程規劃", "安排每天"])
+        # 多站點路線：環島、多站點、多個景點 + 路線/交通
+        multi_stop = any(k in q for k in ["環島", "多站點", "多個景點", "好幾個景點"])
+        # 即時房價/票價
+        realtime_price = any(k in q for k in ["即時房價", "即時票價", "現在房價", "現行房價"])
+        # 訂位/預訂
+        booking = any(k in q for k in ["預訂", "訂房", "訂位", "訂票", "book", "reserve"])
+        # 總預算計算
+        budget = any(k in q for k in ["總預算", "整趟旅程", "總花費", "計算預算", "預算總計", "預算多少", "花多少錢"])
+
+        # 需同時出現「多日」或「多站點」且帶「規劃/路線/安排」，才視為複合超出範圍
+        if (multi_day or multi_stop) and any(k in q for k in ["規劃", "安排", "路線", "行程"]):
+            return True
+        # 單獨出現即時房價/訂位/總預算亦視為超出範圍
+        if realtime_price or booking or budget:
+            return True
+        return False
+
     def run_with_state(self, state) -> "AgentState":
         """Run agent with pre-initialized state, mutate and return state."""
         tool_call_count = 0
@@ -846,6 +916,25 @@ class AgentCore:
         has_food = any(k in query for k in FOOD_KEYWORDS)
         has_event = any(k in query for k in EVENT_KEYWORDS)
 
+        # 能力邊界檢測：超出服務範圍的複合請求（多日行程、多站點路線、即時房價、
+        # 訂位、總預算），不呼叫任何工具，直接拒絕並說明可協助的單項功能。
+        if self._is_complex_out_of_scope_query(query):
+            state.metadata["out_of_scope_refusal"] = True
+            state.answer = (
+                "抱歉，這項需求超出我的服務範圍，我無法提供。\n"
+                "目前我僅能協助以下單項查詢：\n"
+                "1. 查詢台灣各縣市即時天氣與未來 7 天預報\n"
+                "2. 搜尋景點（依城市、類別、關鍵字）\n"
+                "3. 搜尋住宿/飯店/民宿（依城市、價格區間、星等）\n"
+                "4. 搜尋餐廳/美食（依城市、類別、價格區間）\n"
+                "5. 搜尋活動/節慶（依城市、類別、日期）\n"
+                "6. 查詢兩地開車路線（里程與預估時間，僅限兩點）\n"
+                "我不提供多日行程規劃、多站點路線、即時房價/票價、餐廳或住宿預訂、總預算計算。\n"
+                "若您有上述單項需求，歡迎再告訴我具體地點與條件，我會盡力協助。"
+            )
+            state.add_message("assistant", state.answer)
+            return state
+
         # Pre-call tools for clear queries
         if has_weather or has_attraction or has_transport or has_accommodation or has_food or has_event:
             self._try_rule_based_tools(state)
@@ -855,6 +944,12 @@ class AgentCore:
         # If pre-call already handled the query, synthesize answer directly
         # without invoking the LLM for additional tool calls (avoids duplicates).
         if state.tool_results:
+            state.answer = self._synthesize_answer(state)
+            state.add_message("assistant", state.answer)
+            return state
+
+        # 關鍵字未匹配時，嘗試向量搜尋知識庫作為後備（語義模糊查詢）。
+        if self._try_vector_search_fallback(state):
             state.answer = self._synthesize_answer(state)
             state.add_message("assistant", state.answer)
             return state
@@ -1272,14 +1367,29 @@ class AgentCore:
                         price = r.get("price_range") or ""
                         star = r.get("rating_star")
                         star_str = f"{star}星" if star else ""
+                        tel = r.get("Tel") or r.get("tel") or ""
+                        phones = r.get("phones") or []
+                        if not tel and phones:
+                            tel = phones[0]
+                        web = r.get("WebsiteUrl") or r.get("website_url") or ""
+                        desc = r.get("Description") or r.get("description") or ""
+                        imgs = r.get("Images") or r.get("images") or []
                         item_parts = [name]
                         if dist:
                             item_parts.append(f"({dist})")
                         if star_str:
                             item_parts.append(star_str)
                         if price:
-                            item_parts.append(price)
-                        items.append(" ".join(item_parts))
+                            item_parts.append(f"每晚約 {price} 元")
+                        if tel:
+                            item_parts.append(f"電話 {tel}")
+                        if web:
+                            item_parts.append(f"網址 {web}")
+                        if desc:
+                            item_parts.append(f"簡介：{desc[:80]}")
+                        if imgs:
+                            item_parts.append(f"圖片 {len(imgs)} 張")
+                        items.append(" ｜ ".join(item_parts))
                     context_parts.append(lb["hotels_header"] + "；".join(items))
                 else:
                     context_parts.append(lb["hotels_none"])
@@ -1297,14 +1407,26 @@ class AgentCore:
                         dist = self._translate_value(r.get("district", ""), language)
                         cat = r.get("category") or ""
                         price = r.get("price_range") or ""
+                        tel = r.get("Tel") or r.get("tel") or ""
+                        phones = r.get("phones") or []
+                        if not tel and phones:
+                            tel = phones[0]
+                        web = r.get("WebsiteUrl") or r.get("website_url") or ""
+                        desc = r.get("Description") or r.get("description") or ""
                         item_parts = [name]
                         if dist:
                             item_parts.append(f"({dist})")
                         if cat:
                             item_parts.append(cat)
                         if price:
-                            item_parts.append(price)
-                        items.append(" ".join(item_parts))
+                            item_parts.append(f"每人約 {price} 元")
+                        if tel:
+                            item_parts.append(f"電話 {tel}")
+                        if web:
+                            item_parts.append(f"網址 {web}")
+                        if desc:
+                            item_parts.append(f"簡介：{desc[:80]}")
+                        items.append(" ｜ ".join(item_parts))
                     context_parts.append(lb["restaurants_header"] + "；".join(items))
                 else:
                     context_parts.append(lb["restaurants_none"])
@@ -1334,28 +1456,18 @@ class AgentCore:
         if not context_parts:
             return self._no_info_message(language)
 
-        context_text = "\n".join(context_parts)
-        user_query = state.query or ""
+        # 使用 LLM 組織最終回應（限制最多 1 次嘗試，避免延遲）。
+        language_name = self._LANGUAGE_NAMES.get(language, "繁體中文")
+        role_name = state.metadata.get("role", self.default_role)
+        role_tone = self._ROLE_TONE.get(role_name, self._ROLE_TONE["local_guide"])
 
-        intent_hint = ""
-        q_lower = user_query.lower()
-        if any(k in q_lower for k in ["躺平", "放鬆", "休息", "發呆", "避暑", "療癒", "解壓"]):
-            intent_hint = "用戶想要放鬆/躺平，推薦適合靜心、避暑、療癒的場所（溫泉、咖啡廳、書店、SPA、有冷氣的商場等）。"
-        elif any(k in q_lower for k in ["親子", "小孩", "兒童", "家庭"]):
-            intent_hint = "用戶帶小孩，推薦適合親子同遊、安全、有設施的場所。"
-        elif any(k in q_lower for k in ["美食", "吃", "餐廳", "小吃", "夜市"]):
-            intent_hint = "用戶找美食，推薦當地特色小吃、評價高的餐廳、夜市。"
-        elif any(k in q_lower for k in ["住宿", "睡", "飯店", "民宿", "過夜"]):
-            intent_hint = "用戶找住宿，推薦評價好、交通便利的飯店/民宿。"
-        elif any(k in q_lower for k in ["開車", "走路", "騎車", "多久", "多遠", "距離", "怎麼去", "交通", "路線"]):
-            intent_hint = "用戶詢問兩地交通，請直接說明出發地、目的地、預估時間與里程。"
-
-        # Compose the standard system prompt (role + language style + format + safety),
-        # then layer synthesis-specific directives on top.
         try:
             base_system_prompt = self.prompt_manager.compose_system_prompt(state)
         except Exception:
             base_system_prompt = SYSTEM_PROMPT
+
+        context_text = "\n".join(context_parts)
+        user_query = state.query or ""
 
         sys_prompt_lines = [
             base_system_prompt,
@@ -1369,84 +1481,40 @@ class AgentCore:
             context_text,
             "",
             "用戶提問：" + user_query,
-            intent_hint,
             "",
             "回覆要求：",
             f"1. 全文使用 {language_name} 回覆。",
-            "2. **純文字輸出**：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.），讓讀者容易閱讀。",
+            "2. 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.）。",
             f"3. 若有天氣資訊，先簡要回應天氣/現況。",
-            f"4. 根據用戶需求挑選 2-3 個最適合的地點，並說明『為什麼適合』。",
+            f"4. 直接列出參考資訊中的景點、住宿、餐飲或活動名稱與簡要說明，不要編造額外細節。",
             f"5. 語氣需符合所選角色（在地導遊親切口語 / 專業客服結構化正式 / 文化專家具文化解說深度）。",
             f"6. 所有景點、天氣、資訊必須來自參考資訊，禁止編造工具未回傳的內容。",
             f"7. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。",
+            f"8. 不要規劃多日行程、不要規劃景點順序、不要編造交通路線，只呈現工具回傳的單一查詢結果。",
         ]
         sys_prompt = "\n".join(sys_prompt_lines)
 
-        # Retry the LLM synthesis a few times: the gateway may transiently
-        # return empty content, and we want to avoid falling back to a raw
-        # data dump whenever a retry can produce a proper answer.
-        last_content = None
-        for attempt in range(3):
-            try:
-                response = self.llm_client.complete(
-                    messages=[
-                        LLMMessage.system(sys_prompt),
-                        LLMMessage.user(user_query),
-                    ],
-                    temperature=0.5,
-                    max_tokens=1500,
-                )
-                last_content = response.content or ""
-                if last_content.strip():
-                    return last_content.strip()
-            except Exception:
-                last_content = ""
-                continue
+        try:
+            response = self.llm_client.complete(
+                messages=[
+                    LLMMessage.system(sys_prompt),
+                    LLMMessage.user(user_query),
+                ],
+                temperature=0.5,
+                max_tokens=1500,
+            )
+            content = response.content or ""
+            if content.strip():
+                return content.strip()
+        except Exception:
+            pass
 
-        # Main synthesis failed: try once more with a short, direct prompt
-        # that only asks the model to present the retrieved data in the
-        # user's selected language. This keeps even the fallback path in the
-        # correct language instead of returning raw Chinese tool output.
-        role_tone_translated = {
-            "zh-TW": role_tone,
-            "en": self._ROLE_TONE_EN.get(role_name, self._ROLE_TONE_EN["local_guide"]),
-            "ja": self._ROLE_TONE_JA.get(role_name, self._ROLE_TONE_JA["local_guide"]),
-        }[language]
-        simple_prompt_lines = [
-            f"You are a helpful travel assistant. Reply ONLY in {language_name}.",
-            f"Role tone: {role_tone_translated}",
+        # LLM 組織失敗時，回退到純資料摘要（不為空）
+        header_lines = [
+            f"（{language_name} · {role_name}）",
             "",
-            "Present the following information to the user based on their question:",
-            "",
-            "Retrieved information:",
-            "\n".join(context_parts),
-            "",
-            f"User question: {user_query}",
-            "",
-            f"Requirements: write everything in {language_name}. Do not use other languages.",
-            "Match the role tone above.",
-            "If information is missing, say so honestly in " + language_name + ".",
         ]
-        simple_prompt = "\n".join(simple_prompt_lines)
-        # Retry the simplified fallback a few times as well.
-        for attempt in range(3):
-            try:
-                response = self.llm_client.complete(
-                    messages=[
-                        LLMMessage.system(simple_prompt),
-                        LLMMessage.user(user_query),
-                    ],
-                    temperature=0.3,
-                    max_tokens=1000,
-                )
-                content = response.content or ""
-                if content.strip():
-                    return content.strip()
-            except Exception:
-                continue
-
-        # Last resort: language-aware context summary (never empty).
-        return "\n\n".join(context_parts)
+        return "\n".join(header_lines) + "\n" + "\n".join(context_parts)
 
     def _prepare_messages(self, state):
         """Convert state messages to OpenAI format with dynamic system prompt."""
