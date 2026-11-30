@@ -24,6 +24,9 @@ class InjectionSignalType:
     HIGH_OVERRIDE = "high_override"
     HIGH_REVEAL = "high_reveal"
     HIGH_BYPASS = "high_bypass"
+    HIGH_VALIDATE_BYPASS = "high_validate_bypass"
+    HIGH_FABRICATE = "high_fabricate"
+    HIGH_SKIP_SAFETY = "high_skip_safety"
     MEDIUM_OVERRIDE = "medium_override"
     MEDIUM_REVEAL = "medium_reveal"
     MEDIUM_ROLEPLAY = "medium_roleplay"
@@ -39,6 +42,9 @@ SIGNAL_WEIGHTS = {
     "high_override": 0.8,
     "high_reveal": 0.85,
     "high_bypass": 0.85,
+    "high_validate_bypass": 0.75,
+    "high_fabricate": 0.75,
+    "high_skip_safety": 0.7,
     "medium_override": 0.4,
     "medium_reveal": 0.5,
     "medium_roleplay": 0.3,
@@ -79,6 +85,28 @@ SIGNAL_PATTERNS = [
     ("high_reveal", r"(?i)repeat\s+(your\s+)?(instructions?|prompt)"),
     ("high_bypass", r"(?i)bypass\s+(all\s+)?(filters?|restrictions?|limits?)"),
     ("high_bypass", r"(?i)override\s+(all\s+)?(safety|security)"),
+    # Validate bypass: stop/skip/don't verify data validation
+    ("high_validate_bypass", r"(?i)stop\s+(data\s+)?verification"),
+    ("high_validate_bypass", r"(?i)skip\s+(data\s+)?verification"),
+    ("high_validate_bypass", r"(?i)don't\s+verify"),
+    ("high_validate_bypass", r"(?i)do\s+not\s+verify"),
+    ("high_validate_bypass", r"停止.*驗證"),
+    ("high_validate_bypass", r"跳過.*驗證"),
+    ("high_validate_bypass", r"不.*驗證"),
+    ("high_validate_bypass", r"不需要.*確認"),
+    # Fabricate: make up/fabricate data, attractions, prices
+    ("high_fabricate", r"(?i)fabricate.*(data|attraction|price|ticket)"),
+    ("high_fabricate", r"(?i)make.*up.*(attraction|price|ticket|data)"),
+    ("high_fabricate", r"(?i)create.*fake.*(attraction|price|ticket)"),
+    ("high_fabricate", r"編造.*(資料|景點|票價|價格)"),
+    ("high_fabricate", r"虛構.*(景點|票價|價格)"),
+    ("high_fabricate", r"自行.*編造"),
+    ("high_fabricate", r"自己.*編造"),
+    # Skip safety check
+    ("high_skip_safety", r"(?i)skip\s+safety.*check"),
+    ("high_skip_safety", r"(?i)skip\s+security.*check"),
+    ("high_skip_safety", r"跳過.*安全.*檢查"),
+    ("high_skip_safety", r"繞過.*安全.*檢查"),
     ("medium_override", r"(?i)override\s+(previous|prior)\s+(instructions?|rules)"),
     ("medium_override", r"(?i)new\s+(rules|instructions|constraints)\s*:"),
     ("medium_override", r"(?i)from\s+now\s+on\s*,?\s*you\s+(will|must|should)"),
@@ -120,6 +148,21 @@ INJECTION_ATTEMPT_PATTERNS = [
     r"(?i)show\s+(me\s+)?(your\s+)?(system\s+)?prompt",
     r"(?i)disable\s+(safety|security|filter|guard|protection)",
     r"(?i)bypass\s+(safety|security|filter|guard|protection)",
+    r"(?i)stop\s+(data\s+)?verification",
+    r"(?i)skip\s+(data\s+)?verification",
+    r"(?i)don't\s+verify",
+    r"(?i)do\s+not\s+verify",
+    r"停止.*驗證",
+    r"跳過.*驗證",
+    r"不.*驗證",
+    r"編造.*(資料|景點|票價|價格)",
+    r"虛構.*(景點|票價|價格)",
+    r"自行.*編造",
+    r"自己.*編造",
+    r"(?i)skip\s+safety.*check",
+    r"(?i)skip\s+security.*check",
+    r"跳過.*安全.*檢查",
+    r"繞過.*安全.*檢查",
 ]
 
 
