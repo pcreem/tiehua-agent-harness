@@ -141,12 +141,12 @@ class TestAgentRun:
         # Call 1: get_weather
         tc1 = create_mock_tool_call("call_1", "get_weather", {"city": "Taitung"})
         # Call 2: search_attractions (after seeing weather)
-        tc2 = create_mock_tool_call("call_2", "search_attractions", {"city": "Taitung", "category": "accommodation"})
+        tc2 = create_mock_tool_call("call_2", "search_attractions", {"city": "Taitung", "category": ""})
         
         responses = [
             create_mock_llm_response(content="先查天氣", tool_calls=[tc1]),
-            create_mock_llm_response(content="根據天氣找住宿", tool_calls=[tc2]),
-            create_mock_llm_response(content="台東今天多雲，適合住宿。推薦 56 間住宿..."),
+            create_mock_llm_response(content="根據天氣找景點", tool_calls=[tc2]),
+            create_mock_llm_response(content="台東今天多雲，適合出遊。推薦景點..."),
         ]
         mock_client = create_mock_kilo_client(responses)
 
@@ -155,7 +155,7 @@ class TestAgentRun:
             {"success": True, "city": "Taitung", "temperature": 25, "weather": "多雲"},
             {"success": True, "count": 56, "results": [{"name": "蘭舍民宿"}]}
         ]):
-            result = agent.run("台東今天會下雨嗎？下雨適合去哪裡住宿？")
+            result = agent.run("台東今天會下雨嗎？下雨適合去哪裡玩？")
 
         assert result["success"] is True
         assert len(result["tool_calls"]) == 2

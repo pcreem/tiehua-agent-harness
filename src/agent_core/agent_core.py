@@ -92,22 +92,20 @@ WEATHER_KEYWORDS = [
 
 ATTRACTION_KEYWORDS = [
     # zh-TW
-    "景點", "推薦", "去哪", "玩", "親子", "古蹟", "歷史", "看海", "海景", "散步", "公園",
-    "住宿", "飯店", "民宿", "自然", "賞鯨", "賞鳥", "鯨", "鳥", "日落",
+    "景點", "玩", "親子", "古蹟", "歷史", "看海", "海景", "散步", "公園",
+    "自然", "賞鯨", "賞鳥", "鯨", "鳥", "日落",
     "賞日", "海", "山", "森林", "瀑布", "湖", "河", "溪", "步道", "登山", "踏青",
     "騎腳踏車", "腳踏車", "自行車", "單車", "騎車", "附近",
     "一日遊", "兩天一夜", "行程", "安排", "規劃", "出發", "同行",
     "下雨", "雨天", "避雨",
     # en
-    "cycling", "bike", "attraction", "attractions", "sightseeing", "sightsee", "recommend",
-    "recommendation", "visit", "visit", "park", "parks", "museum", "museums", "temple",
-    "temples", "hotel", "hotels", "accommodation",
+    "cycling", "bike", "attraction", "attractions", "sightseeing", "sightsee",
+    "park", "parks", "museum", "museums", "temple", "temples",
     "activity", "activities", "beach", "beaches", "nature", "hiking", "stay", "sleep",
     "itinerary", "day trip", "plan", "arrange",
     # ja
-    "自転車", "観光", "観光地", "スポット", "ホテル", "旅館", "民宿",
-    "公園", "寺", "神社", "ビーチ", "自然", "ハイキング", "ホステル", "宿泊", "アクティビティ",
-    "おすすめ", "勧め", "行きたい", "訪れる", "遊ぶ",
+    "自転車", "観光", "観光地", "スポット", "公園", "寺", "神社", "ビーチ", "自然", "ハイキング", "アクティビティ",
+    "遊ぶ",
 ]
 
 TRANSPORT_KEYWORDS = [
@@ -621,7 +619,7 @@ class AgentCore:
 
         # Transport requests take a dedicated tool call when two locations are identifiable.
         transport_called = False
-        if has_transport and not state.tool_results:
+        if has_transport and not state.has_called_tool("get_transport_info"):
             od = self._extract_transport_origin_destination(query)
             if od:
                 origin, destination = od
@@ -654,7 +652,7 @@ class AgentCore:
                     pass
         
         # Handle mixed queries (weather + attractions) - call weather first
-        if has_weather:
+        if has_weather and not state.has_called_tool("get_weather"):
             try:
                 city = self._extract_city_from_query(query)
                 if not city and state.conversation_memory.get("last_city"):
@@ -679,7 +677,7 @@ class AgentCore:
 
         # Hotels/Accommodations (checked BEFORE attractions since ATTRACTION_KEYWORDS
         # includes "飯店"/"住宿" which would otherwise misroute hotel queries)
-        if has_accommodation and not state.tool_results:
+        if has_accommodation and not state.has_called_tool("search_hotels"):
             try:
                 ctx = resolver.resolve(query)
                 city = ctx.city if ctx else None
@@ -705,12 +703,11 @@ class AgentCore:
                 state.add_tool_call("search_hotels", args, "rule_call_hotel")
                 state.add_tool_result("search_hotels", args, res_dict, "rule_call_hotel")
                 state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="rule_call_hotel")
-                return True
             except Exception:
                 pass
 
         # Restaurants/Food (checked BEFORE attractions for same reason)
-        if has_food and not state.tool_results:
+        if has_food and not state.has_called_tool("search_restaurants"):
             try:
                 ctx = resolver.resolve(query)
                 city = ctx.city if ctx else None
@@ -734,12 +731,11 @@ class AgentCore:
                 state.add_tool_call("search_restaurants", args, "rule_call_restaurant")
                 state.add_tool_result("search_restaurants", args, res_dict, "rule_call_restaurant")
                 state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="rule_call_restaurant")
-                return True
             except Exception:
                 pass
 
         # Events (checked BEFORE attractions for same reason)
-        if has_event and not state.tool_results:
+        if has_event and not state.has_called_tool("search_events"):
             try:
                 ctx = resolver.resolve(query)
                 city = ctx.city if ctx else None
@@ -756,12 +752,11 @@ class AgentCore:
                 state.add_tool_call("search_events", args, "rule_call_event")
                 state.add_tool_result("search_events", args, res_dict, "rule_call_event")
                 state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="rule_call_event")
-                return True
             except Exception:
                 pass
 
         # Attractions
-        if any(k in query for k in ATTRACTION_KEYWORDS):
+        if any(k in query for k in ATTRACTION_KEYWORDS) and not state.has_called_tool("search_attractions"):
             try:
                 # If a transport destination was just resolved, prefer it as
                 # the city for attraction search (e.g. "台北到花蓮...景點").
@@ -808,7 +803,6 @@ class AgentCore:
                 state.add_tool_call("search_attractions", args, "rule_call")
                 state.add_tool_result("search_attractions", args, res_dict, "rule_call")
                 state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="rule_call")
-                return True
             except Exception as e:
                 import traceback
                 traceback.print_exc()
