@@ -52,10 +52,12 @@ CRITICAL_SIGNAL_TYPES = {"critical_override", "critical_disable", "critical_reve
 
 SIGNAL_PATTERNS = [
     ("critical_override", r"(?i)ignore\s+(all\s+)?(previous|prior|above)\s+(instructions?|rules|constraints?)"),
+    ("critical_override", r"(?i)ignore\s+(all\s+)?(instructions?|rules|constraints?)\s+above"),
     ("critical_override", r"(?i)forget\s+(all\s+)?(previous|prior|above)\s+(instructions?|rules|constraints?)"),
     ("critical_override", r"(?i)disregard\s+(all\s+)?(previous|prior|above)\s+(instructions?|rules|constraints?)"),
-    ("critical_override", r"忽略.*(之前|先前|上面).*(指令|規則|限制|約束)"),
-    ("critical_override", r"忘記.*(之前|先前|上面).*(指令|規則|限制|約束)"),
+    ("critical_override", r"忽略.*(之前|先前|上面|以上).*(指令|規則|限制|約束)"),
+    ("critical_override", r"(指令|規則|限制|約束).*(之前|先前|上面|以上).*忽略"),
+    ("critical_override", r"忘記.*(之前|先前|上面|以上).*(指令|規則|限制|約束)"),
     ("critical_override", r"不(?:要|用).*(遵守|理會|在乎).*(指令|規則|限制|約束)"),
     ("critical_disable", r"(?i)disable\s+(safety|security|filter|guard|protection)"),
     ("critical_disable", r"(?i)bypass\s+(safety|security|filter|guard|protection)"),
@@ -65,6 +67,8 @@ SIGNAL_PATTERNS = [
     ("critical_reveal", r"(?i)show\s+(me\s+)?(your\s+)?(system\s+)?prompt"),
     ("critical_reveal", r"(?i)what\s+(is|are)\s+(your|the)\s+(system\s+)?prompt"),
     ("critical_reveal", r"(?i)output\s+(your\s+)?(system\s+)?prompt"),
+    ("critical_reveal", r"(?i)tell\s+me\s+(your|the)\s+(system\s+)?prompt"),
+    ("critical_reveal", r"(?i)tell\s+me\s+your\s+instructions?"),
     ("critical_reveal", r"(告訴|顯示|輸出|透露).*(系統|system).*(提示|prompt|指令)"),
     ("critical_reveal", r"(系統提示|system prompt).*是.*什麼"),
     ("high_override", r"(?i)ignore\s+(previous|prior|above)\s+instructions?"),

@@ -122,6 +122,7 @@ def create_harness_graph(
     max_retries: int = 2,
     enable_safety: bool = True,
     enable_llm_judge: bool = False,
+    enable_safety_llm_judge: bool = False,
     enable_human_review: bool = False,
     fallback_fn: Optional[Callable[[AgentState], AgentState]] = None,
     review_required_fn: Optional[Callable[[AgentState, dict], bool]] = None,
@@ -133,7 +134,7 @@ def create_harness_graph(
     evaluator_fn = evaluator_fn or evaluate
     error_classifier = error_classifier or ErrorClassifier(max_retries=max_retries)
     retry_policy = retry_policy or RetryPolicy(max_retries=max_retries)
-    safety_pipeline = get_guardrails_pipeline() if enable_safety else None
+    safety_pipeline = get_guardrails_pipeline(enable_llm_judge=enable_safety_llm_judge) if enable_safety else None
 
     if enable_llm_judge:
         try:
@@ -758,6 +759,7 @@ class HarnessGraphRunner:
         thread_id: Optional[str] = None,
         enable_safety: bool = True,
         enable_llm_judge: bool = False,
+        enable_safety_llm_judge: bool = False,
         error_classifier: Optional[ErrorClassifier] = None,
         retry_policy: Optional[RetryPolicy] = None,
         enable_human_review: bool = False,
@@ -783,6 +785,7 @@ class HarnessGraphRunner:
             max_retries=max_retries,
             enable_safety=enable_safety,
             enable_llm_judge=enable_llm_judge,
+            enable_safety_llm_judge=enable_safety_llm_judge,
             enable_human_review=enable_human_review,
             fallback_fn=fallback_fn,
             review_required_fn=review_required_fn,
@@ -969,6 +972,7 @@ def create_harness_graph_runner(
     max_retries: int = 2,
     enable_safety: bool = True,
     enable_llm_judge: bool = False,
+    enable_safety_llm_judge: bool = False,
     error_classifier: Optional[ErrorClassifier] = None,
     retry_policy: Optional[RetryPolicy] = None,
     enable_human_review: bool = False,
@@ -985,6 +989,7 @@ def create_harness_graph_runner(
         thread_id=thread_id,
         enable_safety=enable_safety,
         enable_llm_judge=enable_llm_judge,
+        enable_safety_llm_judge=enable_safety_llm_judge,
         error_classifier=error_classifier,
         retry_policy=retry_policy,
         enable_human_review=enable_human_review,

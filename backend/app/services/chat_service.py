@@ -197,6 +197,7 @@ class ChatService:
             evaluator_fn=deterministic_evaluate,
             max_retries=2,
             enable_safety=True,
+            enable_safety_llm_judge=True,
             thread_id=run_id,
             fallback_fn=_fallback_build_answer,
         )

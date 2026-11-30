@@ -51,6 +51,7 @@ class PipelineConfig:
     bias_score_threshold: float = 0.5  # Bias score at or above this is an issue
     latency_warning_ratio: float = 0.8  # Warn when elapsed exceeds this ratio of budget
     fail_closed_on_detector_error: bool = True  # Detector failure never yields ALLOW
+    enable_llm_judge: bool = False  # Use LLM-as-a-Judge to confirm regex-flagged injections
 
 
 @dataclass

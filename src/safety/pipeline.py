@@ -38,6 +38,7 @@ from .pii import PIIDetector, create_pii_detector
 from .content_filter import ContentFilter, create_content_filter
 from .tool_guard import ToolGuard, create_tool_guard
 from .bias_detection import BiasDetector, create_bias_detector, BiasCheckResult
+from .llm_injection_judge import create_llm_injection_judge, LLMInjectionJudge
 
 # A detector check step: (module name, callable, positional args)
 CheckStep = Tuple[str, Callable[..., SafetyCheckResult], Tuple[Any, ...]]
@@ -71,6 +72,11 @@ class GuardrailsPipeline:
         self.content_filter = content_filter or create_content_filter(use_detoxify=False)
         self.tool_guard = tool_guard or create_tool_guard()
         self.bias_detector = bias_detector or create_bias_detector()
+        self.llm_judge = (
+            create_llm_injection_judge(enabled=self.config.enable_llm_judge)
+            if self.config.enable_llm_judge
+            else None
+        )
 
         # Metrics (guarded by lock for shared/default pipeline usage).
         self._metrics_lock = threading.RLock()
@@ -376,11 +382,74 @@ class GuardrailsPipeline:
 
         # Re-run decision after bias/PII post-processing so the action reflects
         # the final violation set.
+
+        # LLM-as-a-Judge second opinion for prompt injection violations.
+        self._apply_llm_judge_second_opinion(result, text)
+
         result.action = self._decide_action(result)
         result.metadata["decision_reason"] = result.decision_reason
         result.metadata["sanitized_input_present"] = result.sanitized_input is not None
         self._update_metrics(result)
         return result
+
+    def _apply_llm_judge_second_opinion(
+        self,
+        result: PipelineResult,
+        text: str,
+    ) -> None:
+        """LLM-as-a-Judge second opinion for prompt injection violations.
+
+        Only invoked when there are prompt_injection violations but no
+        decisive BLOCK yet, so the LLM can confirm or clear false positives.
+        Mutates ``result`` in place.
+        """
+        if self.llm_judge is None:
+            return
+
+        pi_violations = [
+            v for v in result.violations
+            if getattr(v, "violation_type", None) == SafetyViolationType.PROMPT_INJECTION
+        ]
+        if not pi_violations:
+            return
+
+        # Build signal list for the judge from violation details.
+        signals = []
+        for v in pi_violations:
+            details = getattr(v, "details", {}) or {}
+            signals.append({
+                "signal_type": details.get("signal_type", v.violation_type),
+                "matched_text": details.get("matched_text", v.message),
+                "weight": details.get("weight", 0.5),
+            })
+
+        judgment = self.llm_judge.judge(
+            user_input=text,
+            signals=signals,
+        )
+
+        result.metadata.setdefault("modules", {})["llm_injection_judge"] = {
+            "is_injection": judgment.get("is_injection"),
+            "confidence": judgment.get("confidence", 0.0),
+            "reason": judgment.get("reason", ""),
+        }
+
+        if judgment.get("is_injection") is True:
+            # LLM confirms injection -> upgrade all PI violations to BLOCK.
+            for v in pi_violations:
+                v.suggested_action = SafetyAction.BLOCK
+                v.severity = "critical"
+            result.decision_reason = "block:llm_judge_confirmed_injection"
+        elif judgment.get("is_injection") is False:
+            # LLM clears it -> remove PI violations (false positive).
+            result.violations = [
+                v for v in result.violations
+                if not (
+                    getattr(v, "violation_type", None) == SafetyViolationType.PROMPT_INJECTION
+                )
+            ]
+            result.decision_reason = "warn:llm_judge_cleared_false_positive"
+        # None (judge error): fail-closed, keep original violations.
 
     def check_output(self, text: str) -> PipelineResult:
         """Check LLM output for safety violations.
@@ -472,6 +541,9 @@ class GuardrailsPipeline:
                         )
                     ])
             result.metadata.setdefault("modules", {}).setdefault("pii", {})["redaction"] = redaction
+
+        # LLM-as-a-Judge second opinion for prompt injection violations.
+        self._apply_llm_judge_second_opinion(result, text)
 
         result.action = self._decide_action(result)
         result.metadata["decision_reason"] = result.decision_reason
@@ -659,6 +731,7 @@ def create_guardrails_pipeline(
     pii_redact: bool = True,
     max_latency_ms: int = 1000,
     bias_score_threshold: float = 0.5,
+    enable_llm_judge: bool = False,
     custom_decision_fn: Optional[Callable[['PipelineResult'], SafetyAction]] = None,
     **kwargs: Any,
 ) -> GuardrailsPipeline:
@@ -676,6 +749,7 @@ def create_guardrails_pipeline(
         pii_redact=pii_redact,
         max_latency_ms=max_latency_ms,
         bias_score_threshold=bias_score_threshold,
+        enable_llm_judge=enable_llm_judge,
         custom_decision_fn=custom_decision_fn,
         **kwargs,
     )
@@ -687,9 +761,15 @@ _default_pipeline: Optional[GuardrailsPipeline] = None
 _default_pipeline_lock = threading.Lock()
 
 
-def get_guardrails_pipeline() -> GuardrailsPipeline:
-    """Get default guardrails pipeline instance."""
+def get_guardrails_pipeline(enable_llm_judge: bool = False, **kwargs: Any) -> GuardrailsPipeline:
+    """Get default guardrails pipeline instance.
+
+    If enable_llm_judge or other kwargs are provided, a new pipeline is
+    created with those settings (the default singleton is unchanged).
+    """
     global _default_pipeline
+    if enable_llm_judge or kwargs:
+        return create_guardrails_pipeline(enable_llm_judge=enable_llm_judge, **kwargs)
     if _default_pipeline is None:
         with _default_pipeline_lock:
             if _default_pipeline is None:
