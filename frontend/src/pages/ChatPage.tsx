@@ -4,6 +4,7 @@ import { Attraction, ChatMessage } from "@/types";
 import { useChatStream } from "@/hooks/useChatStream";
 import { useUIStore } from "@/stores";
 import { t } from "@/lib/i18n";
+import MapView from "@/components/MapView";
 
 type Language = "zh-TW" | "en" | "ja";
 
@@ -560,6 +561,11 @@ export default function ChatPage() {
                     <div key={a.id} className="text-sm text-[#27332F] truncate">{a.name}</div>
                   ))}
                 </div>
+                {info.attractions.some((a) => a.latitude && a.longitude) && (
+                  <div className="mt-3">
+                    <MapView attractions={info.attractions.filter((a) => a.latitude && a.longitude)} height="200px" />
+                  </div>
+                )}
               </div>
             )}
             {!info.weather && !info.transport && !info.attractions && (
