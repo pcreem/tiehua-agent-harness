@@ -12,6 +12,7 @@ from .types import (
     PIIEntityType,
 )
 
+from .vector_injection_detector import VectorInjectionDetector, create_vector_injection_detector, VectorInjectionResult
 from .llm_injection_judge import LLMInjectionJudge, create_llm_injection_judge
 from .prompt_injection import PromptInjectionDetector, create_prompt_injection_detector
 from .pii import PIIDetector, create_pii_detector
@@ -37,6 +38,10 @@ __all__ = [
     # Prompt Injection
     "PromptInjectionDetector",
     "create_prompt_injection_detector",
+    # Vector Injection Detector
+    "VectorInjectionDetector",
+    "create_vector_injection_detector",
+    "VectorInjectionResult",
     # LLM Injection Judge
     "LLMInjectionJudge",
     "create_llm_injection_judge",
