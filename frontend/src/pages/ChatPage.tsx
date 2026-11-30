@@ -39,6 +39,7 @@ export default function ChatPage() {
   const language = useUIStore((state) => state.language as Language);
   const [lastQuery, setLastQuery] = useState<string>("");
   const [notice, setNotice] = useState<{ kind: "fallback" | "empty"; message: string } | null>(null);
+  const [selectedAttraction, setSelectedAttraction] = useState<Attraction | null>(null);
 
   const { send: sendStream, abort, isStreaming } = useChatStream({
     onStatus: (stage) => setAgentStage(stage),
@@ -160,19 +161,23 @@ export default function ChatPage() {
             <span className="text-sm font-semibold text-[#27332F]">{rd.results.length} 個景點</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {rd.results.slice(0, 4).map((a: Attraction) => (
-              <div key={a.id} className="p-2 bg-white rounded border border-[#DCE3DD] cursor-pointer hover:bg-[#E9F0E9]">
-                <div className="flex items-center gap-2">
-                  {a.images?.[0]?.url && (
-                    <img src={a.images[0].url} alt={a.name} className="w-12 h-12 rounded object-cover" />
-                  )}
-                  <div>
-                    <div className="text-sm font-bold text-[#27332F] truncate max-w-[120px]">{a.name}</div>
-                    {a.district && <div className="text-xs text-[#6B7280]">{a.district}</div>}
-                  </div>
+          {rd.results.slice(0, 4).map((a: Attraction) => (
+            <div
+              key={a.id}
+              onClick={() => setSelectedAttraction(a)}
+              className="p-2 bg-white rounded border border-[#DCE3DD] cursor-pointer hover:bg-[#E9F0E9] transition-colors"
+            >
+              <div className="flex items-center gap-2">
+                {a.images?.[0]?.url && (
+                  <img src={a.images[0].url} alt={a.name} className="w-12 h-12 rounded object-cover" />
+                )}
+                <div>
+                  <div className="text-sm font-bold text-[#27332F] truncate max-w-[120px]">{a.name}</div>
+                  {a.district && <div className="text-xs text-[#6B7280]">{a.district}</div>}
                 </div>
               </div>
-            ))}
+            </div>
+          ))}
           </div>
         </div>
       );
@@ -338,6 +343,99 @@ export default function ChatPage() {
                 </div>
               </div>
             ))}
+            {selectedAttraction && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+                <div
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedAttraction(null);
+                  }}
+                  className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+                />
+                <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85vh] overflow-y-auto border border-[#DCE3DD]">
+                  <div className="p-4 border-b border-[#DCE3DD] flex items-center justify-between">
+                    <h2 className="text-lg font-bold text-[#27332F]">{selectedAttraction.name}</h2>
+                    <button
+                      onClick={() => setSelectedAttraction(null)}
+                      className="p-2 hover:bg-[#E9F0E9] rounded-lg"
+                    >
+                      <X className="w-5 h-5 text-[#6B7280]" />
+                    </button>
+                  </div>
+                  <div className="p-4 space-y-4">
+                    {selectedAttraction.images?.[0]?.url && (
+                      <img
+                        src={selectedAttraction.images[0].url}
+                        alt={selectedAttraction.name}
+                        className="w-full h-48 object-cover rounded-xl"
+                      />
+                    )}
+                    <div className="space-y-2 text-sm">
+                      {selectedAttraction.city || selectedAttraction.district && (
+                        <div className="flex items-center gap-1 text-[#6B7280]">
+                          <span className="text-[#0ea5e9]">📍</span>
+                          <span>
+                            {selectedAttraction.city} {selectedAttraction.district}
+                          </span>
+                        </div>
+                      )}
+                      {selectedAttraction.category && (
+                        <div className="flex items-center gap-1 text-[#6B7280]">
+                          <span className="text-[#0ea5e9]">🏷️</span>
+                          <span>類別：{selectedAttraction.category}</span>
+                        </div>
+                      )}
+                      {selectedAttraction.tags?.length && (
+                        <div className="flex items-center gap-1 text-[#6B7280]">
+                          <span className="text-[#0ea5e9]">🏷️</span>
+                          <span>標籤：{selectedAttraction.tags.slice(0, 5).join("、")}</span>
+                        </div>
+                      )}
+                      {selectedAttraction.description && (
+                        <div>
+                          <div className="font-semibold text-[#27332F] mb-1">簡介</div>
+                          <p className="text-[#27332F] leading-relaxed">
+                            {selectedAttraction.description}
+                          </p>
+                        </div>
+                      )}
+                      {selectedAttraction.address && (
+                        <div className="flex items-start gap-1 text-[#6B7280]">
+                          <span className="text-[#0ea5e9]">📮</span>
+                          <span>地址：{selectedAttraction.address}</span>
+                        </div>
+                      )}
+                      {selectedAttraction.phones?.length && (
+                        <div className="flex items-start gap-1 text-[#6B7280]">
+                          <span className="text-[#0ea5e9]">📞</span>
+                          <span>電話：{selectedAttraction.phones.join("、")}</span>
+                        </div>
+                      )}
+                      {selectedAttraction.traffic_info && (
+                        <div>
+                          <div className="font-semibold text-[#27332F] mb-1">交通</div>
+                          <p className="text-[#27332F] leading-relaxed">
+                            {selectedAttraction.traffic_info}
+                          </p>
+                        </div>
+                      )}
+                      {selectedAttraction.website_url && (
+                        <div className="flex items-center gap-1">
+                          <a
+                            href={selectedAttraction.website_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[#0ea5e9] hover:underline text-sm"
+                          >
+                            🌐 官方網站
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
             {renderSafetyBlock()}
             {pageError && (
               <div className="flex justify-center">
