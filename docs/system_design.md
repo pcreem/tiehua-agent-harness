@@ -11,7 +11,7 @@ Safety guardrails wrap every stage: input check (Prompt Injection / PII / toxic 
 | Component | Responsibility |
 |-----------|----------------|
 | agent_core | LLM client, tool executor, message formatter, dynamic system prompt composition |
-| tools | get_weather, search_attractions, search_knowledge (RAG), function-calling schemas |
+| tools | get_weather, search_attractions, search_hotels, search_restaurants, search_events, get_transport_info, search_knowledge (RAG), function-calling schemas |
 | harness | LangGraph state graph, intent classifier, language detector, retry policy, feedback builder, human-in-the-loop |
 | safety | Prompt Injection detection, PII detection, content filter, tool guard, **bias detection**, input/output guardrails |
 | evaluation | Deterministic checks (tool calling, groundedness, rain suitability), LLM-as-a-Judge, test datasets |

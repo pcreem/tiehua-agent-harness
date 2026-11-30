@@ -273,7 +273,7 @@ A: `tests/`：
 - `test_dashboard.py`：Streamlit UI 串接。
 
 **Q: 目前測試通過率？**
-A: `README.md`：**93 tests passing**。
+A: `README.md`：**189 tests passing**。
 
 ---
 

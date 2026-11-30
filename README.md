@@ -58,9 +58,13 @@ Final Answer
 目前主要 Tools：
 
 ```text
-get_weather(city)
-search_attractions(city, category)
-search_knowledge(query)  # 語意搜尋景點知識
+get_weather(city)                              # 即時天氣 + 未來 7 天預報
+search_attractions(city, category, language)   # 景點（依城市、類別、關鍵字）
+search_hotels(city, min_price, max_price, min_star, language)  # 住宿/飯店/民宿
+search_restaurants(city, category, price_range, language)      # 餐廳/美食
+search_events(city, category, date, language)                  # 活動/節慶
+get_transport_info(origin, destination, mode, language)        # 開車路線（兩地）
+search_knowledge(query, city, language)  # 語意搜尋景點知識
 ```
 
 ### Weather
@@ -70,6 +74,10 @@ search_knowledge(query)  # 語意搜尋景點知識
 ### Tourism
 
 從 `data/processed/attractions.json` 結構化資料搜尋景點，支援城市過濾與名稱關鍵字搜尋（例如「台北圖書館」）。
+
+### Hotels / Restaurants / Events / Transport
+
+依城市、價格區間、星等、類別、日期等欄位進行條件篩選，資料來自台灣觀光局開放資料與 OSRM 開車路線服務。
 
 ---
 
@@ -196,18 +204,30 @@ tiehua-agent-harness/
 ├── requirements.txt
 │
 ├── src/
-│   ├── agent_core/
-│   ├── tools/
-│   ├── evaluation/
-│   ├── harness/
-│   ├── safety/
-│   ├── errors/
-│   ├── observability/
-│   └── state.py
+│   ├── agent_core/        # Agent core: LLM client, tool executor, message formatter, dynamic system prompt
+│   ├── tools/             # 7 tools: weather, attractions, hotels, restaurants, events, transport, knowledge
+│   ├── evaluation/        # Deterministic evaluator + LLM-as-a-Judge
+│   ├── harness/           # LangGraph state graph, intent classifier, language detector, retry policy, feedback builder
+│   ├── safety/            # Prompt Injection, PII, content filter, tool guard, bias detection, guardrails pipeline
+│   ├── state.py           # AgentState (history, tool calls/results, retry metadata, intent/language)
+│   ├── errors/            # Error classification
+│   └── observability/     # Logging, metrics, tracing
 │
 ├── data/
+│   ├── processed/         # attractions.json, hotels.json, restaurants.json, events.json
+│   └── chroma/            # ChromaDB vector store
+│
 ├── prompts/
+│   ├── roles/             # local_guide, professional_cs, cultural_expert
+│   ├── styles/            # zh-TW, en, ja
+│   ├── formats/           # markdown_output, structured_text, json_output
+│   ├── system/            # safety.md
+│   └── formats/
+│
+├── frontend/              # React 18 + Vite + TypeScript (Chat, Agent Lab, About)
 ├── evaluation/
+│   └── datasets/          # smoke, regression, edge_cases, safety, multi_turn
+├── scripts/               # update_data.py, rebuild_vectorstore.py
 └── tests/
 ```
 
@@ -223,15 +243,12 @@ Function Calling
 Open-Meteo API
 Pydantic
 pytest
-```
-
-### In Progress / Planned
-```text
-LangGraph        # Harness workflow orchestration (src/harness/graph.py)
-structlog        # Structured logging (P3)
-prometheus-client # Metrics (P3)
-opentelemetry    # Distributed tracing (P3)
-LLM-as-a-Judge   # Quality evaluation (P1)
+LangGraph (Harness workflow orchestration)
+ChromaDB + sentence-transformers (Vector store for RAG)
+React 18 + Vite + TypeScript (Frontend)
+Tailwind CSS
+OSRM (Driving routes)
+OpenStreetMap / Leaflet (Maps)
 ```
 
 ### RAG (Implemented)
@@ -241,38 +258,52 @@ sentence-transformers # Multilingual embedding model
 search_knowledge   # Semantic search tool (hybrid retrieval)
 ```
 
----
+### Safety Guardrails (Implemented)
+```text
+Prompt Injection detection (regex + vector similarity + LLM-as-a-Judge)
+PII detection & redaction
+Content filter (toxic, hate speech, violence, etc.)
+Tool guard (argument validation)
+Bias detection
+Fail-closed policy on safety checker exceptions
+```
+
+### Multi-turn & Roles (Implemented)
+```text
+Conversation memory (cross-turn city/entity persistence)
+Three roles: local_guide / professional_cs / cultural_expert
+Semantic fuzzy search (keyword rules + vector fallback)
+```
+
 
 ## ✅ Current Implementation Status
 
-**Implemented (Baseline)**
-- Agent core with Function Calling (`weather`, `attractions`, `search_knowledge`)
+**Implemented (Production Ready)**
+- Agent core with Function Calling (7 tools: weather, attractions, hotels, restaurants, events, transport, knowledge)
 - Tool dispatch & structured results
 - AgentState (history, tool calls/results, retry metadata, intent/language)
 - Weather tool (Open-Meteo, geocoding, WMO mapping)
-- Attractions tool (6,176 records, 22 cities, 6 categories, provenance)
-- RAG / Vector search (ChromaDB + sentence-transformers, 6,312 attractions indexed)
-- Deterministic Evaluator v0.2 + evaluator tests
-- Intent classification & language detection
+- Attractions tool (6,312 records, 22 cities, 6 categories, provenance)
+- Hotels / Restaurants / Events tools (Taiwan Tourism Bureau open data)
+- Transport tool (OSRM driving routes, two-point only)
+- RAG / Vector search (ChromaDB + sentence-transformers, hybrid retrieval)
+- Deterministic Evaluator + evaluator tests
+- Intent classification & language detection (zh-TW / en / ja)
 - Safety guardrails (Prompt Injection, PII, content filter, tool guard, bias detection)
+- Multi-turn conversation memory (cross-turn entity persistence)
+- Three roles (local_guide / professional_cs / cultural_expert)
+- Semantic fuzzy search (keyword rules priority + vector fallback)
+- Capability boundary honest refusal (multi-day itinerary, multi-stop routes, real-time pricing, booking, budget)
 - Data update script (`scripts/update_data.py`)
 - Vector index rebuild (`scripts/rebuild_vectorstore.py`)
-- Test suite: **98 tests passing** (agent/weather/attractions/knowledge/rag/evaluator/safety/transport)
+- Test suite: **189 tests passing** (agent/weather/attractions/knowledge/rag/evaluator/safety/transport)
 
-**In Progress (per DEVELOPMENT_GUIDE)**
-- LangGraph harness (`src/harness/graph.py`) — safety routing, retry/feedback loop, human review, fallback
-- Modular prompt system (`src/harness/prompt_manager.py`, `prompts/roles/styles/formats/system`)
-- Error classification / Retry policy / Feedback builder
-- Safety pipeline expansion (input/output/tool guardrails)
-- Observability scaffolding (logging/metrics/tracing)
-
-**Planned (P0–P6)**
-- Full stateful retry closed-loop (P0)
-- Evaluator Registry + Dataset + LLM Judge CI integration (P1)
-- Standardized Tool API (`BaseTool`, `ToolRegistry`, LLM client abstraction) (P2)
-- Structured logging / Prometheus / OpenTelemetry (P3)
-- Full guardrails & safety audit (P5)
-- Docker/Compose/K8s, health/readiness, secrets/config (P6)
+**In Progress / Planned**
+- Modular prompt system (roles/styles/formats/system)
+- LLM-as-a-Judge CI integration
+- Structured logging / Prometheus / OpenTelemetry
+- Full guardrails & safety audit
+- Docker/Compose/K8s, health/readiness, secrets/config
 
 傳統 Prompt Engineering：
 
