@@ -8,6 +8,9 @@ export type SSEEventType =
   | "tool_start"
   | "tool_end"
   | "evaluation"
+  | "node_started"
+  | "node_completed"
+  | "retry_decision"
   | "final"
   | "error";
 
@@ -22,6 +25,9 @@ export interface UseChatStreamOptions {
   onToolStart?: (toolName: string) => void;
   onToolEnd?: (toolName: string, result: any) => void;
   onEvaluation?: (status: string) => void;
+  onNodeStart?: (node: string, attempt?: number) => void;
+  onNodeComplete?: (node: string, attempt?: number) => void;
+  onRetryDecision?: (decision: string, attempt?: number, node?: string) => void;
   onFinal?: (answer: string, conversationId: string, structuredData?: any, status?: string) => void;
   onError?: (error: string) => void;
   onSafetyBlock?: (violations: any[]) => void;
@@ -167,6 +173,15 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
               break;
             case "evaluation":
               options.onEvaluation?.(event.data.status);
+              break;
+            case "node_started":
+              options.onNodeStart?.(event.data.node, event.data.attempt);
+              break;
+            case "node_completed":
+              options.onNodeComplete?.(event.data.node, event.data.attempt);
+              break;
+            case "retry_decision":
+              options.onRetryDecision?.(event.data.decision, event.data.attempt, event.data.node);
               break;
             case "run_completed":
               break;

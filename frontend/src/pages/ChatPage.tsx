@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { MapPin, Sun, Route, Loader2, X, MessageCircle, AlertCircle } from "lucide-react";
+import { MapPin, Sun, Route, Loader2, X, MessageCircle, AlertCircle, Activity } from "lucide-react";
 import { Attraction, ChatMessage } from "@/types";
 import { useChatStream } from "@/hooks/useChatStream";
 import { useUIStore } from "@/stores";
@@ -42,12 +42,49 @@ export default function ChatPage() {
   const [notice, setNotice] = useState<{ kind: "fallback" | "empty"; message: string } | null>(null);
   const [selectedAttraction, setSelectedAttraction] = useState<Attraction | null>(null);
 
+  // 執行流程圖狀態
+  const [executionPath, setExecutionPath] = useState<string[]>([]);
+  const [nodeStatus, setNodeStatus] = useState<Map<string, { status: "pending" | "completed" | "failed"; attempt: number }>>(new Map());
+  const [currentNode, setCurrentNode] = useState<string | null>(null);
+
   const { send: sendStream, abort, isStreaming } = useChatStream({
     onStatus: (stage) => setAgentStage(stage),
+    onNodeStart: (node, attempt) => {
+      setCurrentNode(node);
+      setNodeStatus((prev) => {
+        const next = new Map(prev);
+        next.set(node, { status: "pending", attempt: attempt || 0 });
+        return next;
+      });
+      setExecutionPath((prev) => (prev.includes(node) ? prev : [...prev, node]));
+    },
+    onNodeComplete: (node, attempt) => {
+      setNodeStatus((prev) => {
+        const next = new Map(prev);
+        const cur = next.get(node);
+        next.set(node, { status: "completed", attempt: attempt || (cur?.attempt || 0) });
+        return next;
+      });
+      setCurrentNode(null);
+    },
+    onRetryDecision: (decision, attempt, node) => {
+      if (decision === "retry") {
+        setNodeStatus((prev) => {
+          const next = new Map(prev);
+          next.set(node || currentNode || "", { status: "pending", attempt: attempt || 0 });
+          return next;
+        });
+        setCurrentNode(node || null);
+      }
+    },
     onFinal: (answer, convId, structuredData, status) => {
       setConversationId(convId);
       setAgentStage(null);
       setNotice(null);
+      // 重置流程圖，準備下一次查詢
+      setExecutionPath([]);
+      setNodeStatus(new Map());
+      setCurrentNode(null);
       // 提取結構化資料到右側欄
       if (structuredData?.weather) setInfo((prev) => ({ ...prev, weather: structuredData.weather }));
       if (structuredData?.transport) setInfo((prev) => ({ ...prev, transport: structuredData.transport }));
@@ -246,6 +283,45 @@ export default function ChatPage() {
             <Loader2 className="w-4 h-4 animate-spin" />
             <span>AI 正在{agentStage}</span>
           </div>
+        </div>
+      )}
+      {executionPath.length > 0 && (
+        <div className="px-4 sm:px-6 lg:px-8 pt-2">
+          <div className="flex items-center gap-2 mb-2 text-xs font-medium text-[#6B7280]">
+            <Activity className="w-3 h-3" />
+            <span>執行流程</span>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2">
+            {executionPath.map((node, i) => {
+              const status = nodeStatus.get(node)?.status || "pending";
+              const isCurrent = currentNode === node && status === "pending";
+              const isLast = i === executionPath.length - 1;
+              return (
+                <div key={node} className="flex items-center">
+                  <div className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                    status === "completed"
+                      ? "bg-[#DCFCE7] border-[#86EFAC] text-[#166534]"
+                      : isCurrent
+                      ? "bg-[#DBEAFE] border-[#3B82F6] text-[#1E40AF] animate-pulse"
+                      : "bg-[#E9F0E9] border-[#DCE3DD] text-[#27332F]"
+                  }`}
+                  >
+                    {node}
+                  </div>
+                  {!isLast && (
+                    <div className={`w-2 h-2 ${
+                      status === "completed" ? "bg-[#166534]" : isCurrent ? "bg-[#3B82F6]" : "bg-[#DCE3DD]"
+                    } rounded-full mx-1`} />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {currentNode && (
+            <div className="mt-1 text-xs text-[#6B7280]">
+              目前節點：{currentNode}
+            </div>
+          )}
         </div>
       )}
       <div className="flex-1 flex overflow-hidden">

@@ -121,6 +121,7 @@ class ChatService:
                 "tool_results": tool_results,
                 "retry_count": retry_count,
                 "duration_ms": duration_ms,
+                "execution_path": result.get("execution_path", []),
             },
         )
 
@@ -243,7 +244,47 @@ class ChatService:
             fallback_fn=_fallback_build_answer,
         )
 
-        final_state = harness_runner.run(query, thread_id=run_id)
+        final_state = None
+        prev_node: Optional[str] = None
+        node_attempts: dict[str, int] = {}
+        final_execution_path: list[str] = []
+
+        for step in harness_runner.run_streaming(query, thread_id=run_id):
+            current_node = step.get("current_node")
+            agent_state = step.get("agent_state")
+            if agent_state is not None:
+                final_state = agent_state
+            execution_path = step.get("execution_path", [])
+            if execution_path:
+                final_execution_path = execution_path
+            retry_decision = step.get("retry_decision")
+
+            # 節點切換時 emit 節點生命週期事件，讓前端可即時繪製執行流程
+            if current_node and current_node != prev_node:
+                # 跳過 LangGraph 初始節點 "start"，不對前端曝光
+                if current_node == "start":
+                    prev_node = current_node
+                    continue
+                if prev_node and prev_node != "start":
+                    _emit("node_completed", node=prev_node, attempt=node_attempts.get(prev_node, 0))
+                if current_node != "finalize":
+                    attempt = getattr(agent_state, "attempt", 0) if agent_state else 0
+                    node_attempts[current_node] = attempt
+                    _emit("node_started", node=current_node, attempt=attempt)
+                prev_node = current_node
+
+            # 重試決策事件（retry / stop / fallback）
+            if retry_decision is not None:
+                decision_val = retry_decision.value if hasattr(retry_decision, "value") else str(retry_decision)
+                attempt = getattr(agent_state, "attempt", 0) if agent_state else 0
+                _emit("retry_decision", decision=decision_val, attempt=attempt, node=current_node)
+
+        # 最後一個節點 (finalize) 完成
+        if prev_node:
+            _emit("node_completed", node=prev_node, attempt=node_attempts.get(prev_node, 0))
+
+        if final_state is None:
+            raise RuntimeError("Harness streaming produced no final state")
 
         status = getattr(final_state, "status", "passed")
         answer = final_state.answer or ""
@@ -283,6 +324,7 @@ class ChatService:
             "tool_calls": tool_calls,
             "tool_results": tool_results,
             "evaluation": evaluation_raw,
+            "execution_path": final_execution_path,
             "structured_data": _json_safe(structured),
         }
 

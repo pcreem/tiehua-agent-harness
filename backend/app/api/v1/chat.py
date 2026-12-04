@@ -69,6 +69,12 @@ async def chat_stream(req: ChatRequest, db=Depends(get_db)):
                     yield f"event: tool_end\ndata: {json.dumps({'name': payload.get('name'), 'result': payload.get('result')}, ensure_ascii=False)}\n\n"
                 elif event_type == "evaluation":
                     yield f"event: evaluation\ndata: {json.dumps({'status': payload.get('status', 'passed')}, ensure_ascii=False)}\n\n"
+                elif event_type == "node_started":
+                    yield f"event: node_started\ndata: {json.dumps({'node': payload.get('node'), 'attempt': payload.get('attempt', 0)}, ensure_ascii=False)}\n\n"
+                elif event_type == "node_completed":
+                    yield f"event: node_completed\ndata: {json.dumps({'node': payload.get('node'), 'attempt': payload.get('attempt', 0)}, ensure_ascii=False)}\n\n"
+                elif event_type == "retry_decision":
+                    yield f"event: retry_decision\ndata: {json.dumps({'decision': payload.get('decision'), 'attempt': payload.get('attempt', 0), 'node': payload.get('node')}, ensure_ascii=False)}\n\n"
 
             # Drain any remaining events queued after the task finished
             while True:
@@ -90,11 +96,17 @@ async def chat_stream(req: ChatRequest, db=Depends(get_db)):
                     yield f"event: tool_end\ndata: {json.dumps({'name': payload.get('name'), 'result': payload.get('result')}, ensure_ascii=False)}\n\n"
                 elif event_type == "evaluation":
                     yield f"event: evaluation\ndata: {json.dumps({'status': payload.get('status', 'passed')}, ensure_ascii=False)}\n\n"
+                elif event_type == "node_started":
+                    yield f"event: node_started\ndata: {json.dumps({'node': payload.get('node'), 'attempt': payload.get('attempt', 0)}, ensure_ascii=False)}\n\n"
+                elif event_type == "node_completed":
+                    yield f"event: node_completed\ndata: {json.dumps({'node': payload.get('node'), 'attempt': payload.get('attempt', 0)}, ensure_ascii=False)}\n\n"
+                elif event_type == "retry_decision":
+                    yield f"event: retry_decision\ndata: {json.dumps({'decision': payload.get('decision'), 'attempt': payload.get('attempt', 0), 'node': payload.get('node')}, ensure_ascii=False)}\n\n"
 
             result = await run_task
             run_id = result.run_id
             exec_ = result.execution or {}
-            yield f"event: final\ndata: {json.dumps({'answer': result.answer, 'conversation_id': result.conversation_id, 'run_id': run_id, 'status': result.status, 'structured_data': result.structured_data or {}, 'tool_calls': exec_.get('tool_calls', []), 'tool_results': exec_.get('tool_results', [])}, ensure_ascii=False)}\n\n"
+            yield f"event: final\ndata: {json.dumps({'answer': result.answer, 'conversation_id': result.conversation_id, 'run_id': run_id, 'status': result.status, 'structured_data': result.structured_data or {}, 'tool_calls': exec_.get('tool_calls', []), 'tool_results': exec_.get('tool_results', []), 'execution_path': exec_.get('execution_path', [])}, ensure_ascii=False)}\n\n"
             yield f"event: run_completed\ndata: {json.dumps({'status': result.status, 'run_id': run_id}, ensure_ascii=False)}\n\n"
         except Exception as exc:  # noqa: BLE001
             yield f"event: error\ndata: {json.dumps({'message': str(exc)}, ensure_ascii=False)}\n\n"
