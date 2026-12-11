@@ -72,11 +72,11 @@ SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢台灣�
 - 詢問景點 → 呼叫 search_attractions(city, category)
 - 詢問住宿/飯店/民宿 → 呼叫 search_hotels(city, min_price, max_price, min_star)
 - 詢問餐廳/美食 → 呼叫 search_restaurants(city, category, min_price, max_price)
-- 詢問活動/節慶 → 呼叫 search_events(city, category, start_date, end_date)
 - 詢問未來天氣 → 呼叫 get_weather(city, forecast_days=3)，取得未來 3 天預報；若詢問更遠（如「下週」）可用 forecast_days=7
 - 詢問開車路線（兩地）→ 呼叫 get_transport_info(origin, destination, mode)
 - 語意模糊查詢（如「下雨天適合去哪」）→ 可呼叫 search_knowledge(query)，但優先使用上述工具
 - 同一個問題最多呼叫 2 個工具，不要重複或過度搜尋
+- 多意圖查詢（如同時查詢天氣與景點）：每個意圖呼叫對應必要工具，總數可超過 2，但避免重複呼叫同一工具
 - 拿到工具結果後，立刻生成回答，不要再呼叫工具
 - 若查詢結果為空，誠實告知「沒有找到符合條件的資料」，不要編造替代內容
 
@@ -195,7 +195,7 @@ class AgentCore:
         api_key: Optional[str] = None,
         model: str = "kilo-auto/free",
         base_url: str = "https://ai-gateway.kilo.ai/api/v1",
-        max_tool_calls: int = 2,
+        max_tool_calls: int = 4,
         temperature: float = 0.3,
         max_tokens: int = 2048,
         llm_client=None,
@@ -217,7 +217,7 @@ class AgentCore:
                 model=model,
                 api_key=self.api_key,
                 base_url=base_url,
-                timeout=30.0,
+                timeout=20.0,
                 max_retries=0,
                 temperature=temperature,
                 max_tokens=max_tokens,
@@ -543,6 +543,13 @@ class AgentCore:
                         args["category"] = inferred
 
                 if name == "search_attractions" and "city" in args:
+                    geo = geo_extractor.extract(state.query)
+                    if geo and geo.district:
+                        args["district"] = geo.district
+                    elif geo and geo.city:
+                        args["city"] = geo.city
+
+                if name == "search_restaurants" and "city" in args:
                     geo = geo_extractor.extract(state.query)
                     if geo and geo.district:
                         args["district"] = geo.district
@@ -910,14 +917,52 @@ class AgentCore:
             if kd and kd.get("success"):
                 results = kd.get("results", [])
                 if results:
-                    items = []
-                    for i, r in enumerate(results[:3], 1):
-                        text = (r.get("text") or "").strip()
-                        meta = r.get("metadata", {}) or {}
-                        name = meta.get("name") or r.get("document_name") or lb["unknown"]
-                        if text:
-                            items.append(f"{i}. {name}: {text[:80]}")
-                    context_parts.append(lb["knowledge_header"] + "\n" + "\n".join(items))
+                    # 若用戶詢問特定景點（如「外星人博物館」），但 RAG 結果
+                    # 中都不包含該關鍵字，誠實說沒有找到，而非列出無關結果
+                    attraction_keyword = self._extract_attraction_keyword_from_query(
+                        state.query or ""
+                    )
+                    if attraction_keyword:
+                        matched = any(
+                            attraction_keyword
+                            in (r.get("text") or "")
+                            or attraction_keyword
+                            in (r.get("metadata", {}) or {}).get("name", "")
+                            or attraction_keyword
+                            in (r.get("document_name") or "")
+                            for r in results
+                        )
+                        if not matched:
+                            context_parts.append(
+                                lb.get(
+                                    "knowledge_none",
+                                    f"未找到與「{attraction_keyword}」相關的資訊。",
+                                )
+                            )
+                        else:
+                            items = []
+                            for i, r in enumerate(results[:3], 1):
+                                text = (r.get("text") or "").strip()
+                                text = self.language_manager.translate_rag_text(text, language)
+                                meta = r.get("metadata", {}) or {}
+                                name = self._translate_value(
+                                    meta.get("name") or r.get("document_name") or lb["unknown"], language
+                                )
+                                if text:
+                                    items.append(f"{i}. {name}: {text[:80]}")
+                            context_parts.append(lb["knowledge_header"] + "\n" + "\n".join(items))
+                    else:
+                        items = []
+                        for i, r in enumerate(results[:3], 1):
+                            text = (r.get("text") or "").strip()
+                            text = self.language_manager.translate_rag_text(text, language)
+                            meta = r.get("metadata", {}) or {}
+                            name = self._translate_value(
+                                meta.get("name") or r.get("document_name") or lb["unknown"], language
+                            )
+                            if text:
+                                items.append(f"{i}. {name}: {text[:80]}")
+                        context_parts.append(lb["knowledge_header"] + "\n" + "\n".join(items))
 
         # Hotel context
         if state.has_called_tool("search_hotels"):
@@ -993,28 +1038,6 @@ class AgentCore:
                     context_parts.append(lb["restaurants_header"] + "\n" + "\n".join(items))
                 else:
                     context_parts.append(lb["restaurants_none"])
-
-        # Event context
-        if state.has_called_tool("search_events"):
-            ed = state.get_latest_tool_result("search_events")
-            if ed and ed.get("success"):
-                results = ed.get("results", [])
-                city = ed.get("city", "")
-                if results:
-                    items = []
-                    for r in results[:5]:
-                        name = self._translate_value(r.get("title", lb["unknown"]), language)
-                        loc = r.get("location") or ""
-                        start = r.get("start_date") or ""
-                        item_parts = [name]
-                        if loc:
-                            item_parts.append(f"({loc})")
-                        if start:
-                            item_parts.append(start)
-                        items.append(" ".join(item_parts))
-                    context_parts.append(lb["events_header"] + "；".join(items))
-                else:
-                    context_parts.append(lb["events_none"])
 
         if not context_parts:
             return self._no_info_message(language)
@@ -1302,7 +1325,9 @@ class AgentCore:
         ]
         best_match: Optional[str] = None
         for suffix in suffixes:
-            pattern = f"[^\\s，。！？、]+{re.escape(suffix)}"
+            # 限制 suffix 前面最多 4 個非標點字符，避免匹配整個句子
+            # 例如 "台北有沒有外星人博物館" 應只提取 "外星人博物館"
+            pattern = f"[^\\s，。！？、]{{1,4}}{re.escape(suffix)}"
             matches = re.findall(pattern, query)
             if matches:
                 candidate = max(matches, key=len)
