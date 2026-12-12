@@ -429,19 +429,24 @@ class AgentCore:
         dispatcher_results = self.tool_dispatcher.dispatch(decision, state)
         state.metadata["last_dispatcher_results"] = dispatcher_results
 
-        if dispatcher_results:
+        any_success = any(r.success for r in dispatcher_results)
+        any_error = any(not r.success for r in dispatcher_results)
+
+        # If at least one tool succeeded, synthesize and return immediately.
+        if dispatcher_results and any_success:
             state.answer = self._synthesize_answer(state)
             state.add_message("assistant", state.answer)
-            # Determine status based on tool results
-            any_success = any(r.success for r in dispatcher_results)
-            any_error = any(not r.success for r in dispatcher_results)
-            if any_success and any_error:
+            if any_error:
                 state.set_status("partial_success")
-            elif any_success:
-                state.set_status("success")
             else:
-                state.set_status("failed")
+                state.set_status("success")
             return state
+
+        # If all dispatched tools failed (or no tools were dispatched),
+        # do NOT early-return: fall through to RAG fallback and then the
+        # LLM tool-calling loop so complex/multi-intent queries can recover.
+        if dispatcher_results and not any_success:
+            state.metadata["dispatcher_all_failed"] = True
 
         # ---- 5. Vector search fallback -------------------------------------
         if self._try_vector_search_fallback(state):
@@ -608,12 +613,24 @@ class AgentCore:
         # Determine final status
         if state.metadata.get("safety_blocked"):
             state.set_status("blocked")
-        elif self.tool_dispatcher.has_errors() or self.error_handler.has_errors():
-            last_dispatcher = state.metadata.get("last_dispatcher_results", [])
-            any_success = any(r.success for r in last_dispatcher)
-            state.set_status("partial_success" if any_success else "failed")
+        elif state.answer and len(state.answer.strip()) >= 4:
+            # 有實質回答（來自規則分派、RAG 或 LLM），以成功為基準；
+            # 若 dispatcher 曾有錯誤但仍有成功工具，標記為 partial_success。
+            dispatcher_results = state.metadata.get("last_dispatcher_results", [])
+            any_dispatcher_success = any(r.success for r in dispatcher_results)
+            any_dispatcher_error = any(not r.success for r in dispatcher_results)
+            if any_dispatcher_error and any_dispatcher_success:
+                state.set_status("partial_success")
+            else:
+                state.set_status("success")
         else:
-            state.set_status("success" if state.answer else "failed")
+            # 無實質回答，依 dispatcher / error handler 判定
+            if self.tool_dispatcher.has_errors() or self.error_handler.has_errors():
+                last_dispatcher = state.metadata.get("last_dispatcher_results", [])
+                any_success = any(r.success for r in last_dispatcher)
+                state.set_status("partial_success" if any_success else "failed")
+            else:
+                state.set_status("failed")
 
         return state
 

@@ -556,7 +556,22 @@ class TransportHandler(ToolHandler):
         return "get_transport_info"
 
     def handles(self, decision: RouteDecision, state: AgentState) -> bool:
-        return IntentType.TRANSPORT in decision.intents and not state.has_called_tool("get_transport_info")
+        if IntentType.TRANSPORT not in decision.intents:
+            return False
+        if state.has_called_tool("get_transport_info"):
+            return False
+        # Transport queries must contain explicit route/distance/time keywords,
+        # otherwise a casual "到" in a sentence (e.g. "遇到下雨") would be
+        # misread as an origin/destination separator.
+        q = (state.query or "").lower()
+        transport_keywords = [
+            "交通", "路線", "開車", "走路", "騎車", "多久", "多遠", "怎麼去",
+            "車程", "路程", "從", "到", "往", "ab", "drive", "driving",
+            "route", "transport",
+        ]
+        if not any(k in q for k in transport_keywords):
+            return False
+        return True
 
     def handle(self, decision: RouteDecision, state: AgentState,
                policy: ToolPolicy, error_handler: ErrorHandler,
@@ -712,11 +727,11 @@ class ToolDispatcher:
     """Orchestrates tool handlers with a unified call quota."""
 
     HANDLER_ORDER = [
-        TransportHandler,
         WeatherHandler,
         HotelHandler,
         RestaurantHandler,
         AttractionHandler,
+        TransportHandler,
     ]
 
     def __init__(self, max_tool_calls: int = 2, execute_fn: Optional[ExecuteFn] = None):
