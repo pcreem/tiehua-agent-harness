@@ -470,11 +470,12 @@ class DeterministicEvaluator:
         if total_executions == 0:
             criteria.append(CriterionResult(
                 criterion=EvaluationCriterion.TOOL_SUCCESS,
-                passed=True,
-                score=1.0,
-                message="",
-                status="not_applicable",
+                passed=False,
+                score=0.0,
+                message="無工具執行成功",
+                status="fail",
             ))
+            feedback.append("工具執行失敗：無工具成功執行")
         else:
             successful_executions = [
                 e for e in all_executions
@@ -508,11 +509,12 @@ class DeterministicEvaluator:
         if total_executions == 0:
             criteria.append(CriterionResult(
                 criterion=EvaluationCriterion.PARAMETER_ACCURACY,
-                passed=True,
-                score=1.0,
-                message="",
-                status="not_applicable",
+                passed=False,
+                score=0.0,
+                message="無工具執行，無法驗證參數準確性",
+                status="fail",
             ))
+            feedback.append("參數準確性失敗：無工具執行成功")
         else:
             accurate_count = 0
             inaccurate_tools: List[str] = []
