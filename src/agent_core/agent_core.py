@@ -219,7 +219,7 @@ class AgentCore:
                 model=model,
                 api_key=self.api_key,
                 base_url=base_url,
-                timeout=60.0,
+                timeout=25.0,
                 max_retries=0,
                 temperature=temperature,
                 max_tokens=max_tokens,
@@ -1156,9 +1156,9 @@ class AgentCore:
         ]
         sys_prompt = "\n".join(sys_prompt_lines)
 
-        # LLM 最終答案合成（支援重試，最多 3 次）
+        # LLM 最終答案合成（支援重試，最多 2 次，快速回退）
         llm_error = None
-        for attempt in range(3):
+        for attempt in range(2):
             try:
                 response = self.llm_client.complete(
                     messages=[
@@ -1166,16 +1166,20 @@ class AgentCore:
                         LLMMessage.user(user_query),
                     ],
                     temperature=0.5,
-                    max_tokens=1500,
+                    max_tokens=2500,
                 )
                 content = response.content or ""
+                if response.raw:
+                    raw_msg = response.raw.choices[0].message
+                    if hasattr(raw_msg, 'content') and raw_msg.content:
+                        content = raw_msg.content
                 if content.strip():
                     return content.strip()
             except Exception as exc:
                 llm_error = exc
                 # 短暫等待後重試
                 import time as _time
-                _time.sleep(1.0 * (attempt + 1))
+                _time.sleep(0.5 * (attempt + 1))
                 continue
 
         # LLM 全部失敗，回退到規則式摘要
