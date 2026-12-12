@@ -351,6 +351,20 @@ class AgentCore:
             return True
         return False
 
+    def _is_semantic_query(self, query: str) -> bool:
+        """偵測語意模糊查詢（室內/雨天/文化/情侶等），適合走 RAG 補充。"""
+        q = query.lower()
+        semantic_indicators = [
+            "室內", "室内", "indoor", "戶外", "户外", "outdoor",
+            "下雨", "雨天", "雨", "rain", "rainy",
+            "適合", "suitable", "推薦", "recommend",
+            "文化", "culture", "歷史", "history",
+            "親子", "family", "兒童", "kids",
+            "情侶", "couple", "約會", "date",
+            "兩三個", "兩到三", "幾個小時",
+        ]
+        return any(k in q for k in semantic_indicators)
+
     # ------------------------------------------------------------------
     # Public entry points
     # ------------------------------------------------------------------
@@ -425,37 +439,32 @@ class AgentCore:
             state.set_status("out_of_scope")
             return state
 
-        # ---- 4. Rule-based tool dispatch -----------------------------------
+        # ---- 4. Rule-based tool dispatch (執行所有適用 handler，不早回) ----
         dispatcher_results = self.tool_dispatcher.dispatch(decision, state)
         state.metadata["last_dispatcher_results"] = dispatcher_results
 
-        any_success = any(r.success for r in dispatcher_results)
-        any_error = any(not r.success for r in dispatcher_results)
+        # 檢查哪些意圖尚未被滿足（對應的工具未成功執行）
+        intents = state.metadata.get("intent_classification", {}).get("intents", [])
+        unsatisfied_intents: List[str] = []
+        for intent in intents:
+            tools = self._acceptable_tools(intent)
+            intent_tool_success = any(
+                r.tool_name in tools and r.success for r in dispatcher_results
+            )
+            if not intent_tool_success:
+                unsatisfied_intents.append(intent)
 
-        # If at least one tool succeeded, synthesize and return immediately.
-        if dispatcher_results and any_success:
-            state.answer = self._synthesize_answer(state)
-            state.add_message("assistant", state.answer)
-            if any_error:
-                state.set_status("partial_success")
-            else:
-                state.set_status("success")
-            return state
+        # ---- 5. Vector search fallback（對未滿足的語意模糊意圖） ----
+        # 語意模糊查詢（室內/雨天/文化/情侶等）優先透過 RAG 補充
+        semantic_query = self._is_semantic_query(state.query or "")
+        if unsatisfied_intents or semantic_query or not any(
+            r.success for r in dispatcher_results
+        ):
+            if self._try_vector_search_fallback(state):
+                # RAG 已補充結果，標記為已處理
+                state.metadata["rag_supplemented"] = True
 
-        # If all dispatched tools failed (or no tools were dispatched),
-        # do NOT early-return: fall through to RAG fallback and then the
-        # LLM tool-calling loop so complex/multi-intent queries can recover.
-        if dispatcher_results and not any_success:
-            state.metadata["dispatcher_all_failed"] = True
-
-        # ---- 5. Vector search fallback -------------------------------------
-        if self._try_vector_search_fallback(state):
-            state.answer = self._synthesize_answer(state)
-            state.add_message("assistant", state.answer)
-            state.set_status("success")
-            return state
-
-        # ---- 6. LLM tool-calling loop --------------------------------------
+        # ---- 6. LLM tool-calling loop（最後保底，讓 LLM 決策剩餘工具） ----
         tool_call_count = 0
         print(f"DEBUG TOOL LOOP: starting LLM loop, max_tool_calls={self.max_tool_calls}")
         while tool_call_count < self.max_tool_calls:
