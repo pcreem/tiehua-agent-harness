@@ -560,14 +560,14 @@ class TransportHandler(ToolHandler):
             return False
         if state.has_called_tool("get_transport_info"):
             return False
-        # Transport queries must contain explicit route/distance/time keywords,
-        # otherwise a casual "到" in a sentence (e.g. "遇到下雨") would be
-        # misread as an origin/destination separator.
+        # Transport queries must contain explicit route/distance/time keywords.
+        # Single-character separators like "到" are NOT used here because they
+        # appear in casual sentences (e.g. "遇到下雨") and would cause false
+        # positives. Only explicit transport-related terms are matched.
         q = (state.query or "").lower()
         transport_keywords = [
             "交通", "路線", "開車", "走路", "騎車", "多久", "多遠", "怎麼去",
-            "車程", "路程", "從", "到", "往", "ab", "drive", "driving",
-            "route", "transport",
+            "車程", "路程", "從", "ab", "drive", "driving", "route", "transport",
         ]
         if not any(k in q for k in transport_keywords):
             return False

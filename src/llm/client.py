@@ -128,7 +128,7 @@ def create_llm_client(
     model: str = None,
     api_key: str = None,
     base_url: str = None,
-    timeout: float = 5.0,
+    timeout: float = 30.0,
     max_retries: int = 0,
     temperature: float = 0.3,
     max_tokens: int = 1024,
