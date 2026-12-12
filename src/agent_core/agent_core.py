@@ -365,6 +365,18 @@ class AgentCore:
         ]
         return any(k in q for k in semantic_indicators)
 
+    INTENT_TOOLS: Dict[str, List[str]] = {
+        "weather": ["get_weather"],
+        "restaurant": ["search_restaurants"],
+        "hotel": ["search_hotels"],
+        "attraction": ["search_attractions"],
+        "transport": ["get_transport_info"],
+        "knowledge": ["search_knowledge"],
+    }
+
+    def _acceptable_tools(self, intent: str) -> List[str]:
+        return list(self.INTENT_TOOLS.get(intent, []))
+
     # ------------------------------------------------------------------
     # Public entry points
     # ------------------------------------------------------------------
@@ -732,6 +744,12 @@ class AgentCore:
         try:
             ctx = resolver.resolve(query)
             city = ctx.city if ctx else None
+            # 標準化城市名稱（向量資料庫使用「臺南市」等完整名稱）
+            if city:
+                from src.tools.attractions import CITY_NAME_MAP
+                city_std = CITY_NAME_MAP.get(city, city)
+                if city_std != city:
+                    city = city_std
             language = state.language or "zh-TW"
 
             result = self._execute_tool_fn("search_knowledge", {
@@ -749,6 +767,7 @@ class AgentCore:
             if res_dict and res_dict.get("success"):
                 results = res_dict.get("results", [])
                 if results:
+                    state.metadata["rag_supplemented"] = True
                     return True
         except Exception as exc:
             logger.warning("vector_search_fallback_failed", extra={"query": query, "error": str(exc)})
