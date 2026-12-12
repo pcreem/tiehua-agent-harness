@@ -77,6 +77,7 @@ class KiloClient(LLMClient):
                     "messages": openai_messages,
                     "temperature": temperature,
                     "max_tokens": max_tokens or self.config.max_tokens,
+                    "timeout": self.config.timeout,
                 }
                 if openai_tools:
                     kwargs["tools"] = openai_tools

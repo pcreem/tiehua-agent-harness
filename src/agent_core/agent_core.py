@@ -219,7 +219,7 @@ class AgentCore:
                 model=model,
                 api_key=self.api_key,
                 base_url=base_url,
-                timeout=20.0,
+                timeout=60.0,
                 max_retries=0,
                 temperature=temperature,
                 max_tokens=max_tokens,
@@ -1129,39 +1129,58 @@ class AgentCore:
             "",
             f"角色語氣：{role_tone}",
             "",
-            "根據以下參考資訊與用戶提問，生成回覆：",
+            "你是一位專業的觀光 AI 代理人，擅長根據使用者的需求推薦適合的景點與活動。",
+            "",
+            "根據以下參考資訊與用戶提問，生成一份溫暖、實用、有條理的旅遊建議回覆：",
             "",
             "參考資訊：",
             context_text,
             "",
             "用戶提問：" + user_query,
             "",
+            "回覆結構（請依此順序撰寫）：",
+            f"1. 開頭：以 {language_name} 友善問候，簡要回應使用者的需求（例如：詢問天氣、室內景點、文化特色等）。",
+            f"2. 天氣摘要：若有天氣資訊，先以一句話簡要說明當地天氣與降雨機率，並指出是否適合室內活動。",
+            f"3. 景點推薦：列出參考資訊中的景點，每個景點包含名稱、地點、類別、簡要說明、推薦理由（例如：適合情侶、可待 2-3 小時、有文化特色、室內場所等）。",
+            f"4. 建議行程：根據使用者需求（例如「雨天」、「情侶」、「兩三個小時」），給出簡短的參觀建議或搭配建議。",
+            f"5. 結尾：誠懇邀請使用者補充偏好（例如喜歡藝術、歷史、建築等），以便進一步推薦。",
+            "",
             "回覆要求：",
             f"1. 全文使用 {language_name} 回覆。",
             "2. 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.）。",
-            f"3. 若有天氣資訊，先簡要回應天氣/現況。",
-            f"4. 直接列出參考資訊中的景點、住宿、餐飲或活動名稱與簡要說明，不要編造額外細節。",
-            f"5. 語氣需符合所選角色（在地導遊親切口語 / 專業客服結構化正式 / 文化專家具文化解說深度）。",
-            f"6. 所有景點、天氣、資訊必須來自參考資訊，禁止編造工具未回傳的內容。",
-            f"7. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。",
-            f"8. 不要規劃多日行程、不要規劃景點順序、不要編造交通路線，只呈現工具回傳的單一查詢結果。",
+            f"3. 語氣需符合所選角色（在地導遊親切口語 / 專業客服結構化正式 / 文化專家具文化解說深度）。",
+            f"4. 所有景點、天氣、資訊必須來自參考資訊，禁止編造工具未回傳的內容。",
+            f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。",
+            f"6. 不要規劃多日行程、不要規劃景點順序、不要編造交通路線，只呈現工具回傳的單一查詢結果。",
+            f"7. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀。",
         ]
         sys_prompt = "\n".join(sys_prompt_lines)
 
-        try:
-            response = self.llm_client.complete(
-                messages=[
-                    LLMMessage.system(sys_prompt),
-                    LLMMessage.user(user_query),
-                ],
-                temperature=0.5,
-                max_tokens=1500,
-            )
-            content = response.content or ""
-            if content.strip():
-                return content.strip()
-        except Exception:
-            pass
+        # LLM 最終答案合成（支援重試，最多 3 次）
+        llm_error = None
+        for attempt in range(3):
+            try:
+                response = self.llm_client.complete(
+                    messages=[
+                        LLMMessage.system(sys_prompt),
+                        LLMMessage.user(user_query),
+                    ],
+                    temperature=0.5,
+                    max_tokens=1500,
+                )
+                content = response.content or ""
+                if content.strip():
+                    return content.strip()
+            except Exception as exc:
+                llm_error = exc
+                # 短暫等待後重試
+                import time as _time
+                _time.sleep(1.0 * (attempt + 1))
+                continue
+
+        # LLM 全部失敗，回退到規則式摘要
+        if llm_error:
+            logger.warning("LLM synthesis failed after 3 retries, using rule-based fallback", error=str(llm_error))
 
         # Fallback to raw data summary
         header_lines = [
