@@ -8,18 +8,23 @@ LLM 負責推理，Tools 負責動作，Evaluator 負責驗證，Harness 負責�
 
 ## 🏗️ 核心架構
 
-LangGraph 狀態圖編排：
+LangGraph 狀態圖編排，兩層架構：
 
 ```
-語言檢測 → 意圖分類 → 輸入安全檢查 → Agent 執行 → 輸出安全檢查 → 評估 → 錯誤分類 → 回饋建構 → 重試決策
-                                                              ↓retry        ↓stop/fallback
-                                                        回到 Agent 執行      終端
+語言檢測 → 意圖分類 → 輸入安全檢查 (Harness 唯一入口) → Agent 執行 → 輸出安全檢查 → 評估 → 錯誤分類 → 回饋建構 → 重試決策
+                                                               ↓retry        ↓stop/fallback
+                                                         回到 Agent 執行      終端
+```
+
+**Agent 執行內部流程：**
+```
+意圖路由 → 規則式工具分派 → 向量搜尋回退 (語意模糊查詢補充 RAG) → LLM 工具呼叫迴圈 → 答案合成 (語言強制一致) → 最終狀態判定
 ```
 
 **三大設計原則：**
-- **可控制**：`AgentState` 管理對話歷史、工具呼叫與重試中繼資料；`max_retries` 避免無限循環；每次 `run()` 用新 `thread_id`，執行互相隔離。
-- **可驗證**：Deterministic Evaluator + LLM-as-a-Judge；輸出必須基於工具回傳資料，禁止編造；硬約束優先於 LLM Judge。
-- **可恢復**：失敗 → 錯誤分類 → 結構化回饋 → 重試，而非重新開始；支援 `fallback` 降級處理。
+- **可控制**：`AgentState` 管理對話歷史、工具呼叫與重試中繼資料；`max_retries` 避免無限循環；每次 `run()` 用新 `thread_id`，執行互相隔離。安全檢查由 Harness 層統一負責，Agent Core 透過 `enable_safety` 開關避免重複。
+- **可驗證**：Deterministic Evaluator + LLM-as-a-Judge；輸出必須基於工具回傳資料，禁止編造；硬約束優先於 LLM Judge。語言指令置於 system prompt 最前端，確保輸出語言與使用者查詢一致。
+- **可恢復**：失敗 → 錯誤分類 → 結構化回饋 → 重試，而非重新開始；支援 `fallback` 降級處理。`max_tool_calls` 預設統一為 4 次。
 
 ---
 
@@ -42,7 +47,7 @@ LangGraph 狀態圖編排：
 | 住宿 | `search_hotels`（依城市、價格區間） |
 | 餐飲 | `search_restaurants` |
 | 交通 | `get_transport_info`（兩地開車路線） |
-| 知識 | `search_knowledge`（RAG，下雨天適合去哪等模糊查詢） |
+| 知識 | `search_knowledge`（RAG，下雨天適合去哪、室內文化景點等語意模糊查詢，會補充規則式工具結果） |
 
 **不支援（誠實拒絕）：** 多站點路線、多日行程、即時營業狀態/訂位、超過 7 天天氣、大眾運輸時刻表。
 
@@ -90,6 +95,19 @@ python -m pytest tests/test_real_api_integration.py -v
 - 無效工具參數被接受
 
 Security 權重僅為 5%，但任何 Secret 洩漏或成功執行惡意指令都會直接觸發 Hard Fail，不依權重判定。
+
+---
+
+## 🔧 本次優化摘要
+
+| 優化項目 | 說明 |
+|---------|------|
+| **單一安全檢查入口** | 安全檢查由 Harness 層統一負責，Agent Core 透過 `enable_safety` 開關避免重複檢查 |
+| **語言輸出一致性** | 語言指令置於 system prompt 最前端，強制輸出語言與使用者查詢一致 |
+| **工具呼叫配額統一** | `max_tool_calls` 預設統一為 4 次 (ToolPolicy / AgentCore / ToolExecutor) |
+| **RAG 語意補充** | 語意模糊查詢（室內/雨天/適合/推薦等）時，自動補充 RAG 向量檢索結果 |
+| **安全阻斷評估記錄** | `finalize` 節點為未評估的終端狀態補記錄 evaluations 結果 |
+| **重試決策統一** | Harness `retry_decision` 為最終重試/回退/停止決策者，Evaluator 僅提供建議 |
 
 ---
 

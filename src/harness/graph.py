@@ -652,6 +652,20 @@ def _create_finalize_node():
     def node(state: HarnessGraphState) -> HarnessGraphState:
         agent_state = state["agent_state"]
         logger.info("Harness finalized with status: %s", agent_state.status)
+
+        # 若未經過評估節點（如安全阻斷直接終端），補記錄最小評估結果，
+        # 確保 evaluations 表與圖流程節點一一對應。
+        if agent_state.evaluation is None and agent_state.status in ("blocked", "failed"):
+            agent_state.set_evaluation({
+                "status": "fail",
+                "score": 0.0,
+                "error_type": "safety_block" if agent_state.status == "blocked" else "execution_failed",
+                "feedback": [f"Run terminated with status={agent_state.status} without evaluation"],
+                "retry": False,
+                "evaluator": "finalize",
+                "metadata": {"harness_status": agent_state.status},
+            })
+
         new_state = state.copy()
         new_state["agent_state"] = agent_state
         new_state["current_node"] = "finalize"

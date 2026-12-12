@@ -33,7 +33,7 @@ export default function AboutPage() {
           <span>→</span>
           <span className="text-[#27332F] font-bold">語言／意圖判斷</span>
           <span>→</span>
-          <span className="text-[#27332F] font-bold">輸入安全檢查</span>
+          <span className="text-[#27332F] font-bold">輸入安全檢查 (Harness 單一入口)</span>
           <span>→</span>
           <span className="text-[#27332F] font-bold">Agent／工具／RAG</span>
           <span>→</span>
@@ -44,8 +44,9 @@ export default function AboutPage() {
           <span className="text-[#27332F] font-bold">通過／重試／Fallback</span>
         </div>
         <ul className="list-disc pl-6 text-[#6B7280] space-y-2 leading-relaxed">
-          <li><strong>語言／意圖判斷：</strong>辨識查詢語言與任務類型。</li>
-          <li><strong>安全檢查：</strong>輸入與輸出均經護欄，Prompt Injection 規則 + 向量相似度，異常時保守處理。</li>
+          <li><strong>語言／意圖判斷：</strong>辨識查詢語言與任務類型；輸出語言強制與查詢一致。</li>
+          <li><strong>安全檢查：</strong>輸入與輸出均經護欄，Prompt Injection 規則 + 向量相似度，異常時保守處理；由 Harness 層統一負責，避免重複檢查。</li>
+          <li><strong>RAG 語意補充：</strong>語意模糊查詢（室內/雨天/適合/推薦等）時自動補充向量檢索結果。</li>
           <li><strong>評估：</strong>確定性檢查為基礎，可選 LLM-as-a-Judge。</li>
           <li><strong>通過／重試／Fallback：</strong>評估未通過則依錯誤類型與重試上限決定；安全攔截不重試。</li>
         </ul>

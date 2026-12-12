@@ -46,7 +46,9 @@ class ToolResult:
 class ToolPolicy:
     """Enforces a hard limit on total tool calls per agent run."""
 
-    def __init__(self, max_tool_calls: int = 2):
+    DEFAULT_MAX_TOOL_CALLS = 4
+
+    def __init__(self, max_tool_calls: int = DEFAULT_MAX_TOOL_CALLS):
         self.max_tool_calls = max_tool_calls
         self._count = 0
 

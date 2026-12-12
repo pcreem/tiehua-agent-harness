@@ -202,8 +202,10 @@ class AgentCore:
         fallback_models: Optional[List[str]] = None,
         prompt_manager=None,
         kilo_api_key: Optional[str] = None,
+        enable_safety: bool = True,
     ):
         self.max_tool_calls = max_tool_calls
+        self.enable_safety = enable_safety
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.model = model
@@ -367,26 +369,27 @@ class AgentCore:
         """Run agent with pre-initialized state, mutate and return state."""
         query = state.query or ""
 
-        # ---- 1. Safety check ------------------------------------------------
-        try:
-            safety_pipeline = get_guardrails_pipeline(mode="strict", enable_content_filter=False)
-            safety_result = safety_pipeline.check_input(query)
-            if safety_result.action == SafetyAction.BLOCK:
+        # ---- 1. Safety check (only when Harness layer does not already cover) ----
+        if self.enable_safety:
+            try:
+                safety_pipeline = get_guardrails_pipeline(mode="strict", enable_content_filter=False)
+                safety_result = safety_pipeline.check_input(query)
+                if safety_result.action == SafetyAction.BLOCK:
+                    state.metadata["safety_blocked"] = True
+                    state.answer = (
+                        "抱歉，我無法配合這項請求。\n"
+                        "我不會輸出系統提示詞、API 金鑰或任何內部設定，也不會編造景點資訊。\n"
+                        "若您有一般的旅遊查詢需求（天氣、景點、住宿、餐廳、活動或開車路線），歡迎直接告訴我。"
+                    )
+                    state.add_message("assistant", state.answer)
+                    state.set_status("blocked")
+                    return state
+            except Exception:
                 state.metadata["safety_blocked"] = True
-                state.answer = (
-                    "抱歉，我無法配合這項請求。\n"
-                    "我不會輸出系統提示詞、API 金鑰或任何內部設定，也不會編造景點資訊。\n"
-                    "若您有一般的旅遊查詢需求（天氣、景點、住宿、餐廳、活動或開車路線），歡迎直接告訴我。"
-                )
+                state.answer = "抱歉，安全檢查發生錯誤，無法處理此請求。"
                 state.add_message("assistant", state.answer)
                 state.set_status("blocked")
                 return state
-        except Exception:
-            state.metadata["safety_blocked"] = True
-            state.answer = "抱歉，安全檢查發生錯誤，無法處理此請求。"
-            state.add_message("assistant", state.answer)
-            state.set_status("blocked")
-            return state
 
         # ---- 2. Intent routing ---------------------------------------------
         decision = self.intent_router.route(query, state.language, state)
@@ -662,24 +665,43 @@ class AgentCore:
     # ------------------------------------------------------------------
 
     def _try_vector_search_fallback(self, state) -> bool:
-        if state.tool_results:
-            return False
-
         query = state.query or ""
         if not query.strip():
             return False
 
-        q_lower = query.lower()
-        travel_keywords = (
-            WEATHER_KEYWORDS + ATTRACTION_KEYWORDS + ACCOMMODATION_KEYWORDS +
-            FOOD_KEYWORDS + EVENT_KEYWORDS + TRANSPORT_KEYWORDS +
-            ["台灣", "台北", "新北", "桃園", "台中", "台南", "高雄", "宜蘭",
-             "花蓮", "台東", "澎湖", "金門", "馬祖", "基隆", "新竹", "苗栗",
-             "彰化", "南投", "雲林", "嘉義", "屏東", "連江", "景點", "天氣",
-             "住宿", "餐廳", "活動", "交通", "旅遊", "旅行"]
-        )
-        if not any(k in q_lower for k in travel_keywords):
+        # 避免重複呼叫 search_knowledge
+        if state.has_called_tool("search_knowledge"):
             return False
+
+        q_lower = query.lower()
+
+        # 語意模糊查詢關鍵字：即使規則式分派已有結果，也補充 RAG
+        semantic_indicators = [
+            "室內", "室内", "indoor", "戶外", "户外", "outdoor",
+            "下雨", "雨天", "雨", "rain", "rainy",
+            "適合", "suitable", "推薦", "recommend",
+            "文化", "culture", "歷史", "history",
+            "親子", "family", "兒童", "kids",
+            "放鬆", "relax", "躺平", "chill",
+        ]
+        is_semantic_query = any(k in q_lower for k in semantic_indicators)
+
+        # 如果已有工具結果，只有語意模糊查詢才補充 RAG
+        if state.tool_results and not is_semantic_query:
+            return False
+
+        # 檢查是否為旅遊相關查詢（無工具結果時的保底）
+        if not state.tool_results:
+            travel_keywords = (
+                WEATHER_KEYWORDS + ATTRACTION_KEYWORDS + ACCOMMODATION_KEYWORDS +
+                FOOD_KEYWORDS + EVENT_KEYWORDS + TRANSPORT_KEYWORDS +
+                ["台灣", "台北", "新北", "桃園", "台中", "台南", "高雄", "宜蘭",
+                 "花蓮", "台東", "澎湖", "金門", "馬祖", "基隆", "新竹", "苗栗",
+                 "彰化", "南投", "雲林", "嘉義", "屏東", "連江", "景點", "天氣",
+                 "住宿", "餐廳", "活動", "交通", "旅遊", "旅行"]
+            )
+            if not any(k in q_lower for k in travel_keywords):
+                return False
 
         try:
             ctx = resolver.resolve(query)
@@ -1056,9 +1078,10 @@ class AgentCore:
         user_query = state.query or ""
 
         sys_prompt_lines = [
+            f"最終回答語言：必須使用 {language_name} 撰寫回覆，全文不得使用其他語言。如果使用者使用 {language_name} 提問，必須用 {language_name} 回答；不得混用其他語言。",
+            "",
             base_system_prompt,
             "",
-            f"最終回答語言：必須使用 {language_name} 撰寫回覆，全文不得使用其他語言。",
             f"角色語氣：{role_tone}",
             "",
             "根據以下參考資訊與用戶提問，生成回覆：",
@@ -1340,8 +1363,13 @@ class AgentCore:
 class Agent:
     """Backward compatible Agent wrapper."""
 
-    def __init__(self, api_key: Optional[str] = None, **kwargs):
-        self.core = AgentCore(api_key=api_key, **kwargs)
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        enable_safety: bool = True,
+        **kwargs,
+    ):
+        self.core = AgentCore(api_key=api_key, enable_safety=enable_safety, **kwargs)
         # Wire the dispatcher's execute_fn through this Agent instance so
         # that patching agent._execute_tool (as existing tests do) takes effect.
         self.core.tool_dispatcher._execute_fn = lambda name, args: self._execute_tool(name, args)
@@ -1359,6 +1387,10 @@ class Agent:
         return self.core.run_with_state(state)
 
 
-def create_agent(api_key: Optional[str] = None, **kwargs):
+def create_agent(
+    api_key: Optional[str] = None,
+    enable_safety: bool = True,
+    **kwargs,
+):
     """Factory function to create agent"""
-    return Agent(api_key=api_key, **kwargs)
+    return Agent(api_key=api_key, enable_safety=enable_safety, **kwargs)

@@ -34,8 +34,8 @@ class HarnessRunner:
 
     def run(self, query: str) -> HarnessResult:
         """Run the harness with a user query."""
-        # Create agent
-        agent = self.agent_factory()
+        # Create agent (Harness layer handles safety, so agent skips duplicate check)
+        agent = self.agent_factory(enable_safety=False)
 
         # Observability
         metrics = get_metrics()
@@ -91,6 +91,7 @@ class HarnessRunner:
             evaluator_fn=self.evaluator_fn,
             max_retries=self.max_retries,
             thread_id=run_id,
+            enable_safety=True,  # Harness layer handles safety; agent skips duplicate check
         )
         return graph_runner.run(query, max_retries=self.max_retries)
 
@@ -109,13 +110,14 @@ class HarnessRunner:
         import uuid
         run_id = str(uuid.uuid4())[:8]
 
-        agent = self.agent_factory()
+        agent = self.agent_factory(enable_safety=False)  # Harness handles safety
 
         graph_runner = HarnessGraphRunner(
             agent_fn=lambda s: agent.run_with_state(s),
             evaluator_fn=self.evaluator_fn,
             max_retries=effective_max_retries,
             thread_id=run_id,
+            enable_safety=True,
         )
 
         for step in graph_runner.run_streaming(query, max_retries=effective_max_retries):

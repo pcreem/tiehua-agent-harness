@@ -12,7 +12,7 @@ from src.observability import get_metrics, trace_tool_call
 class ToolExecutor:
     """Executes tools with safety checks and observability."""
 
-    def __init__(self, tools: list, max_tool_calls: int = 5):
+    def __init__(self, tools: list, max_tool_calls: int = 4):
         self._tool_map = {tool.name: tool for tool in tools}
         self.max_tool_calls = max_tool_calls
         self._safety_pipeline = None  # Lazy init
