@@ -38,6 +38,18 @@ from src.observability import (
     agent_logger, tool_logger, llm_logger
 )
 
+
+def make_tool_key(tool_name: str, arguments: Dict[str, Any]) -> str:
+    """Build a deterministic key for a tool call to detect duplicates.
+
+    Different arguments (e.g. city="台北" vs city="高雄") produce different keys,
+    so legitimate distinct calls are not blocked.
+    """
+    import hashlib
+    normalized = json.dumps(arguments, sort_keys=True, ensure_ascii=False)
+    raw = f"{tool_name}:{normalized}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
 # Import new Kilo-based LLM client
 from src.llm.client import create_llm_client as create_kilo_llm_client
 
@@ -432,6 +444,11 @@ class AgentCore:
             "method": decision.method,
         }
 
+        # ---- 2.5. Tool execution state management (P0: prevent duplicates) ---
+        # Track executed tool calls by (name, normalized_args) to avoid
+        # LLM re-calling the same tool with the same arguments.
+        state.metadata["executed_tool_keys"] = set()
+
         # ---- 3. Out-of-scope check -----------------------------------------
         if self._is_complex_out_of_scope_query(query):
             state.metadata["out_of_scope_refusal"] = True
@@ -477,92 +494,119 @@ class AgentCore:
                 state.metadata["rag_supplemented"] = True
 
         # ---- 6. LLM tool-calling loop（最後保底，讓 LLM 決策剩餘工具） ----
-        tool_call_count = 0
-        print(f"DEBUG TOOL LOOP: starting LLM loop, max_tool_calls={self.max_tool_calls}")
-        while tool_call_count < self.max_tool_calls:
-            print(f"DEBUG TOOL LOOP: while iteration, tool_call_count={tool_call_count}, max={self.max_tool_calls}")
-            openai_messages = self._prepare_messages(state)
-            tools = self._get_tool_schemas()
-
-            try:
-                response = self._call_llm(openai_messages, tools)
-            except Exception as e:
-                logger.warning("LLM call failed, trying rule-based tools", error=str(e))
-                self.error_handler.handle_llm_error(e)
-                if not state.tool_results and self.tool_dispatcher.dispatch(decision, state):
-                    tool_call_count += 1
-                    state.increment_tool_loop()
-                    continue
-                if not state.answer and state.tool_results:
-                    state.answer = self._build_fallback_answer(state)
-                    if state.answer:
-                        state.add_message("assistant", state.answer)
-                    break
-                else:
-                    raise
-
-            if not response.choices or not response.choices[0].message:
-                raise RuntimeError(f"LLM 回傳異常 (無 choices 或 message): {response}")
-
-            message = response.choices[0].message
-
-            if not message.tool_calls:
-                final_content = message.content or ""
-                state.add_message("assistant", final_content)
-                state.answer = final_content
-                break
-
-            # Normalize tool calls
-            def normalize_tool_call(tc):
-                if isinstance(tc, dict):
-                    return {
-                        "id": tc.get("id", ""),
-                        "type": tc.get("type", "function"),
-                        "function": {
-                            "name": tc.get("function", {}).get("name", ""),
-                            "arguments": tc.get("function", {}).get("arguments", "{}")
-                        }
-                    }
-                return {
-                    "id": tc.id,
-                    "type": tc.type,
-                    "function": {
-                        "name": tc.function.name,
-                        "arguments": tc.function.arguments
-                    }
-                }
-
-            normalized_tool_calls = [normalize_tool_call(tc) for tc in message.tool_calls]
-
-            tool_calls_data = self._format_tool_calls(normalized_tool_calls)
-            state.add_message("assistant", message.content or "", tool_calls=tool_calls_data)
-
-            loop_had_error = False
-            for tool_call in normalized_tool_calls:
-                if tool_call_count >= self.max_tool_calls:
-                    break
-
-                name = tool_call["function"]["name"]
-                tool_call_id = tool_call["id"]
+        # 若規則式分派 + RAG 已取得足夠資料，跳過 LLM 工具決策循環，
+        # 避免 LLM 重複呼叫已執行過的工具。
+        has_tool_results = any(r.success for r in dispatcher_results) or state.metadata.get(
+            "rag_supplemented", False
+        )
+        if has_tool_results:
+            logger.info("Skipping LLM tool loop: context sufficient from dispatcher/RAG")
+        else:
+            tool_call_count = 0
+            print(f"DEBUG TOOL LOOP: starting LLM loop, max_tool_calls={self.max_tool_calls}")
+            while tool_call_count < self.max_tool_calls:
+                print(f"DEBUG TOOL LOOP: while iteration, tool_call_count={tool_call_count}, max={self.max_tool_calls}")
+                openai_messages = self._prepare_messages(state)
+                tools = self._get_tool_schemas()
 
                 try:
-                    args = self._parse_tool_arguments(tool_call["function"]["arguments"])
-                except ValueError as exc:
-                    err_info = self.error_handler.handle_tool_error(
-                        name, exc, {}
-                    )
-                    res_dict = {
-                        "success": False,
-                        "error_type": err_info.category.value,
-                        "message": err_info.message,
-                        "retryable": err_info.retryable,
+                    response = self._call_llm(openai_messages, tools)
+                except Exception as e:
+                    logger.warning("LLM call failed, trying rule-based tools", error=str(e))
+                    self.error_handler.handle_llm_error(e)
+                    if not state.tool_results and self.tool_dispatcher.dispatch(decision, state):
+                        tool_call_count += 1
+                        state.increment_tool_loop()
+                        continue
+                    if not state.answer and state.tool_results:
+                        state.answer = self._build_fallback_answer(state)
+                        if state.answer:
+                            state.add_message("assistant", state.answer)
+                        break
+                    else:
+                        break
+
+                if not response.choices or not response.choices[0].message:
+                    raise RuntimeError(f"LLM 回傳異常 (無 choices 或 message): {response}")
+
+                message = response.choices[0].message
+
+                if not message.tool_calls:
+                    final_content = message.content or ""
+                    state.add_message("assistant", final_content)
+                    state.answer = final_content
+                    break
+
+                # Normalize tool calls
+                def normalize_tool_call(tc):
+                    if isinstance(tc, dict):
+                        return {
+                            "id": tc.get("id", ""),
+                            "type": tc.get("type", "function"),
+                            "function": {
+                                "name": tc.get("function", {}).get("name", ""),
+                                "arguments": tc.get("function", {}).get("arguments", "{}")
+                            }
+                        }
+                    return {
+                        "id": tc.id,
+                        "type": tc.type,
+                        "function": {
+                            "name": tc.function.name,
+                            "arguments": tc.function.arguments
+                        }
                     }
-                    state.add_tool_call(name, {}, tool_call_id)
-                    state.add_tool_result(name, {}, res_dict, tool_call_id)
-                    state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id=tool_call_id)
-                    tool_call_count += 1
-                    loop_had_error = True
-                    continue
+
+                normalized_tool_calls = [normalize_tool_call(tc) for tc in message.tool_calls]
+
+                tool_calls_data = self._format_tool_calls(normalized_tool_calls)
+                state.add_message("assistant", message.content or "", tool_calls=tool_calls_data)
+
+                loop_had_error = False
+                for tool_call in normalized_tool_calls:
+                    if tool_call_count >= self.max_tool_calls:
+                        break
+
+                    name = tool_call["function"]["name"]
+                    tool_call_id = tool_call["id"]
+
+                    # P0: Tool execution state management - skip if already executed
+                    executed_keys = state.metadata.get("executed_tool_keys", set())
+                    tool_key = make_tool_key(name, tool_call["function"]["arguments"])
+                    if tool_key in executed_keys:
+                        logger.info(
+                            "Skipping duplicate tool call",
+                            tool=name,
+                            args=tool_call["function"]["arguments"],
+                        )
+                        # Return cached result instead of re-executing
+                        tool_cache = state.metadata.get("_tool_cache", {})
+                        cached_result = tool_cache.get(tool_key)
+                        if cached_result:
+                            state.add_tool_call(name, tool_call["function"]["arguments"], tool_call_id)
+                            state.add_tool_result(name, tool_call["function"]["arguments"], cached_result, tool_call_id)
+                            state.add_message("tool", json.dumps(cached_result, ensure_ascii=False), tool_call_id=tool_call_id)
+                        tool_call_count += 1
+                        continue
+
+                    try:
+                        args = self._parse_tool_arguments(tool_call["function"]["arguments"])
+                    except ValueError as exc:
+                        err_info = self.error_handler.handle_tool_error(
+                            name, exc, {}
+                        )
+                        res_dict = {
+                            "success": False,
+                            "error_type": err_info.category.value,
+                            "message": err_info.message,
+                            "retryable": err_info.retryable,
+                        }
+                        state.add_tool_call(name, {}, tool_call_id)
+                        state.add_tool_result(name, {}, res_dict, tool_call_id)
+                        state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id=tool_call_id)
+                        tool_call_count += 1
+                        loop_had_error = True
+                        continue
 
                 args["language"] = state.language or "zh-TW"
 
@@ -607,6 +651,16 @@ class AgentCore:
                     state.add_tool_result(name, args, res_dict, tool_call_id)
                     state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id=tool_call_id)
                     tool_call_count += 1
+
+                    # P0: Cache successful tool result and record executed key
+                    executed_keys = state.metadata.get("executed_tool_keys", set())
+                    tool_key = make_tool_key(name, args)
+                    executed_keys.add(tool_key)
+                    state.metadata["executed_tool_keys"] = executed_keys
+                    tool_cache = state.metadata.get("_tool_cache", {})
+                    tool_cache[tool_key] = res_dict
+                    state.metadata["_tool_cache"] = tool_cache
+
                     if not policy_ok:
                         loop_had_error = True
                 except Exception as exc:
@@ -1109,6 +1163,9 @@ class AgentCore:
         if not context_parts:
             return self._no_info_message(language)
 
+        # Build simplified context for LLM synthesis (Context Builder pattern)
+        synthesis_context = self._build_synthesis_context(state, context_parts, language)
+
         # Use LLM to organize final response
         language_name = self.language_manager.name(language)
         role_name = state.metadata.get("role", self.default_role)
@@ -1119,7 +1176,7 @@ class AgentCore:
         except Exception:
             base_system_prompt = SYSTEM_PROMPT
 
-        context_text = "\n".join(context_parts)
+        context_text = "\n".join(synthesis_context["context_lines"])
         user_query = state.query or ""
 
         sys_prompt_lines = [
@@ -1139,10 +1196,10 @@ class AgentCore:
             "用戶提問：" + user_query,
             "",
             "回覆結構（請依此順序撰寫）：",
-            f"1. 開頭：以 {language_name} 友善問候，簡要回應使用者的需求（例如：詢問天氣、室內景點、文化特色等）。",
-            f"2. 天氣摘要：若有天氣資訊，先以一句話簡要說明當地天氣與降雨機率，並指出是否適合室內活動。",
-            f"3. 景點推薦：列出參考資訊中的景點，每個景點包含名稱、地點、類別、簡要說明、推薦理由（例如：適合情侶、可待 2-3 小時、有文化特色、室內場所等）。",
-            f"4. 建議行程：根據使用者需求（例如「雨天」、「情侶」、「兩三個小時」），給出簡短的參觀建議或搭配建議。",
+            f"1. 開頭：以 {language_name} 友善問候，簡要回應使用者的需求。",
+            f"2. 天氣摘要：若有天氣資訊，先以一句話簡要說明當地天氣與降雨機率。",
+            f"3. 景點推薦：列出參考資訊中的景點，每個景點包含名稱、地點、簡要說明。",
+            f"4. 建議行程：根據使用者需求（例如「雨天」、「情侶」、「兩三個小時」），給出簡短的參觀建議。",
             f"5. 結尾：誠懇邀請使用者補充偏好（例如喜歡藝術、歷史、建築等），以便進一步推薦。",
             "",
             "回覆要求：",
@@ -1157,6 +1214,7 @@ class AgentCore:
         sys_prompt = "\n".join(sys_prompt_lines)
 
         # LLM 最終答案合成（支援重試，最多 2 次，快速回退）
+        # 不使用 reasoning 欄位取代 content；finish_reason == "length" 視為截斷，精簡上下文後重試
         llm_error = None
         for attempt in range(2):
             try:
@@ -1169,12 +1227,30 @@ class AgentCore:
                     max_tokens=2500,
                 )
                 content = response.content or ""
-                if response.raw:
-                    raw_msg = response.raw.choices[0].message
-                    if hasattr(raw_msg, 'content') and raw_msg.content:
-                        content = raw_msg.content
+                finish_reason = getattr(response, "finish_reason", None)
+
                 if content.strip():
                     return content.strip()
+
+                # content 為空：判斷是否因為 Token 截斷
+                if finish_reason == "length":
+                    # 輸出被截斷，嘗試精簡上下文後重試
+                    if attempt == 0:
+                        # 保留前 3 個景點和前 2 個 RAG 結果，減少輸入長度
+                        synthesis_context = self._build_synthesis_context(
+                            state, context_parts, language, max_attractions=3, max_knowledge=2
+                        )
+                        context_text = "\n".join(synthesis_context["context_lines"])
+                        sys_prompt_lines[sys_prompt_lines.index("參考資訊：") + 1] = context_text
+                        sys_prompt = "\n".join(sys_prompt_lines)
+                        continue
+                    else:
+                        llm_error = RuntimeError("LLM output truncated (finish_reason=length) after retry")
+                        break
+                else:
+                    llm_error = RuntimeError(f"LLM returned empty content (finish_reason={finish_reason})")
+                    break
+
             except Exception as exc:
                 llm_error = exc
                 # 短暫等待後重試
@@ -1182,16 +1258,113 @@ class AgentCore:
                 _time.sleep(0.5 * (attempt + 1))
                 continue
 
-        # LLM 全部失敗，回退到規則式摘要
+        # LLM 全部失敗，回退到結構化規則式摘要
         if llm_error:
-            logger.warning("LLM synthesis failed after 3 retries, using rule-based fallback", error=str(llm_error))
+            logger.warning("LLM synthesis failed, using structured rule-based fallback", error=str(llm_error))
 
-        # Fallback to raw data summary
-        header_lines = [
-            f"（{language_name} · {role_name}）",
-            "",
-        ]
-        return "\n".join(header_lines) + "\n" + "\n".join(context_parts)
+        return self._build_structured_fallback(synthesis_context, language)
+
+    # ------------------------------------------------------------------
+    # Context Builder: 精簡 LLM 合成上下文（P1 優化）
+    # ------------------------------------------------------------------
+
+    def _build_synthesis_context(
+        self,
+        state,
+        context_parts: List[str],
+        language: str,
+        max_attractions: int = 5,
+        max_knowledge: int = 3,
+    ) -> Dict[str, Any]:
+        """從原始 context_parts 建立精簡的合成上下文，減少輸入 Token 數。
+
+        僅保留 LLM 最終答案合成所需的必要欄位，避免傳輸完整 JSON 描述。
+        """
+        lb = self._context_labels(language)
+        simplified: List[str] = []
+
+        for part in context_parts:
+            # Weather: 已經是精簡格式，保留
+            if part.startswith(lb.get("weather", "天氣")) or "天氣" in part[:10]:
+                simplified.append(part)
+                continue
+
+            # Attractions: 限制數量，只保留名稱、地點、簡短描述
+            if part.startswith(lb.get("attractions_header", "景點")) or "景點" in part[:10]:
+                lines = part.split("\n")
+                header = lines[0] if lines else ""
+                simplified.append(header)
+                count = 0
+                for line in lines[1:]:
+                    if count >= max_attractions:
+                        break
+                    if line.strip():
+                        # 提取景點名稱和地區（格式：1. 名稱（地區））
+                        simplified.append(line[:120])
+                        count += 1
+                continue
+
+            # Knowledge: 限制數量，只保留名稱和前 60 字描述
+            if part.startswith(lb.get("knowledge_header", "相關")) or "資訊" in part[:10]:
+                lines = part.split("\n")
+                header = lines[0] if lines else ""
+                simplified.append(header)
+                count = 0
+                for line in lines[1:]:
+                    if count >= max_knowledge:
+                        break
+                    if line.strip():
+                        simplified.append(line[:100])
+                        count += 1
+                continue
+
+            # Transport, Hotel, Restaurant: 已經是精簡格式，保留但截斷
+            simplified.append(part[:200])
+
+        return {
+            "context_lines": simplified,
+            "max_attractions": max_attractions,
+            "max_knowledge": max_knowledge,
+        }
+
+    def _build_structured_fallback(self, synthesis_context: Dict[str, Any], language: str) -> str:
+        """LLM 完全失效時的結構化規則式答案備援。
+
+        不再直接拼接原始 Context，而是按區塊組織，確保可讀性。
+        """
+        lb = self._context_labels(language)
+        sections: List[str] = []
+
+        context_lines = synthesis_context.get("context_lines", [])
+
+        # 區分天氣、景點、其他
+        weather_lines = []
+        attraction_lines = []
+        other_lines = []
+
+        for line in context_lines:
+            if "天氣" in line or "溫度" in line or "降雨" in line:
+                weather_lines.append(line)
+            elif line.startswith(("1.", "2.", "3.", "4.", "5.")) and any(
+                kw in line for kw in ["區", "區", "館", "場", "園", "街"]
+            ):
+                attraction_lines.append(line)
+            else:
+                other_lines.append(line)
+
+        if weather_lines:
+            sections.append("天氣資訊：" + " | ".join(weather_lines))
+
+        if attraction_lines:
+            sections.append("推薦室內景點：\n" + "\n".join(attraction_lines))
+
+        if other_lines:
+            sections.append("補充資訊：\n" + "\n".join(other_lines))
+
+        if not sections:
+            return self._no_info_message(language)
+
+        return "\n\n".join(sections)
 
     # ------------------------------------------------------------------
     # LLM / tool execution helpers
@@ -1278,7 +1451,7 @@ class AgentCore:
         from src.tools import get_tool_registry
         return get_tool_registry().get_schemas_dict()
 
-    def _call_llm(self, messages, tools):
+    def _call_llm(self, messages, tools, temperature=None, max_tokens=None):
         from src.observability import trace_llm_call, get_logger
         from src.llm.types import LLMMessage, LLMTool, ModelExhaustedError
 
@@ -1321,8 +1494,8 @@ class AgentCore:
                 response = self.llm_client.complete(
                     messages=llm_messages,
                     tools=llm_tools,
-                    temperature=self.temperature,
-                    max_tokens=self.max_tokens,
+                    temperature=temperature if temperature is not None else self.temperature,
+                    max_tokens=max_tokens if max_tokens is not None else self.max_tokens,
                 )
                 from types import SimpleNamespace
                 mock_response = SimpleNamespace()
@@ -1331,19 +1504,15 @@ class AgentCore:
                 mock_message.content = response.content
                 mock_message.tool_calls = response.tool_calls
                 mock_choice.message = mock_message
+                mock_choice.finish_reason = getattr(response, "finish_reason", None)
                 mock_response.choices = [mock_choice]
+                mock_response.usage = getattr(response, "usage", None)
+                mock_response.raw = response
+                mock_response.finish_reason = getattr(response, "finish_reason", None)
                 return mock_response
             except ModelExhaustedError as e:
                 logger.error("all_models_exhausted", tried_models=e.tried_models)
-                from types import SimpleNamespace
-                class MockChoice:
-                    class MockMessage:
-                        content = "抱歉，目前所有 AI 模型都已達到使用限制，無法處理您的請求。請稍後再試或聯繫管理員。"
-                        tool_calls = None
-                    message = MockMessage()
-                class MockResponse:
-                    choices = [MockChoice()]
-                return MockResponse()
+                raise
             except Exception as e:
                 raise RuntimeError(f"LLM API 呼叫失敗: {e}")
 
