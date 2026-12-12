@@ -10,6 +10,7 @@ const capabilityCards: Array<{
   descKey: string;
   queryKey: string;
   icon: LucideIcon;
+  mock?: boolean;
 }> = [
   {
     titleKey: "cap1_title",
@@ -51,7 +52,8 @@ export default function HomePage() {
   const language = useUIStore((state) => state.language as Language);
 
   const goToChat = (query: string) => {
-    navigate(`/chat?q=${encodeURIComponent(query)}`);
+    const role = language !== "zh-TW" ? "professional_cs" : "local_guide";
+    navigate(`/chat?q=${encodeURIComponent(query)}&role=${role}`);
   };
 
   return (
@@ -97,6 +99,11 @@ export default function HomePage() {
                     <card.icon className="w-5 h-5" />
                   </div>
                   <h3 className="font-semibold text-[#27332F]">{t(language, card.titleKey)}</h3>
+                  {card.mock && (
+                    <span className="text-[10px] font-bold bg-[#FEF3C7] text-[#92400e] px-2 py-0.5 rounded">
+                      Mock Fault Injection
+                    </span>
+                  )}
                   <p className="text-sm text-[#6B7280] line-clamp-3">{t(language, card.descKey)}</p>
                   <span className="text-xs font-medium text-[#0ea5e9] mt-auto">{t(language, "start_chat")}</span>
                 </div>

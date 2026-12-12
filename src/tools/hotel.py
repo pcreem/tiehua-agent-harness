@@ -218,10 +218,11 @@ class HotelSearchTool(BaseTool):
                 if price_range is None:
                     continue
                 p_min, p_max = price_range
-                # Check overlap with user's requested range
+                # Strict budget check: hotel's max price must be within user's max,
+                # and hotel's min price must be at or above user's min (if specified).
                 user_min = input.min_price or 0
-                user_max = input.max_price or float("inf")
-                if p_max >= user_min and p_min <= user_max:
+                user_max = input.max_price if input.max_price is not None else float("inf")
+                if p_min >= user_min and p_max <= user_max:
                     price_filtered.append(h)
             city_filtered = price_filtered
 

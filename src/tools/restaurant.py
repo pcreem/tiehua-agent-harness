@@ -43,6 +43,7 @@ RESTAURANT_DATASET_PATH = BASE_DIR / "data" / "processed" / "restaurants.json"
 class RestaurantSearchInput(BaseModel):
     """Input schema for restaurant search tool."""
     city: str = Field(..., description="City name (e.g., Taipei, 台北, 高雄市)")
+    district: Optional[str] = Field(None, description="District name (e.g., 中正區, 士林區)")
     category: Optional[str] = Field(None, description="Restaurant category (e.g., 火鍋, 中餐, 西餐, 小吃)")
     min_price: Optional[int] = Field(None, description="Minimum price per person (NTD)")
     max_price: Optional[int] = Field(None, description="Maximum price per person (NTD)")
@@ -203,6 +204,20 @@ class RestaurantSearchTool(BaseTool):
         # Filter by city
         city_filtered = [r for r in restaurants if self._matches_city(r, city)]
 
+        # Filter by district: explicit district required; no match -> empty result.
+        district = input.district
+        searched_district = None
+        if district:
+            district_filtered = [
+                r for r in city_filtered
+                if _safe_str(r.get("district") or r.get("Town") or r.get("town")) == district
+            ]
+            if district_filtered:
+                city_filtered = district_filtered
+                searched_district = district
+            else:
+                city_filtered = []
+
         # Filter by category
         if input.category:
             cat_filtered = []
@@ -273,7 +288,9 @@ class RestaurantSearchTool(BaseTool):
                     "category": input.category,
                     "min_price": input.min_price,
                     "max_price": input.max_price,
-                }
+                    "district": input.district,
+                },
+                "searched_district": searched_district,
             }
         )
 
@@ -287,6 +304,7 @@ def search_restaurants(
     max_price: Optional[int] = None,
     language: str = "zh-TW",
     limit: int = 20,
+    district: Optional[str] = None,
 ) -> dict:
     """Convenience function for direct restaurant search."""
     tool = RestaurantSearchTool()
@@ -297,6 +315,7 @@ def search_restaurants(
         max_price=max_price,
         language=language,
         limit=limit,
+        district=district,
     ))
     if result.success:
         data = result.data.model_dump()

@@ -31,18 +31,44 @@ WEATHER_DESCRIPTIONS = {
 }
 
 CITY_NAME_MAP = {
-    "台東": "Taitung", "臺東": "Taitung", "台北": "Taipei", "臺北": "Taipei",
-    "台北市": "Taipei", "臺北市": "Taipei", "台中": "Taichung", "臺中": "Taichung",
-    "台中市": "Taichung", "臺中市": "Taichung", "台南": "Tainan", "臺南": "Tainan",
-    "台南市": "Tainan", "臺南市": "Tainan", "高雄": "Kaohsiung", "高雄市": "Kaohsiung",
-    "基隆": "Keelung", "基隆市": "Keelung", "新竹": "Hsinchu", "新竹市": "Hsinchu",
-    "新竹縣": "Hsinchu County", "桃園": "Taoyuan", "桃園市": "Taoyuan",
-    "苗栗": "Miaoli", "苗栗縣": "Miaoli", "彰化": "Changhua", "彰化縣": "Changhua",
-    "南投": "Nantou", "南投縣": "Nantou", "雲林": "Yunlin", "雲林縣": "Yunlin",
-    "嘉義": "Chiayi", "嘉義市": "Chiayi", "嘉義縣": "Chiayi", "屏東": "Pingtung",
-    "屏東縣": "Pingtung", "宜蘭": "Yilan", "宜蘭縣": "Yilan", "花蓮": "Hualien",
-    "花蓮縣": "Hualien", "澎湖": "Penghu", "澎湖縣": "Penghu", "金門": "Kinmen",
-    "金門縣": "Kinmen", "連江": "Lienchiang", "連江縣": "Lienchiang",
+    "台東": "Taitung", "臺東": "Taitung", "臺東縣": "Taitung",
+    "taitung": "Taitung", "Taitung": "Taitung", "台東": "Taitung", "タイトゥン": "Taitung",
+    "台北": "Taipei", "臺北": "Taipei",
+    "台北市": "Taipei", "臺北市": "Taipei", "taipei": "Taipei", "Taipei": "Taipei", "タイペイ": "Taipei", "台北": "Taipei",
+    "台中": "Taichung", "臺中": "Taichung",
+    "台中市": "Taichung", "臺中市": "Taichung", "taichung": "Taichung", "Taichung": "Taichung", "タイチュン": "Taichung", "台中": "Taichung",
+    "台南": "Tainan", "臺南": "Tainan",
+    "台南市": "Tainan", "臺南市": "Tainan", "tainan": "Tainan", "Tainan": "Tainan", "タイナン": "Tainan", "台南": "Tainan",
+    "高雄": "Kaohsiung", "高雄市": "Kaohsiung",
+    "kaohsiung": "Kaohsiung", "Kaohsiung": "Kaohsiung", "カオシュン": "Kaohsiung", "高雄": "Kaohsiung",
+    "基隆": "Keelung", "基隆市": "Keelung",
+    "keelung": "Keelung", "Keelung": "Keelung", "キールン": "Keelung", "基隆": "Keelung",
+    "新竹": "Hsinchu", "新竹市": "Hsinchu",
+    "新竹縣": "Hsinchu County", "hsinchu": "Hsinchu", "Hsinchu": "Hsinchu", "シンチュ": "Hsinchu", "新竹": "Hsinchu",
+    "桃園": "Taoyuan", "桃園市": "Taoyuan",
+    "taoyuan": "Taoyuan", "Taoyuan": "Taoyuan", "トウエン": "Taoyuan", "桃園": "Taoyuan",
+    "苗栗": "Miaoli", "苗栗縣": "Miaoli",
+    "miaoli": "Miaoli", "Miaoli": "Miaoli", "ミャオリ": "Miaoli", "苗栗": "Miaoli",
+    "彰化": "Changhua", "彰化縣": "Changhua",
+    "changhua": "Changhua", "Changhua": "Changhua", "チャンホア": "Changhua", "彰化": "Changhua",
+    "南投": "Nantou", "南投縣": "Nantou",
+    "nantou": "Nantou", "Nantou": "Nantou", "ナントウ": "Nantou", "南投": "Nantou",
+    "雲林": "Yunlin", "雲林縣": "Yunlin",
+    "yunlin": "Yunlin", "Yunlin": "Yunlin", "ユンリン": "Yunlin", "雲林": "Yunlin",
+    "嘉義": "Chiayi", "嘉義市": "Chiayi",
+    "嘉義縣": "Chiayi", "chiayi": "Chiayi", "Chiayi": "Chiayi", "チャイイ": "Chiayi", "嘉義": "Chiayi",
+    "屏東": "Pingtung", "屏東縣": "Pingtung",
+    "pingtung": "Pingtung", "Pingtung": "Pingtung", "ピントン": "Pingtung", "屏東": "Pingtung",
+    "宜蘭": "Yilan", "宜蘭縣": "Yilan",
+    "yilan": "Yilan", "Yilan": "Yilan", "イラン": "Yilan", "宜蘭": "Yilan",
+    "花蓮": "Hualien", "花蓮縣": "Hualien",
+    "hualien": "Hualien", "Hualien": "Hualien", "ホアリエン": "Hualien", "花蓮": "Hualien",
+    "澎湖": "Penghu", "澎湖縣": "Penghu",
+    "penghu": "Penghu", "Penghu": "Penghu", "ポンフー": "Penghu", "澎湖": "Penghu",
+    "金門": "Kinmen", "金門縣": "Kinmen",
+    "kinmen": "Kinmen", "Kinmen": "Kinmen", "キンメン": "Kinmen", "金門": "Kinmen",
+    "連江": "Lienchiang", "連江縣": "Lienchiang",
+    "lienchiang": "Lienchiang", "Lienchiang": "Lienchiang", "レンキャン": "Lienchiang", "連江": "Lienchiang",
 }
 
 GEOCODING_API_URL = "https://geocoding-api.open-meteo.com/v1/search"
@@ -88,7 +114,16 @@ class WeatherTool(BaseTool[WeatherInput, WeatherOutput]):
 
     def _normalize_city_name(self, city: str) -> str:
         stripped = city.strip()
-        return CITY_NAME_MAP.get(stripped, stripped)
+        # Direct lookup first
+        if stripped in CITY_NAME_MAP:
+            return CITY_NAME_MAP[stripped]
+        # Fallback: strip 縣/市 suffix for English API
+        for suffix in ("縣", "市"):
+            if stripped.endswith(suffix):
+                base = stripped[: -len(suffix)]
+                if base in CITY_NAME_MAP:
+                    return CITY_NAME_MAP[base]
+        return stripped
 
     def _get_api_language(self, language: str) -> str:
         """Map internal language code to Open-Meteo API language code."""

@@ -251,6 +251,29 @@ DEFAULT_TOOL_RULES = {
             required=False,
             enum=["accommodation", "activity", "sightseeing", "food", "nature", "service"],
         ),
+        ToolParameterRule(
+            name="indoor_outdoor",
+            type="string",
+            required=False,
+            enum=["indoor", "outdoor"],
+        ),
+        ToolParameterRule(
+            name="family_suitability",
+            type="string",
+            required=False,
+            enum=["high", "medium", "general"],
+        ),
+    ],
+    "search_hotels": [
+        ToolParameterRule(name="city", type="string", required=True, max_length=100),
+        ToolParameterRule(name="min_price", type="integer", required=False, minimum=0, maximum=1000000),
+        ToolParameterRule(name="max_price", type="integer", required=False, minimum=0, maximum=1000000),
+        ToolParameterRule(name="min_star", type="integer", required=False, minimum=0, maximum=5),
+    ],
+    "search_restaurants": [
+        ToolParameterRule(name="city", type="string", required=True, max_length=100),
+        ToolParameterRule(name="min_price", type="integer", required=False, minimum=0, maximum=1000000),
+        ToolParameterRule(name="max_price", type="integer", required=False, minimum=0, maximum=1000000),
     ],
 }
 

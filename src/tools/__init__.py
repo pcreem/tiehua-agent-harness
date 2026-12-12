@@ -30,7 +30,6 @@ from .attractions import (
 )
 from .hotel import HotelSearchTool, HotelSearchInput, HotelSearchOutput, search_hotels
 from .restaurant import RestaurantSearchTool, RestaurantSearchInput, RestaurantSearchOutput, search_restaurants
-from .event import EventSearchTool, EventSearchInput, EventSearchOutput, search_events
 from .transport import TransportTool, TransportInput, TransportOutput, get_transport_info
 from .knowledge import KnowledgeSearchTool, KnowledgeSearchInput, KnowledgeSearchOutput, search_knowledge
 
@@ -41,7 +40,7 @@ def register_default_tools() -> ToolRegistry:
     Idempotent: safe to call multiple times.
     """
     registry = get_tool_registry()
-    defaults = [WeatherTool(), AttractionsTool(), NearbyAttractionTool(), RandomAttractionTool(), AttractionComparisonTool(), TransportTool(), KnowledgeSearchTool(), HotelSearchTool(), RestaurantSearchTool(), EventSearchTool()]
+    defaults = [WeatherTool(), AttractionsTool(), NearbyAttractionTool(), RandomAttractionTool(), AttractionComparisonTool(), TransportTool(), KnowledgeSearchTool(), HotelSearchTool(), RestaurantSearchTool()]
     for tool in defaults:
         if tool.name not in registry._tools:
             registry.register(tool)
@@ -96,8 +95,4 @@ __all__ = [
     "RestaurantSearchInput",
     "RestaurantSearchOutput",
     "search_restaurants",
-    "EventSearchTool",
-    "EventSearchInput",
-    "EventSearchOutput",
-    "search_events",
 ]

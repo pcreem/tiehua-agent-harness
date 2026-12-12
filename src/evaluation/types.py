@@ -9,14 +9,37 @@ class EvaluatorStatus(str, Enum):
     PASS = "pass"
     FAIL = "fail"
     ERROR = "error"
+    INSUFFICIENT_EVIDENCE = "insufficient_evidence"
 
 
 class EvaluationCriterion(str, Enum):
+    # Legacy criteria (kept for backward compatibility)
     WEATHER_TOOL_CALLED = "weather_tool_called"
     ATTRACTION_TOOL_CALLED = "attraction_tool_called"
     ANSWER_NOT_EMPTY = "answer_not_empty"
     RAIN_SUITABILITY = "rain_suitability"
     GROUNDEDNESS = "groundedness"
+    # New granular criteria
+    TOOL_CALLED = "tool_called"
+    TOOL_SUCCESS = "tool_success"
+    PARAMETER_ACCURACY = "parameter_accuracy"
+    ANSWER_COMPLETENESS = "answer_completeness"
+    REQUIREMENT_MATCHING = "requirement_matching"
+
+
+# Criteria whose clear failure forces an overall FAIL (fail-fast), when applicable.
+CRITICAL_CRITERIA = {
+    EvaluationCriterion.TOOL_CALLED,
+    EvaluationCriterion.TOOL_SUCCESS,
+    EvaluationCriterion.GROUNDEDNESS,
+    EvaluationCriterion.ANSWER_NOT_EMPTY,
+    EvaluationCriterion.ANSWER_COMPLETENESS,
+}
+
+# Criteria that should never trigger an unconditional retry on failure.
+NON_RETRYABLE_STATUSES = {
+    EvaluatorStatus.INSUFFICIENT_EVIDENCE,
+}
 
 
 @dataclass
@@ -28,6 +51,11 @@ class CriterionResult:
     score: float = 1.0
     message: str = ""
     evidence: Dict[str, Any] = field(default_factory=dict)
+    status: str = "pass"
+
+    def __post_init__(self):
+        if self.status == "pass" and not self.passed:
+            self.status = "fail"
 
 
 @dataclass
@@ -52,6 +80,7 @@ class EvaluationResult:
                     "score": cr.score,
                     "message": cr.message,
                     "evidence": cr.evidence,
+                    "status": cr.status,
                 }
                 for cr in self.criteria_results
             ],

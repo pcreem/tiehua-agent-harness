@@ -52,11 +52,9 @@ class PIIDetector:
             self.anonymizer = None
 
         # Custom regex patterns for Taiwan-specific PII
-        # NOTE: Business contact info (phone, URL) is NOT PII in travel context
-        # - PHONE_TW and URL are public business contact details, not personal PII
-        # - Removed to prevent false positives on restaurant/hotel/attraction listings
         self.custom_patterns = [
             (PIIEntityType.ID_CARD, self.TW_ID_PATTERN, 0.95),
+            (PIIEntityType.PHONE_TW, self.TW_PHONE_PATTERN, 0.9),
             (PIIEntityType.EMAIL, self.EMAIL_PATTERN, 0.95),
             (PIIEntityType.CREDIT_CARD, self.CREDIT_CARD_PATTERN, 0.9),
             (PIIEntityType.IP_ADDRESS, self.IP_PATTERN, 0.8),
@@ -82,7 +80,7 @@ class PIIDetector:
 
                 violation = SafetyViolation(
                     violation_type=SafetyViolationType.PII_DETECTED,
-                    severity="medium",
+                    severity="high" if entity_type == PIIEntityType.PHONE_TW else "medium",
                     message=f"PII detected: {entity_type.value}",
                     location=location,
                     details={
@@ -90,7 +88,7 @@ class PIIDetector:
                         "position": match.span(),
                         "redacted": pii.redacted_value,
                     },
-                    suggested_action=SafetyAction.REDACT,
+                    suggested_action=SafetyAction.BLOCK if entity_type == PIIEntityType.PHONE_TW else SafetyAction.REDACT,
                     confidence=confidence,
                 )
                 result.add_violation(violation)

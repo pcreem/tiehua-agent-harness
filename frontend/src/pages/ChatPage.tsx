@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { MapPin, Sun, Route, Loader2, X, MessageCircle, AlertCircle, Activity } from "lucide-react";
-import { Attraction, ChatMessage } from "@/types";
+import { Attraction, ChatMessage, Restaurant, Hotel } from "@/types";
 import { useChatStream } from "@/hooks/useChatStream";
 import { useUIStore } from "@/stores";
 import { t } from "@/lib/i18n";
@@ -35,12 +35,17 @@ export default function ChatPage() {
   const [agentStage, setAgentStage] = useState<string | null>(null);
   const [safetyBlocked, setSafetyBlocked] = useState<{ violations: any[]; answer: string } | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
-  const [info, setInfo] = useState<{ weather?: any; transport?: any; attractions?: any[] }>({});
-  const [role, setRole] = useState("local_guide");
+  const [info, setInfo] = useState<{ weather?: any; transport?: any; attractions?: any[]; restaurants?: any[]; hotels?: any[] }>({});
+  const [role, setRole] = useState(() => {
+    const urlParams = new URLSearchParams(window.location.search);
+    return urlParams.get("role") || "local_guide";
+  });
   const language = useUIStore((state) => state.language as Language);
   const [lastQuery, setLastQuery] = useState<string>("");
   const [notice, setNotice] = useState<{ kind: "fallback" | "empty"; message: string } | null>(null);
   const [selectedAttraction, setSelectedAttraction] = useState<Attraction | null>(null);
+  const [selectedRestaurant, setSelectedRestaurant] = useState<Restaurant | null>(null);
+  const [selectedHotel, setSelectedHotel] = useState<Hotel | null>(null);
 
   // 執行流程圖狀態
   const [executionPath, setExecutionPath] = useState<string[]>([]);
@@ -141,11 +146,17 @@ export default function ChatPage() {
     const latestAssistant = [...messages].reverse().find((m) => m.role === "assistant");
     if (!latestAssistant) return;
     const toolResults = latestAssistant.tool_results || [];
-    const newInfo: { weather?: any; transport?: any; attractions?: any[] } = {};
+    const newInfo: { weather?: any; transport?: any; attractions?: any[]; restaurants?: any[]; hotels?: any[] } = {};
     for (const tr of toolResults) {
       const rd = tr.result || {};
       if (tr.name === "search_attractions" && rd.results) {
         newInfo.attractions = rd.results;
+      }
+      if (tr.name === "search_restaurants" && rd.results) {
+        newInfo.restaurants = rd.results;
+      }
+      if (tr.name === "search_hotels" && rd.results) {
+        newInfo.hotels = rd.results;
       }
       if (tr.name === "get_transport_info" && rd.success) {
         newInfo.transport = rd;
@@ -220,6 +231,62 @@ export default function ChatPage() {
         </div>
       );
     }
+    if (tr.name === "search_restaurants" && rd.results) {
+      return (
+        <div key={tr.name} className="mt-3 p-3 bg-[#F7F8F5] rounded-xl border border-[#DCE3DD]">
+          <div className="flex items-center gap-2 mb-2">
+            <MapPin className="w-4 h-4 text-[#0ea5e9]" />
+            <span className="text-sm font-semibold text-[#27332F]">{rd.count} 間餐廳</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {rd.results.slice(0, 4).map((r: Restaurant) => (
+            <div
+              key={r.id}
+              onClick={() => setSelectedRestaurant(r)}
+              className="p-2 bg-white rounded border border-[#DCE3DD] cursor-pointer hover:bg-[#E9F0E9] transition-colors"
+            >
+              <div className="flex items-center gap-2">
+                <div>
+                  <div className="text-sm font-bold text-[#27332F] truncate max-w-[120px]">{r.name}</div>
+                  {r.district && <div className="text-xs text-[#6B7280]">{r.district}</div>}
+                  {r.category && <div className="text-xs text-[#6B7280]">{r.category}</div>}
+                  {r.tel && <div className="text-xs text-[#6B7280]">電話 {r.tel}</div>}
+                </div>
+              </div>
+            </div>
+          ))}
+          </div>
+        </div>
+      );
+    }
+    if (tr.name === "search_hotels" && rd.results) {
+      return (
+        <div key={tr.name} className="mt-3 p-3 bg-[#F7F8F5] rounded-xl border border-[#DCE3DD]">
+          <div className="flex items-center gap-2 mb-2">
+            <Sun className="w-4 h-4 text-[#0ea5e9]" />
+            <span className="text-sm font-semibold text-[#27332F]">{rd.count} 間飯店</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {rd.results.slice(0, 4).map((h: Hotel) => (
+            <div
+              key={h.id}
+              onClick={() => setSelectedHotel(h)}
+              className="p-2 bg-white rounded border border-[#DCE3DD] cursor-pointer hover:bg-[#E9F0E9] transition-colors"
+            >
+              <div className="flex items-center gap-2">
+                <div>
+                  <div className="text-sm font-bold text-[#27332F] truncate max-w-[120px]">{h.name}</div>
+                  {h.district && <div className="text-xs text-[#6B7280]">{h.district}</div>}
+                  {h.price_range && <div className="text-xs text-[#6B7280]">價位 {h.price_range}</div>}
+                  {h.tel && <div className="text-xs text-[#6B7280]">電話 {h.tel}</div>}
+                </div>
+              </div>
+            </div>
+          ))}
+          </div>
+        </div>
+      );
+    }
     if (tr.name === "get_transport_info") {
       if (!rd.success) return null;
       return (
@@ -276,7 +343,7 @@ export default function ChatPage() {
   };
 
   return (
-    <div className="flex flex-col h-[calc(100vh-16rem)] max-h-[calc(100vh-16rem)]">
+    <div className="flex flex-col flex-1 min-h-0">
       {agentStage && (
         <div className="px-4 sm:px-6 lg:px-8 pt-2">
           <div className="flex items-center gap-2 bg-[#E9F0E9] text-[#183F35] px-3 py-2 rounded-lg text-sm font-medium max-w-md mx-auto mb-4">
@@ -353,11 +420,11 @@ export default function ChatPage() {
 
         {/* 中間：聊天訊息 */}
         <div className="flex-1 flex flex-col min-w-0">
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 scroll-smooth" ref={scrollRef}>
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 scroll-smooth min-h-[60vh]" ref={scrollRef}>
             {messages.length === 0 && !isStreaming && !safetyBlocked && (
               <div className="flex flex-col items-center justify-center h-full text-[#6B7280]">
                 <MapPin className="w-12 h-12 mb-4 opacity-50" />
-                <p className="text-lg">歡迎使用台灣旅遊 AI 助理</p>
+                <p className="text-lg">歡迎使用台灣旅遊 {t(language, "nav_chat")}</p>
                 <p className="text-sm mt-2">試試問：「從中正紀念堂開車到北投要多久？有什麼景點推薦嗎？」</p>
               </div>
             )}
@@ -374,7 +441,7 @@ export default function ChatPage() {
                   {msg.role === "assistant" && msg.status === "streaming" && (
                     <div className="flex items-center gap-2 mb-1">
                       <Loader2 className="w-3 h-3 animate-spin" />
-                      <span className="text-xs font-medium text-[#6B7280]">AI 助理 回應中…</span>
+                      <span className="text-xs font-medium text-[#6B7280]">{t(language, "nav_chat")} 回應中…</span>
                     </div>
                   )}
                   {msg.role === "assistant" && msg.status !== "streaming" && (
@@ -382,12 +449,12 @@ export default function ChatPage() {
                       {msg.status === "failed" ? (
                         <>
                           <span className="w-2 h-2 rounded-full bg-[#dc2626]" />
-                          <span className="text-xs font-medium text-[#dc2626]">AI 助理 失敗</span>
+                          <span className="text-xs font-medium text-[#dc2626]">{t(language, "nav_chat")} 失敗</span>
                         </>
                       ) : (
                         <>
                           <span className="w-2 h-2 rounded-full bg-[#22c55e]" />
-                          <span className="text-xs font-medium text-[#6B7280]">AI 助理</span>
+                          <span className="text-xs font-medium text-[#6B7280]">{t(language, "nav_chat")}</span>
                         </>
                       )}
                     </div>
@@ -500,6 +567,194 @@ export default function ChatPage() {
                         <div className="flex items-center gap-1">
                           <a
                             href={selectedAttraction.website_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[#0ea5e9] hover:underline text-sm"
+                          >
+                            🌐 官方網站
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+            {selectedRestaurant && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+                <div
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedRestaurant(null);
+                  }}
+                  className="absolute inset-0 z-0 bg-black/40 backdrop-blur-sm"
+                />
+                <div className="relative z-20 bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85vh] overflow-y-auto border border-[#DCE3DD]">
+                  <div className="p-4 border-b border-[#DCE3DD] flex items-center justify-between">
+                    <h2 className="text-lg font-bold text-[#27332F]">{selectedRestaurant.name}</h2>
+                    <button
+                      onClick={() => setSelectedRestaurant(null)}
+                      className="p-2 hover:bg-[#E9F0E9] rounded-lg"
+                    >
+                      <X className="w-5 h-5 text-[#6B7280]" />
+                    </button>
+                  </div>
+                  <div className="p-4 space-y-4">
+                    <div className="space-y-2 text-sm">
+                      {selectedRestaurant.city || selectedRestaurant.district && (
+                        <div className="flex items-center gap-1 text-[#6B7280]">
+                          <span className="text-[#0ea5e9]">📍</span>
+                          <span>
+                            {selectedRestaurant.city} {selectedRestaurant.district}
+                          </span>
+                        </div>
+                      )}
+                      {selectedRestaurant.category && (
+                        <div className="flex items-center gap-1 text-[#6B7280]">
+                          <span className="text-[#0ea5e9]">🏷️</span>
+                          <span>類別：{selectedRestaurant.category}</span>
+                        </div>
+                      )}
+                      {selectedRestaurant.tel && (
+                        <div className="flex items-start gap-1 text-[#6B7280]">
+                          <span className="text-[#0ea5e9]">📞</span>
+                          <span>電話：{selectedRestaurant.tel}</span>
+                        </div>
+                      )}
+                      {selectedRestaurant.address && (
+                        <div className="flex items-start gap-1 text-[#6B7280]">
+                          <span className="text-[#0ea5e9]">📮</span>
+                          <span>地址：{selectedRestaurant.address}</span>
+                        </div>
+                      )}
+                      {selectedRestaurant.price_range && (
+                        <div className="flex items-start gap-1 text-[#6B7280]">
+                          <span className="text-[#0ea5e9]">💰</span>
+                          <span>價位：{selectedRestaurant.price_range}</span>
+                        </div>
+                      )}
+                      {selectedRestaurant.opentime && (
+                        <div>
+                          <div className="font-semibold text-[#27332F] mb-1">營業時間</div>
+                          <p className="text-[#27332F] leading-relaxed">
+                            {selectedRestaurant.opentime}
+                          </p>
+                        </div>
+                      )}
+                      {selectedRestaurant.description && (
+                        <div>
+                          <div className="font-semibold text-[#27332F] mb-1">簡介</div>
+                          <p className="text-[#27332F] leading-relaxed">
+                            {selectedRestaurant.description}
+                          </p>
+                        </div>
+                      )}
+                      {selectedRestaurant.parking_info && (
+                        <div>
+                          <div className="font-semibold text-[#27332F] mb-1">停車資訊</div>
+                          <p className="text-[#27332F] leading-relaxed">
+                            {selectedRestaurant.parking_info}
+                          </p>
+                        </div>
+                      )}
+                      {selectedRestaurant.website_url && (
+                        <div className="flex items-center gap-1">
+                          <a
+                            href={selectedRestaurant.website_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[#0ea5e9] hover:underline text-sm"
+                          >
+                            🌐 官方網站
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+            {selectedHotel && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+                <div
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedHotel(null);
+                  }}
+                  className="absolute inset-0 z-0 bg-black/40 backdrop-blur-sm"
+                />
+                <div className="relative z-20 bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85vh] overflow-y-auto border border-[#DCE3DD]">
+                  <div className="p-4 border-b border-[#DCE3DD] flex items-center justify-between">
+                    <h2 className="text-lg font-bold text-[#27332F]">{selectedHotel.name}</h2>
+                    <button
+                      onClick={() => setSelectedHotel(null)}
+                      className="p-2 hover:bg-[#E9F0E9] rounded-lg"
+                    >
+                      <X className="w-5 h-5 text-[#6B7280]" />
+                    </button>
+                  </div>
+                  <div className="p-4 space-y-4">
+                    <div className="space-y-2 text-sm">
+                      {selectedHotel.city || selectedHotel.district && (
+                        <div className="flex items-center gap-1 text-[#6B7280]">
+                          <span className="text-[#0ea5e9]">📍</span>
+                          <span>
+                            {selectedHotel.city} {selectedHotel.district}
+                          </span>
+                        </div>
+                      )}
+                      {selectedHotel.rating_star && (
+                        <div className="flex items-center gap-1 text-[#6B7280]">
+                          <span className="text-[#0ea5e9]">⭐</span>
+                          <span>星級：{selectedHotel.rating_star}</span>
+                        </div>
+                      )}
+                      {selectedHotel.price_range && (
+                        <div className="flex items-start gap-1 text-[#6B7280]">
+                          <span className="text-[#0ea5e9]">💰</span>
+                          <span>價位：{selectedHotel.price_range}</span>
+                        </div>
+                      )}
+                      {selectedHotel.tel && (
+                        <div className="flex items-start gap-1 text-[#6B7280]">
+                          <span className="text-[#0ea5e9]">📞</span>
+                          <span>電話：{selectedHotel.tel}</span>
+                        </div>
+                      )}
+                      {selectedHotel.address && (
+                        <div className="flex items-start gap-1 text-[#6B7280]">
+                          <span className="text-[#0ea5e9]">📮</span>
+                          <span>地址：{selectedHotel.address}</span>
+                        </div>
+                      )}
+                      {selectedHotel.facility && (
+                        <div>
+                          <div className="font-semibold text-[#27332F] mb-1">設施</div>
+                          <p className="text-[#27332F] leading-relaxed">
+                            {selectedHotel.facility}
+                          </p>
+                        </div>
+                      )}
+                      {selectedHotel.room_type && (
+                        <div>
+                          <div className="font-semibold text-[#27332F] mb-1">房型</div>
+                          <p className="text-[#27332F] leading-relaxed">
+                            {selectedHotel.room_type}
+                          </p>
+                        </div>
+                      )}
+                      {selectedHotel.description && (
+                        <div>
+                          <div className="font-semibold text-[#27332F] mb-1">簡介</div>
+                          <p className="text-[#27332F] leading-relaxed">
+                            {selectedHotel.description}
+                          </p>
+                        </div>
+                      )}
+                      {selectedHotel.website_url && (
+                        <div className="flex items-center gap-1">
+                          <a
+                            href={selectedHotel.website_url}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="text-[#0ea5e9] hover:underline text-sm"

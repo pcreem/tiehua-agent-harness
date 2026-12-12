@@ -35,6 +35,64 @@ CUISINE_CLASS_MAP: Dict[int, str] = {
 }
 
 
+# ---------------------------------------------------------------------------
+# Shared helpers for service status & suspension notes
+# ---------------------------------------------------------------------------
+SERVICE_STATUS_MAP = {
+    0: "normal",
+    1: "normal",
+    3: "closed_or_suspended",
+}
+
+EVENT_STATUS_MAP = {
+    "EventScheduled": "normal",
+    "EventCancelled": "closed_or_suspended",
+}
+
+# 暫停營運原因關鍵字（從景點/餐廳/活動名稱中推斷）
+SUSPENSION_KEYWORDS = [
+    "暫停營業", "封閉中", "施工閉園", "休園", "暫停開放",
+    "停止營業", "整修中", "維修中",
+]
+
+
+def _infer_suspension_reason(name: str) -> str:
+    """從名稱推斷暫停營運原因。"""
+    for kw in SUSPENSION_KEYWORDS:
+        if kw in name:
+            return f"{kw}"
+    return "服務狀態標示為暫停營運"
+
+
+def _make_suspension_note(status, name: str, update_time: str):
+    """若狀態表示暫停營運，回傳 suspension_note 字典；否則回傳 None。"""
+    is_suspended = False
+    if isinstance(status, (int, float)):
+        is_suspended = status in (3,)
+    elif isinstance(status, str):
+        is_suspended = status in ("EventCancelled", "closed_or_suspended", "3")
+
+    if not is_suspended:
+        return None
+
+    reason = _infer_suspension_reason(name)
+    return {
+        "reason": reason,
+        "last_updated": update_time,
+        "message": (
+            f"此場所目前為暫停營運（{reason}），資料最後更新於 {update_time}，"
+            "建議出發前再次確認。"
+        ),
+    }
+
+
+def _normalize_category(code_name: str) -> str:
+    """將 CuisineClasses 映射後的名稱正規化，避免出現「類別116」這種代碼殘留。"""
+    if not code_name or code_name.startswith("類別"):
+        return "其他"
+    return code_name
+
+
 def _safe_str(v: Any, default: str = "") -> str:
     if v is None:
         return default
@@ -124,6 +182,11 @@ def convert_hotels(raw_path: Path, out_path: Path) -> int:
         stars = _safe_int(h.get("HotelStars"))
         hotel_classes = h.get("HotelClasses") or []
 
+        service_status = h.get("ServiceStatus")
+        suspension_note = _make_suspension_note(
+            service_status, _safe_str(h.get("HotelName")), _safe_str(h.get("UpdateTime"))
+        )
+
         out_hotels.append({
             "id": _safe_str(h.get("HotelID")),
             "name": _safe_str(h.get("HotelName")),
@@ -156,6 +219,12 @@ def convert_hotels(raw_path: Path, out_path: Path) -> int:
             "social_media": [],
             "attraction_classes": [],
             "last_updated": _safe_str(h.get("UpdateTime")),
+            # New fields from raw
+            "service_status": service_status,
+            "suspension_note": suspension_note,
+            "check_times": _safe_str(h.get("CheckTimes")),
+            "service_info": _safe_str(h.get("ServiceInfo")),
+            "room_info": _safe_str(h.get("RoomInfo")),
         })
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -173,7 +242,7 @@ def convert_hotels(raw_path: Path, out_path: Path) -> int:
 # ===========================================================================
 # Restaurant conversion
 # ===========================================================================
-def convert_restaurants(raw_path: Path, out_path: Path) -> int:
+def convert_restaurants(raw_path: Path, out_path: Path, service_time_lookup: dict | None = None) -> int:
     with open(raw_path, "r", encoding="utf-8-sig") as f:
         data = json.load(f)
 
@@ -187,9 +256,27 @@ def convert_restaurants(raw_path: Path, out_path: Path) -> int:
 
         cuisine_codes = r.get("CuisineClasses") or []
         cuisine_names = [CUISINE_CLASS_MAP.get(c, f"類別{c}") for c in cuisine_codes]
+        cuisine_names = [_normalize_category(c) for c in cuisine_names]
+
+        aid = _safe_str(r.get("RestaurantID"))
+        service_status = r.get("ServiceStatus")
+        suspension_note = _make_suspension_note(
+            service_status, _safe_str(r.get("RestaurantName")), _safe_str(r.get("UpdateTime"))
+        )
+
+        # Service times from RestaurantServiceTimeList.json
+        service_times = []
+        st_detail = (service_time_lookup or {}).get(aid, {})
+        for st in st_detail.get("ServiceTimes", []) or []:
+            service_times.append({
+                "name": _safe_str(st.get("Name")),
+                "days": ", ".join(st.get("ServiceDays", []) or []),
+                "start_time": _safe_str(st.get("StartTime")),
+                "end_time": _safe_str(st.get("EndTime")),
+            })
 
         out_restaurants.append({
-            "id": _safe_str(r.get("RestaurantID")),
+            "id": aid,
             "name": _safe_str(r.get("RestaurantName")),
             "city": addr["city"],
             "district": addr["town"],
@@ -210,6 +297,10 @@ def convert_restaurants(raw_path: Path, out_path: Path) -> int:
             "facility": ", ".join(_safe_str(x) for x in (r.get("Facilities") or [])),
             "service_time_info": _safe_str(r.get("ServiceTimeInfo")),
             "last_updated": _safe_str(r.get("UpdateTime")),
+            # New fields from raw
+            "service_status": service_status,
+            "suspension_note": suspension_note,
+            "service_times": service_times,
         })
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -242,6 +333,11 @@ def convert_events(raw_path: Path, out_path: Path) -> int:
         start = _safe_str(e.get("StartDateTime"))
         end = _safe_str(e.get("EndDateTime"))
 
+        event_status = e.get("EventStatus")
+        suspension_note = _make_suspension_note(
+            event_status, _safe_str(e.get("EventName")), _safe_str(e.get("UpdateTime"))
+        )
+
         out_events.append({
             "id": _safe_str(e.get("EventID")),
             "title": _safe_str(e.get("EventName")),
@@ -257,8 +353,14 @@ def convert_events(raw_path: Path, out_path: Path) -> int:
             "contact_tel": (_extract_phones(e)[0] if _extract_phones(e) else None),
             "source": "taiwan-tourism-bureau",
             "images": _extract_images(e),
-            "tags": [],
+            "tags": e.get("Tags", []) or [],
             "last_updated": _safe_str(e.get("UpdateTime")),
+            # New fields from raw
+            "event_status": event_status,
+            "service_status": event_status,
+            "suspension_note": suspension_note,
+            "is_free": bool(e.get("IsAccessibleForFree", 0)) == 1,
+            "fee_info": _safe_str(e.get("FeeInfo")),
         })
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -285,9 +387,20 @@ def main() -> None:
     )
     print(f"Hotels converted: {h_count}")
 
+    # Load RestaurantServiceTimeList.json as lookup by RestaurantID
+    service_time_lookup = {}
+    st_path = RAW_DIR / "restaurant_raw" / "RestaurantServiceTimeList.json"
+    if st_path.exists():
+        with open(st_path, "r", encoding="utf-8-sig") as f:
+            st_data = json.load(f)
+        for item in st_data.get("RestaurantServiceTimes", []):
+            service_time_lookup[item.get("RestaurantID")] = item
+        print(f"Loaded restaurant service time details: {len(service_time_lookup)}")
+
     r_count = convert_restaurants(
         RAW_DIR / "restaurant_raw" / "RestaurantList.json",
         PROCESSED_DIR / "restaurants.json",
+        service_time_lookup=service_time_lookup,
     )
     print(f"Restaurants converted: {r_count}")
 

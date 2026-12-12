@@ -21,7 +21,7 @@ Safety guardrails wrap every stage: input check (Prompt Injection / PII / toxic 
 ## Data Flow
 
 1. Data sources: Taiwan Tourism Bureau open data (AttractionList / FeeList / ServiceTimeList / RestaurantList / EventList).
-2. Processing: `scripts/update_data.py` + `scripts/merge_attraction_data.py` -> unified schema v2.
+2. Processing: `scripts/convert_tourism_data.py` + `scripts/merge_attraction_data.py` -> unified schema v2.
 3. Storage: `data/processed/*.json`, `data/chroma` (Chroma).
 4. Retrieval: hybrid vector + keyword search with metadata filtering by category/tags/city.
 5. Execution: LangGraph harness routes input through safety -> agent -> safety -> evaluation -> retry/fallback.
@@ -50,8 +50,8 @@ Each case specifies required/forbidden tools, required facts, groundedness requi
 
 ## Automation
 
-- `scripts/update_data.py` — pulls latest open data from Taiwan Tourism Bureau.
-- `scripts/merge_attraction_data.py` — merges List/Fee/ServiceTime into unified schema v2 with deduplicated tags.
+- `scripts/convert_tourism_data.py` — converts Hotel/Restaurant/Event raw open data into unified schema v2.
+- `scripts/merge_attraction_data.py` — merges Attraction List/Fee/ServiceTime into unified schema v2 with deduplicated tags.
 - `scripts/audit_poi_content.py` — batch LLM audit for hallucination, format, freshness.
 - `scripts/generate_qa_report.py` — LLM-as-a-Judge conversation quality report.
 - `scripts/run_evaluation.py` — runs the harness against test datasets.

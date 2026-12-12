@@ -29,6 +29,42 @@ export interface Attraction {
   distance_km?: number;
 }
 
+export interface Restaurant {
+  id?: string;
+  name: string;
+  city: string;
+  district?: string;
+  address?: string;
+  tel?: string;
+  category?: string;
+  price_range?: string;
+  latitude?: number;
+  longitude?: number;
+  website_url?: string;
+  description?: string;
+  opentime?: string;
+  parking_info?: string;
+  source?: string;
+}
+
+export interface Hotel {
+  id?: string;
+  name: string;
+  city: string;
+  district?: string;
+  address?: string;
+  tel?: string;
+  rating_star?: number;
+  price_range?: string;
+  latitude?: number;
+  longitude?: number;
+  website_url?: string;
+  description?: string;
+  facility?: string;
+  room_type?: string;
+  source?: string;
+}
+
 export function normalizeAttraction(backend: any): Attraction {
   return {
     id: backend.id,

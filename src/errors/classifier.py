@@ -186,7 +186,9 @@ class ErrorClassifier:
             ))
             return errors
 
-        if status == "fail":
+        # Any non-pass status (fail, insufficient_evidence, etc.) is a
+        # recoverable evaluation failure that should trigger retry.
+        if status != "pass":
             error_type_str = evaluation_result.get("error_type", "evaluation_failure")
 
             error_type_map = {

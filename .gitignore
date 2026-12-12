@@ -2,6 +2,7 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+.ruff_cache/
 .venv/
 venv/
 .DS_Store
@@ -16,3 +17,20 @@ evaluation/reports/*.json
 /data/chroma/
 /data/chroma_injection/
 data/app.db
+
+# Frontend dependencies
+frontend/node_modules/
+frontend/.vite/
+frontend/dist/
+
+# IDE
+.vscode/
+.idea/
+
+# Kilo config
+.kilo/
+
+# Backup files
+*.bak
+*.bak2
+*.backup

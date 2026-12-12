@@ -255,6 +255,33 @@ nvidia/nemotron-3.5-lightning:free
 
  所有 model identifier 必須由 configuration 管理，不得硬編碼於 business logic。
 
+### 3.2 GeoExtractor — 地理位置提取與容錯
+
+**檔案：** `src/geo/geo_extractor.py`
+
+GeoExtractor 負責從使用者查詢中結構化提取地理實體（city、district、landmark、neighborhood）。
+
+**執行策略：**
+1. 優先使用 LLM function calling 做結構化擷取（`tool_choice="required"`）。
+2. 若 LLM 呼叫失敗（含 `429` 速率限制、timeout、網路錯誤等暫時性錯誤），自動重試最多 3 次，採指數退避。
+3. 若 LLM 全部失敗，自動降級使用 `LocationResolver`（字典兜底）提取，確保地理資訊不會靜默丟失。
+4. 若兩者皆無結果，回傳 `None`；呼叫端（AgentCore / IntentRouter）應據此決定是否向使用者請澄清（例如城市不明確的 `中山區`）。
+
+**容錯行為範例：**
+- `我明天想去台北玩` → `city=臺北市`
+- `我想去中正紀念堂附近走走` → `city=臺北市, district=中正區, landmark=中正紀念堂`
+- `我想去中山區附近旅遊`（無城市）→ `None`（觸發澄清）
+
+不要在 business logic 中維護獨立的地標/城市對照表；一律使用 `src/geo/location_resolver.py` 作為單一事實來源。
+
+### 3.3 系統提示詞注入今日日期
+
+**檔案：** `src/agent_core/agent_core.py` (`_build_system_prompt`)
+
+AgentCore 的系統提示詞會在開頭自動預pend `【今日日期：YYYY-MM-DD】`，讓 LLM 知道基準日期。這可避免天氣查詢時「明天」與預報資料日期不對齊的問題。
+
+不要在 LLM 提示詞中假設固定日期；一律以 `datetime.now()` 於執行時動態產生。
+
 ---
 
  # 4\. Project Structure

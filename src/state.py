@@ -61,7 +61,7 @@ class AgentState:
 
     # Multilingual & Intent fields (P1)
     language: str = "zh-TW"          # Detected/selected language: zh-TW, en, ja
-    user_intent: str = "unknown"     # Classified intent: weather, attraction, general, mixed
+    user_intent: str = "unknown"     # Classified intent: weather, attraction, hotel, restaurant, event, transport, general, mixed
     intent_confidence: float = 0.0   # Confidence score for intent classification
 
     # Conversation memory for multi-turn dialogue (P2)

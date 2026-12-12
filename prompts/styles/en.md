@@ -13,7 +13,7 @@
 - **Structure**: Bullet points, numbered lists for clarity
 
 ## Format Conventions
-- **Place Names**: Taipei, Taichung, Kaohsiung, Taitung (standard English names)
+- **Place Names**: Taipei, Taichung, Kaohsiung, Taitung (standard English names; 20+ Taiwan cities/counties supported)
 - **Dates**: January 15, 2024 / Jan 15, 2024
 - **Time**: 10:00 AM, 2:30 PM
 - **Currency**: NT$1,500 / TWD 1,500

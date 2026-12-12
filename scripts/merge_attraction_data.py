@@ -47,6 +47,93 @@ ATTRACTION_CLASS_MAP = {
 
 DEFAULT_CATEGORY = "sightseeing"
 
+# 服務狀態代碼對應說明（供 downstream 參考）
+SERVICE_STATUS_MAP = {
+    0: "normal",
+    1: "normal",
+    3: "closed_or_suspended",
+}
+
+# 暫停營運原因關鍵字（從景點名稱中推斷）
+SUSPENSION_KEYWORDS = [
+    "暫停營業", "封閉中", "施工閉園", "休園", "暫停開放",
+    "停止營業", "整修中", "維修中",
+]
+
+
+def _normalize_family_suitability(value: str) -> str:
+    """將舊資料的非標準值對齊到 taxonomy (high/medium/low/unknown)。"""
+    if value == "family_friendly":
+        return "high"
+    if value in ("high", "medium", "low", "unknown"):
+        return value
+    return "unknown"
+
+
+def _judge_family_suitability(tags, category, name):
+    """根據 Tags、類別和名稱判斷親子適合度，避免硬編碼預設值。"""
+    tag_str = " ".join(tags or [])
+    name_str = name or ""
+    category_str = (category or "").lower()
+
+    high_keywords = ["親子", "家庭", "兒童", "孩童", "親子共遊", "兒童館", "水族館", "動物園", "遊樂場", "科學館"]
+    medium_keywords = ["博物館", "美術館", "紀念館", "文化館", "圖書館", "教育", "展覽"]
+    low_keywords = ["夜市", "酒吧", "KTV", "菸酒", "夜總會", "成人"]
+
+    # low：不適合親子/長者的場域
+    if any(k in tag_str for k in low_keywords) or any(k in name_str for k in low_keywords):
+        return "low"
+    if category_str in ("activity", "sightseeing") and any(k in tag_str for k in ["夜市", "酒吧"]):
+        return "low"
+
+    # high：明確標記親子/家庭，或屬於兒童友善類別
+    if any(k in tag_str for k in high_keywords):
+        return "high"
+    if any(k in name_str for k in ["科學館", "兒童", "水族館", "動物園", "遊樂場", "親子"]):
+        return "high"
+    if category_str in ("activity", "sightseeing") and any(k in tag_str for k in ["教育", "互動", "體驗"]):
+        return "high"
+
+    # medium：博物館、美術館等教育場域
+    if any(k in tag_str for k in medium_keywords):
+        return "medium"
+    if any(k in name_str for k in ["博物館", "美術館", "紀念館", "文化中心", "圖書館"]):
+        return "medium"
+
+    return "unknown"
+
+
+def _judge_indoor_outdoor(tags, description, category):
+    """根據 Tags 與 Description 判斷室內/室外，避免硬編碼預設值。"""
+    tag_str = " ".join(tags or [])
+    desc = description or ""
+    category_str = (category or "").lower()
+    indoor_keywords = [
+        "博物館", "美術館", "科學館", "展覽館", "紀念館",
+        "圖書館", "文化館", "公會堂", "展示館", "陳列館",
+        "遊客中心", "水族館", "動物園", "劇場", "音樂廳",
+    ]
+    indoor_desc_keywords = [
+        "室內", "展覽館", "博物館", "美術館", "科學館", "紀念館",
+        "文化館", "公會堂", "展示館", "陳列館", "館內", "展廳",
+    ]
+    if any(k in tag_str for k in indoor_keywords) or any(
+        k in desc for k in indoor_desc_keywords
+    ):
+        return "indoor"
+    # 室內類別
+    if category_str in ("sightseeing", "activity") and any(k in tag_str for k in ["博物館", "美術館", "科學館"]):
+        return "indoor"
+    return "unknown"
+
+
+def _infer_suspension_reason(name: str) -> str:
+    """從景點名稱推斷暫停營運原因。"""
+    for kw in SUSPENSION_KEYWORDS:
+        if kw in name:
+            return f"{kw}"
+    return "服務狀態標示為暫停營運"
+
 
 def map_category(attraction_classes):
     """Map numeric AttractionClasses to category string."""
@@ -59,8 +146,14 @@ def map_category(attraction_classes):
     return DEFAULT_CATEGORY
 
 
-def convert_attraction(item):
-    """Convert a single new-format attraction to the existing schema."""
+def convert_attraction(item, fee_lookup: dict | None = None, service_time_lookup: dict | None = None):
+    """Convert a single new-format attraction to the existing schema.
+
+    Args:
+        item: Raw attraction record from AttractionList.json.
+        fee_lookup: Optional dict mapping AttractionID -> fee detail from AttractionFeeList.json.
+        service_time_lookup: Optional dict mapping AttractionID -> service time detail from AttractionServiceTimeList.json.
+    """
     postal = item.get("PostalAddress", {}) or {}
     images = item.get("Images", []) or []
 
@@ -76,8 +169,58 @@ def convert_attraction(item):
     telephones = item.get("Telephones", []) or []
     phone_list = [t.get("Tel", "") for t in telephones if t.get("Tel")]
 
+    aid = item.get("AttractionID", "")
+    fee_detail = (fee_lookup or {}).get(aid, {})
+    service_time_detail = (service_time_lookup or {}).get(aid, {})
+
+    # Map category classes to string for family/indoor judgment
+    mapped_category = map_category(item.get("AttractionClasses", []))
+
+    # Build fee_info from FeeList (more detailed than raw FeeInfo)
+    fees = fee_detail.get("Fees", []) if fee_detail else []
+    if fees:
+        fee_parts = []
+        for f in fees:
+            name = f.get("Name", "")
+            price = f.get("Price")
+            desc = f.get("Description", "")
+            price_str = f"{price}元" if price is not None else "免費"
+            if desc:
+                fee_parts.append(f"{name}({price_str}): {desc}")
+            else:
+                fee_parts.append(f"{name}({price_str})")
+        fee_info = "; ".join(fee_parts)
+    else:
+        fee_info = item.get("FeeInfo", "") or ""
+
+    # Build service_times from ServiceTimeList (more detailed than raw ServiceTimeInfo)
+    service_times = service_time_detail.get("ServiceTimes", []) if service_time_detail else []
+    service_times_list = []
+    for st in service_times:
+        start = st.get("StartTime", "")
+        end = st.get("EndTime", "")
+        days = ", ".join(st.get("ServiceDays", []) or [])
+        name = st.get("Name", "")
+        service_times_list.append({
+            "name": name,
+            "days": days,
+            "start_time": start,
+            "end_time": end,
+        })
+
+    # Suspension note when status == 3
+    service_status = item.get("ServiceStatus")
+    suspension_note = None
+    if service_status == 3:
+        reason = _infer_suspension_reason(item.get("AttractionName", ""))
+        suspension_note = {
+            "reason": reason,
+            "last_updated": item.get("UpdateTime", ""),
+            "message": f"此景點目前為暫停營運（{reason}），資料最後更新於 {item.get('UpdateTime', '')}，建議出發前再次確認。",
+        }
+
     return {
-        "id": item.get("AttractionID", ""),
+        "id": aid,
         "name": item.get("AttractionName", ""),
         "city": postal.get("City", ""),
         "district": postal.get("Town", ""),
@@ -87,10 +230,19 @@ def convert_attraction(item):
         "address": postal.get("StreetAddress", ""),
         "latitude": item.get("PositionLat"),
         "longitude": item.get("PositionLon"),
-        "family_suitability": "general",
-        "indoor_outdoor": "outdoor",
+        "family_suitability": _judge_family_suitability(
+            item.get("Tags", []),
+            mapped_category,
+            item.get("AttractionName", ""),
+        ),
+        "indoor_outdoor": _judge_indoor_outdoor(
+            item.get("Tags", []), item.get("Description", ""),
+            mapped_category,
+        ),
         "source": "交通部觀光署開放資料",
         "source_url": item.get("WebsiteURL", ""),
+        "map_urls": item.get("MapURLs", []) or [],
+        "service_status": service_status,
         "last_updated": item.get("UpdateTime", ""),
         # New enriched fields
         "images": image_list,
@@ -102,6 +254,10 @@ def convert_attraction(item):
         "attraction_classes": item.get("AttractionClasses", []) or [],
         "is_free": item.get("IsAccessibleForFree"),
         "visit_duration": item.get("VisitDuration"),
+        # From FeeList / ServiceTimeList
+        "fee_info": fee_info,
+        "service_times": service_times_list,
+        "suspension_note": suspension_note,
     }
 
 
@@ -129,8 +285,30 @@ def main():
     new_attractions = new_data.get("Attractions", [])
     print(f"New attractions: {len(new_attractions)}")
 
+    # Load FeeList and ServiceTimeList as lookups by AttractionID
+    fee_lookup = {}
+    fee_path = BASE_DIR / "data" / "raw" / "attraction_new" / "AttractionFeeList.json"
+    if fee_path.exists():
+        with open(fee_path, "r", encoding="utf-8-sig") as f:
+            fee_data = json.load(f)
+        for item in fee_data.get("AttractionFees", []):
+            fee_lookup[item.get("AttractionID")] = item
+        print(f"Loaded fee details: {len(fee_lookup)}")
+
+    service_time_lookup = {}
+    st_path = BASE_DIR / "data" / "raw" / "attraction_new" / "AttractionServiceTimeList.json"
+    if st_path.exists():
+        with open(st_path, "r", encoding="utf-8-sig") as f:
+            st_data = json.load(f)
+        for item in st_data.get("AttractionServiceTimes", []):
+            service_time_lookup[item.get("AttractionID")] = item
+        print(f"Loaded service time details: {len(service_time_lookup)}")
+
     # Convert new data
-    converted = [convert_attraction(it) for it in new_attractions]
+    converted = [
+        convert_attraction(it, fee_lookup, service_time_lookup)
+        for it in new_attractions
+    ]
     converted_by_id = {c["id"]: c for c in converted if c.get("id")}
 
     # Merge: existing entries enriched with new data, plus new-only entries
@@ -158,10 +336,32 @@ def main():
                 # Use new data's address/phones if more complete
                 "address": new_attr.get("address", existing_attr.get("address", "")),
                 "last_updated": new_attr.get("last_updated", existing_attr.get("last_updated", "")),
+                # New fields derived from raw data (not hardcoded defaults)
+                "family_suitability": _normalize_family_suitability(
+                    new_attr.get("family_suitability", existing_attr.get("family_suitability", "unknown"))
+                ),
+                "indoor_outdoor": new_attr.get("indoor_outdoor", existing_attr.get("indoor_outdoor", "unknown")),
+                "service_status": new_attr.get("service_status", existing_attr.get("service_status")),
+                "map_urls": new_attr.get("map_urls", existing_attr.get("map_urls", [])),
+                "fee_info": new_attr.get("fee_info", existing_attr.get("fee_info", "")),
+                "service_times": new_attr.get("service_times", existing_attr.get("service_times", [])),
+                "suspension_note": new_attr.get("suspension_note", existing_attr.get("suspension_note")),
             })
             enriched_count += 1
         else:
-            merged_attr = existing_attr
+            merged_attr = existing_attr.copy()
+            merged_attr["family_suitability"] = _normalize_family_suitability(
+                _judge_family_suitability(
+                    existing_attr.get("tags", []),
+                    existing_attr.get("category", ""),
+                    existing_attr.get("name", ""),
+                )
+            )
+            merged_attr["indoor_outdoor"] = _judge_indoor_outdoor(
+                existing_attr.get("tags", []),
+                existing_attr.get("description", ""),
+                existing_attr.get("category", ""),
+            )
         merged.append(merged_attr)
 
     # Add new-only attractions

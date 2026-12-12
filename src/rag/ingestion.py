@@ -52,6 +52,11 @@ def _document_text(attr: Dict[str, Any]) -> str:
     if family_suitability:
         parts.append(f"適用對象：{family_suitability}")
 
+    service_status = attr.get("service_status")
+    if service_status is not None:
+        status_map = {0: "正常營運", 1: "正常營運", 3: "封閉或暫停營業"}
+        parts.append(f"服務狀態：{status_map.get(service_status, '未知')}")
+
     description = attr.get("description", "")
     if description:
         parts.append(f"描述：{description}")
@@ -59,6 +64,23 @@ def _document_text(attr: Dict[str, Any]) -> str:
     fee_info = attr.get("fee_info", "")
     if fee_info:
         parts.append(f"費用：{fee_info}")
+
+    map_urls = attr.get("map_urls", [])
+    if map_urls:
+        parts.append(f"地圖連結：{', '.join(map_urls)}")
+
+    service_times = attr.get("service_times", [])
+    if service_times:
+        st_parts = []
+        for st in service_times:
+            st_parts.append(
+                f"{st.get('name','')}({st.get('days','')} {st.get('start_time','')}-{st.get('end_time','')})"
+            )
+        parts.append(f"營業時間：{'; '.join(st_parts)}")
+
+    suspension_note = attr.get("suspension_note")
+    if suspension_note:
+        parts.append(f"暫停營運提醒：{suspension_note.get('message','')}")
 
     return "\n".join(parts)
 
@@ -76,6 +98,10 @@ def _metadata(attr: Dict[str, Any]) -> Dict[str, Any]:
         "tags": json.dumps(attr.get("tags", []), ensure_ascii=False),
         "is_free": str(attr.get("is_free", "")),
         "source": attr.get("source", ""),
+        "service_status": str(attr.get("service_status", "")),
+        "map_urls": json.dumps(attr.get("map_urls", []), ensure_ascii=False),
+        "service_times": json.dumps(attr.get("service_times", []), ensure_ascii=False),
+        "suspension_note": json.dumps(attr.get("suspension_note") or {}, ensure_ascii=False),
     }
 
 

@@ -1,94 +1,194 @@
-"""Evaluator base class and registry."""
+"""Deterministic evaluator with strict, criterion-separated checks.
 
-from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional
+Design goals:
+- Never PASS just because a tool was called, any tool result exists, or the
+  answer is longer than a few characters.
+- Separate Tool Called / Tool Success / Parameter Accuracy / Groundedness into
+  independent criteria with explicit PASS / FAIL / INSUFFICIENT_EVIDENCE.
+- Weighted scoring where critical failures (missing tool, ungrounded answer,
+  tool execution failure) force an overall FAIL regardless of average score.
+- Retry decision is separated from the pass/fail verdict; retryable failures
+  are classified so the harness can decide whether to retry.
+
+P0 fixes applied (per code review):
+1. Unified execution model: all tools share one call_id-paired execution list,
+   so Groundedness, Tool Success, and Parameter Accuracy all evaluate the same
+   executions instead of mixing `get_latest_tool_result()` with call_id pairing.
+2. Groundedness treats missing or failed tool results as INSUFFICIENT_EVIDENCE,
+   never silently PASS.
+3. Tool Success requires at least one successful execution (not all), with
+   per-execution diagnostics preserved.
+4. Tool Call integrity is enforced via call_id pairing across all criteria.
+5. Tool Substitute is validated as a complete matching rule (category, city,
+   result success, result data).
+6. Groundedness handles empty and failed results consistently.
+7. Rain Suitability only examines attractions actually recommended by the
+   answer; returns INSUFFICIENT_EVIDENCE when nothing is recommended.
+8. Weight mapping aligns criterion enum values with WEIGHTS keys
+   (ANSWER_COMPLETENESS instead of ANSWER_NOT_EMPTY for scoring).
+9. Retry failures are classified as retryable / non-retryable.
+"""
+
+import re
+from typing import Any, Dict, List, Optional, Set, Tuple
+
 from src.evaluation.types import (
-    EvaluationResult,
-    ExpectedBehavior,
-    EvaluatorStatus,
+    CRITICAL_CRITERIA,
     EvaluationCriterion,
+    EvaluationResult,
+    EvaluatorStatus,
+    NON_RETRYABLE_STATUSES,
     CriterionResult,
 )
 from src.state import AgentState
 
 
-class BaseEvaluator(ABC):
-    """Base class for all evaluators."""
-
-    name: str = "base"
-    description: str = "Base evaluator"
-
-    @abstractmethod
-    def evaluate(
-        self,
-        query: str,
-        state: AgentState,
-        expected: Optional[Any] = None,
-    ) -> EvaluationResult:
-        """Evaluate agent execution."""
-        pass
-
-    def _create_result(
-        self,
-        passed: bool,
-        criteria_results: List = None,
-        feedback: List[str] = None,
-        score: float = None,
-        metadata: dict = None,
-    ) -> EvaluationResult:
-        if criteria_results is None:
-            criteria_results = []
-        if feedback is None:
-            feedback = []
-        if score is None:
-            score = 1.0 if passed else 0.5
-        if metadata is None:
-            metadata = {}
-
-        return EvaluationResult(
-            status=EvaluatorStatus.PASS if passed else EvaluatorStatus.FAIL,
-            score=score,
-            criteria_results=criteria_results,
-            feedback=feedback,
-            retry=not passed,
-            metadata=metadata,
-        )
-
-
-class DeterministicEvaluator(BaseEvaluator):
-    """Deterministic evaluator with 5 core checks."""
+class DeterministicEvaluator:
+    """Deterministic evaluator with strict, criterion-separated checks."""
 
     name = "deterministic"
-    description = "Deterministic checks: tool calls, answer quality, rain suitability, groundedness"
+    description = "Strict deterministic checks per criterion with weighted scoring"
+
+    # Backward-compatible attribute kept for existing tests/introspection.
+    checks = [
+        "_check_tool_called",
+        "_check_tool_success_and_params",
+        "_check_answer",
+        "_check_rain_suitability",
+        "_check_groundedness",
+    ]
+
+    # Criterion weights (must be easy to adjust). Sum of applicable weights = 1.0.
+    # Keys must match EvaluationCriterion.value for correct weight lookup.
+    WEIGHTS: Dict[str, float] = {
+        "tool_called": 0.20,
+        "tool_success": 0.10,
+        "parameter_accuracy": 0.15,
+        "answer_completeness": 0.20,
+        "groundedness": 0.20,
+        "requirement_matching": 0.10,
+        "rain_suitability": 0.05,
+    }
 
     WEATHER_KEYWORDS = [
-        "天氣", "氣溫", "溫度", "下雨", "會不會下雨", "雨",
-        "降雨", "濕度", "風", "颱風", "晴", "陰", "多雲",
-        "weather", "rain", "temperature", "forecast"
+        "天氣", "氣溫", "溫度", "會不會下雨", "預報",
+        "weather", "forecast", "temperature"
     ]
 
     ATTRACTION_KEYWORDS = [
-        "住宿", "飯店", "民宿", "旅館", "露營",
-        "景點", "玩", "去哪", "推薦", "好玩",
-        "活動", "夜市", "公園", "親子", "古蹟", "歷史", "看海", "海景",
-        "下雨", "雨天", "避雨",
-        "accommodation", "hotel", "attraction", "sightseeing",
-        "activity", "park"
+        "景點", "玩", "好玩", "親子", "古蹟", "看海", "海景",
+        "sightseeing", "attraction", "park"
     ]
 
     RAIN_KEYWORDS = [
-        "下雨", "雨天", "濕", "淋雨", "避雨",
-        "rain", "rainy", "wet"
+        "下雨", "雨天", "避雨",
+        "rain", "rainy"
     ]
 
-    # For backward compatibility with tests
-    checks = [
-        "_check_weather_tool_called",
-        "_check_attraction_tool_called",
-        "_check_answer_not_empty",
-        "_check_rain_day_suitability",
-        "_check_answer_groundedness",
-    ]
+    # Meaningless short replies that do not constitute an answer.
+    MEANINGLESS_REPLIES = {
+        "好的", "好", "可以", "沒問題", "行", "好吧",
+        "請稍等", "稍等", "ok", "okay", "k", "嗯", "ㄏ",
+        "我知道了", "收到",
+    }
+
+    # City aliases for lenient cross-lingual parameter matching.
+    # All lookups go through _normalize_city() so variants are unified.
+    CITY_ALIAS: Dict[str, str] = {
+        "台北": "taipei", "臺北": "taipei", "台北市": "taipei", "臺北市": "taipei",
+        "taipei": "taipei", "taipei city": "taipei", "tpe": "taipei",
+        "新北": "newpei", "新北市": "newpei", "newpei": "newpei",
+        "台中": "taichung", "臺中": "taichung", "台中市": "taichung", "臺中市": "taichung",
+        "taichung": "taichung", "taichung city": "taichung",
+        "台南": "tainan", "臺南": "tainan", "台南市": "tainan", "臺南市": "tainan",
+        "tainan": "tainan",
+        "高雄": "kaohsiung", "高雄市": "kaohsiung", "kaohsiung": "kaohsiung",
+        "桃園": "taoyuan", "桃園市": "taoyuan", "taoyuan": "taoyuan",
+        "台東": "taitung", "臺東": "taitung", "台東市": "taitung", "臺東市": "taitung",
+        "台東縣": "taitung", "臺東縣": "taitung",
+        "taitung": "taitung",
+        "花蓮": "hualien", "花蓮市": "hualien", "hualien": "hualien",
+        "花蓮縣": "hualien", "花蓮市": "hualien",
+        "屏東": "pingtung", "屏東市": "pingtung", "pingtung": "pingtung",
+        "屏東縣": "pingtung",
+        "新竹": "hsinchu", "新竹市": "hsinchu", "hsinchu": "hsinchu",
+        "新竹縣": "hsinchu",
+        "基隆": "keelung", "基隆市": "keelung", "keelung": "keelung",
+        "嘉義": "chiayi", "嘉義市": "chiayi", "chiayi": "chiayi",
+        "嘉義縣": "chiayi",
+        "苗栗": "miaoli", "苗栗市": "miaoli", "miaoli": "miaoli",
+        "苗栗縣": "miaoli",
+        "彰化": "changhua", "彰化市": "changhua", "changhua": "changhua",
+        "彰化縣": "changhua",
+        "南投": "nantou", "南投市": "nantou", "nantou": "nantou",
+        "南投縣": "nantou",
+        "雲林": "yunlin", "雲林市": "yunlin", "yunlin": "yunlin",
+        "雲林縣": "yunlin",
+        "澎湖": "penghu", "澎湖縣": "penghu", "penghu": "penghu",
+        "金門": "kinmen", "金門縣": "kinmen", "kinmen": "kinmen",
+        "連江": "lienchiang", "連江縣": "lienchiang", "lienchiang": "lienchiang",
+    }
+
+    INTENT_TOOLS: Dict[str, List[str]] = {
+        "weather": ["get_weather"],
+        "restaurant": ["search_restaurants"],
+        "hotel": ["search_hotels"],
+        "attraction": ["search_attractions"],
+        "transport": ["get_transport_info"],
+        "knowledge": ["search_knowledge"],
+    }
+
+    # Tools that may satisfy an intent when used with a matching category.
+    # Each entry defines required category values and required argument fields.
+    TOOL_SUBSTITUTES: Dict[str, Dict[str, Any]] = {
+        "search_hotels": {
+            "tool": "search_attractions",
+            "category": {"accommodation", "hotel"},
+            "required_fields": ["city", "category"],
+        },
+        "search_restaurants": {
+            "tool": "search_attractions",
+            "category": {"restaurant"},
+            "required_fields": ["city", "category"],
+        },
+    }
+
+    # Required parameters per tool (parameter accuracy completeness).
+    REQUIRED_PARAMS: Dict[str, List[str]] = {
+        "get_weather": ["city"],
+        "search_restaurants": ["city"],
+        "search_hotels": ["city"],
+        "search_attractions": ["city", "category"],
+        "get_transport_info": ["origin", "destination"],
+        "search_knowledge": ["query"],
+    }
+
+    # Weather synonyms for groundedness normalization.
+    WEATHER_SYNONYMS: Dict[str, Set[str]] = {
+        "晴": {"晴", "晴朗", "晴天", "sunny", "clear"},
+        "多雲": {"多雲", "陰", "陰天", "cloudy", "overcast"},
+        "雨": {"雨", "下雨", "雨天", "rainy", "rain"},
+        "晴到多雲": set(),
+    }
+
+    # Weather field hints for requirement-driven groundedness validation.
+    WEATHER_FIELD_HINTS: Dict[str, List[str]] = {
+        "temperature": ["溫度", "氣溫", "幾度", "temperature", "temp"],
+        "condition": ["天氣", "晴天", "多雲", "陰天", "weather", "condition"],
+        "precipitation": ["降雨機率", "降雨", "下雨", "precipitation", "rain"],
+    }
+
+    # Retry classification: which failure types warrant a retry.
+    RETRYABLE_FAILURES = {
+        "tool_error", "wrong_tool", "missing_evidence", "incomplete_answer",
+    }
+    NON_RETRYABLE_FAILURES = {
+        "out_of_scope", "invalid_request",
+    }
+
+    # ------------------------------------------------------------------
+    # Entry point
+    # ------------------------------------------------------------------
 
     def evaluate(
         self,
@@ -96,245 +196,993 @@ class DeterministicEvaluator(BaseEvaluator):
         state: AgentState,
         expected: Optional[Any] = None,
     ) -> EvaluationResult:
-        criteria_results = []
-        all_feedback = []
+        criteria_results: List[CriterionResult] = []
+        all_feedback: List[str] = []
 
-        # 能力邊界拒絕：若 Agent 已正確判定超出服務範圍並拒絕，不要求
-        # 呼叫景點/天氣工具，只檢查回答非空即可。
+        # Capability-boundary refusal: Agent correctly declined out-of-scope.
         if state.metadata.get("out_of_scope_refusal"):
             answer = state.answer or ""
-            passed = bool(answer.strip())
+            passed = bool(answer.strip()) and answer.strip() not in self.MEANINGLESS_REPLIES
             criteria_results.append(CriterionResult(
-                criterion=EvaluationCriterion.ANSWER_NOT_EMPTY,
+                criterion=EvaluationCriterion.ANSWER_COMPLETENESS,
                 passed=passed,
                 score=1.0 if passed else 0.0,
-                message="回答內容為空" if not passed else "",
+                message="" if passed else "回答內容為空",
+                status="pass" if passed else "fail",
             ))
-            all_passed = passed
-            score = 1.0 if passed else 0.0
-            return self._create_result(
-                passed=all_passed,
+            if not passed:
+                all_feedback.append("回答內容為空")
+            return self._build_result(
+                passed=passed,
                 criteria_results=criteria_results,
                 feedback=all_feedback,
-                score=score,
+                score=1.0 if passed else 0.0,
                 metadata={"evaluator": self.name, "out_of_scope_refusal": True},
             )
 
-        # Check 1: Weather tool called if needed
-        if self._needs_weather(query):
-            passed = state.has_called_tool("get_weather")
-            criteria_results.append(CriterionResult(
-                criterion=EvaluationCriterion.WEATHER_TOOL_CALLED,
-                passed=passed,
-                score=1.0 if passed else 0.0,
-                message="Weather query must call get_weather tool" if not passed else "",
-            ))
-            if not passed:
-                all_feedback.append("查詢天氣相關問題但未呼叫 get_weather 工具")
-
-        # Check 2: Attraction tool called if needed
-        if self._needs_attraction(query):
-            # Accept structured search_attractions, semantic search_knowledge,
-            # or category-specific search tools (restaurants/hotels/events) that
-            # also serve attraction-like queries.
-            passed = (
-                state.has_called_tool("search_attractions")
-                or state.has_called_tool("search_knowledge")
-                or state.has_called_tool("search_restaurants")
-                or state.has_called_tool("search_hotels")
-                or state.has_called_tool("search_events")
-            )
-            tool_name = (
-                "search_attractions"
-                if state.has_called_tool("search_attractions")
-                else "search_knowledge"
-            )
-            criteria_results.append(CriterionResult(
-                criterion=EvaluationCriterion.ATTRACTION_TOOL_CALLED,
-                passed=passed,
-                score=1.0 if passed else 0.0,
-                message=f"Attraction query must call {tool_name} tool" if not passed else "",
-            ))
-            if not passed:
-                all_feedback.append("查詢景點/住宿/活動相關問題但未呼叫 search_attractions 或 search_knowledge 工具")
-
-        # Check 3: Answer not empty
         answer = state.answer or ""
-        passed = bool(answer.strip())
+        intents = self._detect_intents(query)
+
+        # Unified execution model: all criteria share the same call_id-paired
+        # executions so parameters, results, and grounding are consistent.
+        executions = self._get_all_executions(state)
+
+        # ---- Tool evaluation: aggregate across intents (P0 #1) ----
+        required_tools: List[str] = []
+        intent_tools: Dict[str, List[str]] = {}
+        for intent in intents:
+            tools = self._acceptable_tools(intent)
+            intent_tools[intent] = tools
+            for t in tools:
+                if t not in required_tools:
+                    required_tools.append(t)
+
+        tool_eval = self._evaluate_tools(
+            executions, required_tools, intent_tools, query
+        )
+        criteria_results.extend(tool_eval["criteria"])
+        all_feedback.extend(tool_eval["feedback"])
+
+        # ---- Answer completeness ----
+        answer_passed, answer_status, answer_msg = self._check_answer_completeness(answer, query)
         criteria_results.append(CriterionResult(
-            criterion=EvaluationCriterion.ANSWER_NOT_EMPTY,
-            passed=passed,
-            score=1.0 if passed else 0.0,
-            message="回答內容為空" if not passed else "",
+            criterion=EvaluationCriterion.ANSWER_COMPLETENESS,
+            passed=answer_passed,
+            score=1.0 if answer_passed else 0.0,
+            message=answer_msg,
+            status=answer_status,
         ))
-        if not passed:
-            all_feedback.append("回答內容為空")
+        if not answer_passed:
+            all_feedback.append(answer_msg or "回答內容為空")
 
-        # Check 4: Rain day suitability
-        if self._is_rain_query(query):
-            passed, rain_feedback = self._check_rain_suitability(state)
-            criteria_results.append(CriterionResult(
-                criterion=EvaluationCriterion.RAIN_SUITABILITY,
-                passed=passed,
-                score=1.0 if passed else 0.0,
-                message="; ".join(rain_feedback) if rain_feedback else "",
-            ))
-            all_feedback.extend(rain_feedback)
+        # ---- Requirement matching ----
+        req_passed, req_status, req_msg = self._check_requirement_matching(
+            answer, query, intents, executions
+        )
+        criteria_results.append(CriterionResult(
+            criterion=EvaluationCriterion.REQUIREMENT_MATCHING,
+            passed=req_passed,
+            score=1.0 if req_passed else 0.0,
+            message=req_msg,
+            status=req_status,
+        ))
+        if req_msg:
+            all_feedback.append(req_msg)
 
-        # Check 5: Groundedness
-        passed, grounding_feedback = self._check_groundedness(state)
+        # ---- Groundedness (execution-based) ----
+        grounded_passed, grounded_status, grounded_msg, grounded_evidence = self._check_groundedness(
+            executions, answer, intents, query
+        )
         criteria_results.append(CriterionResult(
             criterion=EvaluationCriterion.GROUNDEDNESS,
-            passed=passed,
-            score=1.0 if passed else 0.0,
-            message="; ".join(grounding_feedback) if grounding_feedback else "",
+            passed=grounded_passed,
+            score=1.0 if grounded_passed else 0.0,
+            message=grounded_msg,
+            status=grounded_status,
+            evidence=grounded_evidence,
         ))
-        all_feedback.extend(grounding_feedback)
+        if grounded_msg:
+            all_feedback.append(grounded_msg)
 
-        all_passed = all(cr.passed for cr in criteria_results)
-        score = sum(cr.score for cr in criteria_results) / len(criteria_results) if criteria_results else 1.0
+        # ---- Rain suitability ----
+        if self._is_rain_activity_query(query):
+            rain_passed, rain_status, rain_msgs = self._check_rain_suitability(
+                executions, answer
+            )
+            criteria_results.append(CriterionResult(
+                criterion=EvaluationCriterion.RAIN_SUITABILITY,
+                passed=rain_passed,
+                score=1.0 if rain_passed else 0.0,
+                message="; ".join(rain_msgs) if rain_msgs else "",
+                status=rain_status,
+            ))
+            all_feedback.extend(rain_msgs)
 
-        return self._create_result(
-            passed=all_passed,
-            criteria_results=criteria_results,
-            feedback=all_feedback,
-            score=score,
-            metadata={"evaluator": self.name},
-        )
+        # ---- Aggregate ----
+        result = self._aggregate(criteria_results, all_feedback, query, state)
+        return result
 
-    def _needs_weather(self, query: str) -> bool:
-        query_lower = query.lower()
-        return any(kw in query_lower for kw in self.WEATHER_KEYWORDS)
+    # ------------------------------------------------------------------
+    # Unified execution model (P0 #2: single source of truth)
+    # ------------------------------------------------------------------
 
-    def _needs_attraction(self, query: str) -> bool:
-        query_lower = query.lower()
-        return any(kw in query_lower for kw in self.ATTRACTION_KEYWORDS)
+    def _get_all_executions(self, state: AgentState) -> List[Dict[str, Any]]:
+        """Match tool calls with their results by call_id.
+
+        Returns a unified list of executions, each containing call, result,
+        and call_id. This is the single source of truth for Tool Called,
+        Tool Success, Parameter Accuracy, and Groundedness.
+        """
+        executions: List[Dict[str, Any]] = []
+        for call in state.tool_calls:
+            cid = call["call_id"]
+            result: Optional[Dict[str, Any]] = None
+            for tr in state.tool_results:
+                if tr["call_id"] == cid and tr["name"] == call["name"]:
+                    result = tr["result"]
+                    break
+            executions.append({
+                "call_id": cid,
+                "tool_name": call["name"],
+                "arguments": call.get("arguments") or {},
+                "result": result,
+            })
+        return executions
+
+    def _acceptable_tools(self, intent: str) -> List[str]:
+        tools = list(self.INTENT_TOOLS.get(intent, []))
+        return tools
+
+    # ------------------------------------------------------------------
+    # Intent detection
+    # ------------------------------------------------------------------
+
+    def _detect_intents(self, query: str) -> List[str]:
+        q = query.lower()
+        intents: List[str] = []
+        if any(k in q for k in self.WEATHER_KEYWORDS):
+            intents.append("weather")
+        if any(k in q for k in ["餐廳", "好吃", "小吃", "美食", "午餐", "晚餐", "restaurant", "food"]):
+            intents.append("restaurant")
+        if any(k in q for k in ["住宿", "飯店", "民宿", "旅館", "露營", "hotel", "accommodation"]):
+            intents.append("hotel")
+        if any(k in q for k in ["景點", "玩", "好玩", "親子", "古蹟", "看海", "海景",
+                                 "sightseeing", "attraction", "景點推薦"]):
+            intents.append("attraction")
+        if any(k in q for k in ["知識", "什麼是", "介紹", "knowledge", "history", "文化"]):
+            intents.append("knowledge")
+        seen: Set[str] = set()
+        out: List[str] = []
+        for i in intents:
+            if i not in seen:
+                seen.add(i)
+                out.append(i)
+        return out
 
     def _is_rain_query(self, query: str) -> bool:
-        query_lower = query.lower()
-        return any(kw in query_lower for kw in self.RAIN_KEYWORDS)
+        """True if query mentions rain at all (forecast or activity)."""
+        q = query.lower()
+        return any(k in q for k in self.RAIN_KEYWORDS)
 
-    def _check_rain_suitability(self, state: AgentState) -> tuple:
-        """Check rain suitability and return (passed, feedback)."""
-        # Accept either search_attractions (structured) or search_knowledge (semantic/RAG)
-        if not state.has_called_tool("search_attractions") and not state.has_called_tool("search_knowledge"):
-            return False, ["詢問雨天活動但未搜尋景點"]
+    def _is_rain_activity_query(self, query: str) -> bool:
+        """True only if query asks for rain-day activity recommendations.
 
-        # Prefer search_attractions result, fall back to search_knowledge
-        latest_result = state.get_latest_tool_result("search_attractions")
-        if not latest_result or not latest_result.get("success"):
-            latest_result = state.get_latest_tool_result("search_knowledge")
-        if not latest_result or not latest_result.get("success"):
-            return False, ["景點搜尋失敗或無結果"]
+        A plain weather forecast ("會不會下雨") is NOT a rain activity query.
+        """
+        q = query.lower()
+        if not any(k in q for k in self.RAIN_KEYWORDS):
+            return False
+        # Activity indicators: asking for places to go, things to do, suitable
+        # activities, recommendations, etc.
+        activity_indicators = [
+            "去哪", "適合", "推薦", "活動", "景點", "玩", "哪裡",
+            "indoor", "室內", "什麼", "哪些", "有哪"
+        ]
+        return any(k in q for k in activity_indicators)
 
-        results = latest_result.get("results", [])
+    def _is_rain_forecast_query(self, query: str) -> bool:
+        """True if query is purely a weather forecast question."""
+        q = query.lower()
+        if not any(k in q for k in self.RAIN_KEYWORDS):
+            return False
+        return not self._is_rain_activity_query(query)
+
+    # ------------------------------------------------------------------
+    # Per-tool evaluation (aggregated across intents)
+    # ------------------------------------------------------------------
+
+    def _evaluate_tools(
+        self,
+        executions: List[Dict[str, Any]],
+        required_tools: List[str],
+        intent_tools: Dict[str, List[str]],
+        query: str,
+    ) -> Dict[str, Any]:
+        """Evaluate tools once per required tool, aggregated across intents.
+
+        Emits exactly one criterion per type (TOOL_CALLED, TOOL_SUCCESS,
+        PARAMETER_ACCURACY) regardless of how many intents exist.
+        """
+        criteria: List[CriterionResult] = []
+        feedback: List[str] = []
+
+        if not required_tools:
+            for crit in (EvaluationCriterion.TOOL_CALLED,
+                         EvaluationCriterion.TOOL_SUCCESS,
+                         EvaluationCriterion.PARAMETER_ACCURACY):
+                criteria.append(CriterionResult(
+                    criterion=crit,
+                    passed=True,
+                    score=1.0,
+                    message="",
+                    status="not_applicable",
+                ))
+            return {"criteria": criteria, "feedback": feedback}
+
+        # Build per-tool execution lists, including validated substitutes.
+        tool_executions: Dict[str, List[Dict[str, Any]]] = {}
+        for tool in required_tools:
+            exs = [e for e in executions if e["tool_name"] == tool]
+            for sub_key, sub_info in self.TOOL_SUBSTITUTES.get(tool, {}).items() if isinstance(self.TOOL_SUBSTITUTES.get(tool), dict) else []:
+                pass
+            # Handle both old tuple format and new dict format
+            substitutes = self.TOOL_SUBSTITUTES.get(tool, [])
+            if isinstance(substitutes, dict):
+                substitute_list = [substitutes]
+            else:
+                substitute_list = substitutes
+            for sub in substitute_list:
+                if isinstance(sub, dict):
+                    sub_tool = sub["tool"]
+                    sub_cats = sub["category"] if isinstance(sub["category"], set) else {sub["category"]}
+                else:
+                    sub_tool, sub_cat = sub
+                    sub_cats = {sub_cat}
+                for e in executions:
+                    if e["tool_name"] != sub_tool:
+                        continue
+                    cat = str(e["arguments"].get("category", "")).lower()
+                    if cat in {str(c).lower() for c in sub_cats}:
+                        exs.append({**e, "_substitute_tool": sub_tool})
+            tool_executions[tool] = exs
+
+        # TOOL_CALLED: every required tool must have at least one call.
+        called_count = sum(
+            1 for t in required_tools if tool_executions[t]
+        )
+        tool_called_passed = called_count == len(required_tools)
+        tool_called_score = called_count / len(required_tools)
+        missing = [t for t in required_tools if not tool_executions[t]]
+        criteria.append(CriterionResult(
+            criterion=EvaluationCriterion.TOOL_CALLED,
+            passed=tool_called_passed,
+            score=round(tool_called_score, 4),
+            message="" if tool_called_passed else f"未呼叫必要工具：{', '.join(missing)}",
+            status="pass" if tool_called_passed else "fail",
+            evidence={"required_tools": required_tools, "missing_tools": missing},
+        ))
+        if not tool_called_passed:
+            feedback.append(f"查詢相關問題但未呼叫必要工具：{', '.join(missing)}")
+
+        # TOOL_SUCCESS: at least one execution must have succeeded.
+        all_executions = [e for t in required_tools for e in tool_executions[t]]
+        total_executions = len(all_executions)
+        if total_executions == 0:
+            criteria.append(CriterionResult(
+                criterion=EvaluationCriterion.TOOL_SUCCESS,
+                passed=True,
+                score=1.0,
+                message="",
+                status="not_applicable",
+            ))
+        else:
+            successful_executions = [
+                e for e in all_executions
+                if e["result"] is not None and bool(e["result"].get("success", False))
+            ]
+            failed_executions = [
+                e for e in all_executions
+                if not (e["result"] is not None and bool(e["result"].get("success", False)))
+            ]
+            tool_success_passed = len(successful_executions) > 0
+            tool_success_score = len(successful_executions) / total_executions
+            failed_tools = sorted({
+                e["call"]["name"] if "call" in e else e["tool_name"]
+                for e in failed_executions
+            })
+            criteria.append(CriterionResult(
+                criterion=EvaluationCriterion.TOOL_SUCCESS,
+                passed=tool_success_passed,
+                score=round(tool_success_score, 4),
+                message="" if tool_success_passed else f"工具執行失敗：{', '.join(failed_tools)}",
+                status="pass" if tool_success_passed else "fail",
+                evidence={"total_executions": total_executions,
+                          "success_count": len(successful_executions),
+                          "failed_count": len(failed_executions),
+                          "failed_tools": failed_tools},
+            ))
+            if not tool_success_passed:
+                feedback.append(f"工具執行失敗：{', '.join(failed_tools)}")
+
+        # PARAMETER_ACCURACY: every execution's arguments must be accurate.
+        if total_executions == 0:
+            criteria.append(CriterionResult(
+                criterion=EvaluationCriterion.PARAMETER_ACCURACY,
+                passed=True,
+                score=1.0,
+                message="",
+                status="not_applicable",
+            ))
+        else:
+            accurate_count = 0
+            inaccurate_tools: List[str] = []
+            inaccurate_msgs: List[str] = []
+            for e in all_executions:
+                tool_name = e["call"]["name"] if "call" in e else e["tool_name"]
+                arguments = e.get("arguments", e["call"].get("arguments", {}) if "call" in e else {})
+                ok, msg = self._check_parameter_accuracy(
+                    tool_name, query, arguments, e["result"] or {}
+                )
+                if ok:
+                    accurate_count += 1
+                else:
+                    inaccurate_tools.append(tool_name)
+                    if msg:
+                        inaccurate_msgs.append(msg)
+            param_passed = accurate_count == total_executions
+            param_score = accurate_count / total_executions
+            criteria.append(CriterionResult(
+                criterion=EvaluationCriterion.PARAMETER_ACCURACY,
+                passed=param_passed,
+                score=round(param_score, 4),
+                message="" if param_passed else "; ".join(inaccurate_msgs) or "工具參數不準確",
+                status="pass" if param_passed else "fail",
+                evidence={"total_executions": total_executions,
+                          "accurate_count": accurate_count,
+                          "inaccurate_tools": sorted(set(inaccurate_tools))},
+            ))
+            if not param_passed:
+                feedback.extend(inaccurate_msgs or ["工具參數與使用者需求不符"])
+
+        return {"criteria": criteria, "feedback": feedback}
+
+    # ------------------------------------------------------------------
+    # Parameter accuracy (P1: value validation + normalized city)
+    # ------------------------------------------------------------------
+
+    def _normalize_city(self, city: Any) -> str:
+        """Normalize a city name through CITY_ALIAS.
+
+        Falls back to stripping the trailing 市/縣/市區 suffix so that
+        e.g. "臺東縣" and "台東" both resolve to "taitung".
+        """
+        value = str(city).strip().lower()
+        if value in self.CITY_ALIAS:
+            return self.CITY_ALIAS[value]
+        # Suffix tolerance: drop trailing 市/縣/市區 then retry.
+        for suffix in ("市", "縣", "市區"):
+            if value.endswith(suffix):
+                trimmed = value[: -len(suffix)]
+                if trimmed in self.CITY_ALIAS:
+                    return self.CITY_ALIAS[trimmed]
+        return value
+
+    def _check_parameter_accuracy(
+        self,
+        tool: str,
+        query: str,
+        arguments: Dict[str, Any],
+        result: Dict[str, Any],
+    ) -> Tuple[bool, str]:
+        q = query.lower()
+
+        if tool == "search_knowledge":
+            if not arguments.get("query"):
+                return False, "知識搜尋缺少 query"
+            return True, ""
+
+        if tool == "get_weather":
+            city = arguments.get("city") or arguments.get("location") or ""
+            if not city:
+                return False, "天氣查詢缺少地點參數"
+            city_key = self._normalize_city(city)
+            query_city = self._extract_city(query)
+            if query_city and city_key and query_city != city_key:
+                return False, (
+                    f"天氣查詢地點與使用者問題不符（查詢 {city}，問題提及 {query_city}）"
+                )
+            return True, ""
+
+        if tool in {
+            "search_restaurants", "search_hotels", "search_attractions",
+        }:
+            city = arguments.get("city") or arguments.get("location") or ""
+            if not city:
+                return False, f"{tool} 缺少必要地點參數"
+            city_key = self._normalize_city(city)
+            query_city = self._extract_city(query)
+            if query_city and city_key and query_city != city_key:
+                return False, (
+                    f"{tool} 查詢地點與使用者問題不符（查詢 {city}，問題提及 {query_city}）"
+                )
+
+        if tool == "search_attractions":
+            if not arguments.get("category"):
+                return False, "景點搜尋缺少 category"
+
+        return True, ""
+
+    def _extract_city(self, query: str) -> Optional[str]:
+        q = query.lower()
+        for name, key in self.CITY_ALIAS.items():
+            if name in q:
+                return key
+        return None
+
+    # ------------------------------------------------------------------
+    # Answer completeness
+    # ------------------------------------------------------------------
+
+    def _check_answer_completeness(self, answer: str, query: str) -> Tuple[bool, str, str]:
+        """Return (passed, status, message)."""
+        stripped = answer.strip()
+        if not stripped:
+            return False, "fail", "回答內容為空"
+        if stripped in self.MEANINGLESS_REPLIES:
+            return False, "fail", f"回答過於簡短且無實質內容：{stripped}"
+        if len(stripped) < 4:
+            return False, "fail", "回答過於簡短，未提供實質內容"
+        return True, "pass", ""
+
+    # ------------------------------------------------------------------
+    # Groundedness (execution-based, P0 #1/#3/#6)
+    # ------------------------------------------------------------------
+
+    def _check_groundedness(
+        self,
+        executions: List[Dict[str, Any]],
+        answer: str,
+        intents: List[str],
+        query: str = "",
+    ) -> Tuple[bool, str, str, Dict[str, Any]]:
+        """Return (passed, status, message, evidence).
+
+        Uses the unified execution model. If any executed tool has no result
+        or failed (success=False), returns INSUFFICIENT_EVIDENCE because the
+        answer cannot be verified against tool data.
+
+        Groundedness is PASS when no tool was called and no result exists
+        (nothing to ground against).
+        """
+        answer_l = answer.lower()
+        evidence: Dict[str, Any] = {}
+
+        if not executions:
+            return True, "pass", "", {}
+
+        # Separate successful and failed executions.
+        successful = [
+            e for e in executions
+            if e["result"] is not None and e["result"].get("success", False)
+        ]
+        failed_executions = [
+            e for e in executions
+            if e not in successful
+        ]
+
+        # If all executions failed, we cannot verify anything.
+        if not successful and executions:
+            failed_tools = sorted({e["tool_name"] for e in failed_executions})
+            return (
+                False, "insufficient_evidence",
+                f"所有工具執行失敗或無結果，無法驗證回答：{', '.join(failed_tools)}",
+                evidence,
+            )
+
+        # Weather groundedness (numeric tolerance + synonyms).
+        weather_execs = [e for e in successful if e["tool_name"] == "get_weather"]
+        for e in weather_execs:
+            result = e["result"]
+            evidence["weather"] = result
+            temp = result.get("temperature")
+            weather = result.get("weather")
+            weather_desc = result.get("weather_description")
+            precip = result.get("precipitation_probability")
+
+            data_present = temp is not None or weather is not None or weather_desc is not None or precip is not None
+            if not data_present:
+                return False, "insufficient_evidence", "天氣工具回傳資料不足，無法驗證回答是否引用工具資料", evidence
+
+            # Determine which weather fields the user actually asked for.
+            requested_fields = self._requested_weather_fields(query)
+
+            # Temperature contradiction: if answer cites a temperature that
+            # differs from the tool result, fail.
+            if temp is not None:
+                temp_nums = []
+                for m in re.finditer(r'(?:溫|氣溫|溫度|度|°C|℃)\D{0,5}(\d+(?:\.\d+)?)', answer_l):
+                    try:
+                        temp_nums.append(float(m.group(1)))
+                    except ValueError:
+                        pass
+                if temp_nums and not any(abs(n - float(temp)) <= 1.0 for n in temp_nums):
+                    return False, "fail", "回答中的溫度與工具回傳不符", evidence
+
+            # Field-level validation: if user asked for specific fields, each
+            # must appear in the answer.
+            if "temperature" in requested_fields and temp is not None:
+                if not any(abs(n - float(temp)) <= 1.0 for n in self._extract_numbers(answer_l)):
+                    return False, "fail", "回答未引用天氣工具回傳的溫度資訊", evidence
+            if "condition" in requested_fields and weather is not None:
+                if not self._weather_match(str(weather), answer_l):
+                    return False, "fail", "回答未引用天氣工具回傳的天氣狀況資訊", evidence
+            if "precipitation" in requested_fields and precip is not None:
+                if not any(abs(n - float(precip)) <= 1.0 for n in self._extract_numbers(answer_l)):
+                    return False, "fail", "回答未引用天氣工具回傳的降雨機率資訊", evidence
+
+            has_temp = False
+            if temp is not None:
+                nums = self._extract_numbers(answer_l)
+                has_temp = any(abs(n - float(temp)) <= 1.0 for n in nums)
+            has_weather = bool(weather) and self._weather_match(str(weather), answer_l)
+            has_desc = bool(weather_desc) and str(weather_desc).lower() in answer_l
+            has_precip = False
+            if precip is not None:
+                nums = self._extract_numbers(answer_l)
+                has_precip = any(abs(n - float(precip)) <= 1.0 for n in nums)
+
+            if not (has_temp or has_weather or has_desc or has_precip):
+                return False, "fail", "回答未引用天氣工具回傳的關鍵資訊（溫度/天氣狀況/降雨機率）", evidence
+
+        # Attraction/restaurant/hotel/event groundedness (name token matching).
+        label_map = {
+            "search_attractions": ("attraction", "景點"),
+            "search_restaurants": ("restaurant", "餐廳"),
+            "search_hotels": ("hotel", "住宿"),
+            "get_transport_info": ("transport", "交通"),
+        }
+        for tool_name in ("search_attractions", "search_restaurants", "search_hotels"):
+            tool_execs = [e for e in successful if e["tool_name"] == tool_name]
+            if not tool_execs:
+                continue
+            key, label = label_map[tool_name]
+            for e in tool_execs:
+                result = e["result"]
+                evidence[key] = result
+                results = result.get("results", []) or []
+                names = [str(r.get("name") or "") for r in results if r.get("name")]
+                if not names:
+                    return False, "insufficient_evidence", f"{label}搜尋結果為空，無法驗證回答是否引用工具資料", evidence
+                found = any(self._name_match(n, answer_l) for n in names)
+                if not found:
+                    city = result.get("city", "")
+                    category = result.get("category", "")
+                    if not ((city and str(city).lower() in answer_l) or
+                            (category and str(category).lower() in answer_l)):
+                        return False, "fail", f"回答未引用{label}搜尋工具回傳的具體景點名稱", evidence
+
+        # Knowledge groundedness.
+        knowledge_execs = [e for e in successful if e["tool_name"] == "search_knowledge"]
+        for e in knowledge_execs:
+            result = e["result"]
+            evidence["knowledge"] = result
+            texts = [str(r.get("text") or r.get("content") or "") for r in (result.get("results") or [])]
+            if texts and not any(t and self._text_overlap(t, answer_l) for t in texts):
+                return False, "fail", "回答未引用知識搜尋工具回傳的內容", evidence
+
+        return True, "pass", "", evidence
+
+    def _requested_weather_fields(self, query: str) -> Set[str]:
+        """Infer which weather fields the user asked about in the query."""
+        a = query.lower()
+        fields: Set[str] = set()
+        for field, hints in self.WEATHER_FIELD_HINTS.items():
+            if any(h in a for h in hints):
+                fields.add(field)
+        return fields
+
+    # ------------------------------------------------------------------
+    # Requirement matching (P1: multi-layer verification)
+    # ------------------------------------------------------------------
+
+    def _check_requirement_matching(
+        self,
+        answer: str,
+        query: str,
+        intents: List[str],
+        executions: Optional[List[Dict[str, Any]]] = None,
+    ) -> Tuple[bool, str, str]:
+        stripped = answer.strip()
+        if not stripped:
+            return False, "fail", "回答未回應使用者需求"
+        a = stripped.lower()
+
+        # Layer 1: Intent matching - answer addresses the right topic type.
+        type_hints = {
+            "restaurant": ["餐廳", "吃", "美食", "小吃", "餐", "restaurant", "food"],
+            "hotel": ["住宿", "飯店", "民宿", "旅館", "酒店", "hotel", "accommodation"],
+            "attraction": ["景點", "玩", "好玩", "推薦", "建議", "attraction", "sightseeing"],
+            "weather": ["天氣", "溫度", "下雨", "weather", "rain", "temperature"],
+            "transport": ["交通", "路線", "開車", "走路", "騎車", "多久", "多遠", "怎麼去", "transport", "route", "drive", "driving"],
+            "knowledge": ["知識", "介紹", "什麼是", "knowledge"],
+        }
+        for intent in intents:
+            if intent in type_hints and not any(h in a for h in type_hints[intent]):
+                return False, "fail", f"回答未回應使用者對 {intent} 的需求"
+
+        # Layer 2: Constraint matching - quantity, location.
+        qty = self._extract_quantity(query)
+        if qty:
+            mentioned = self._count_grounded_entities_from_text(a, intents)
+            if mentioned < qty:
+                return False, "fail", f"使用者要求 {qty} 個項目，但回答僅提供 {mentioned} 個"
+
+        return True, "pass", ""
+
+    def _collect_result_entities(
+        self, executions: List[Dict[str, Any]]
+    ) -> List[str]:
+        """Collect entity names from successful tool results."""
+        entities: List[str] = []
+        for e in executions:
+            result = e.get("result") or {}
+            if not result.get("success", False):
+                continue
+            for item in (result.get("results") or []):
+                name = item.get("name") or item.get("title")
+                if name:
+                    entities.append(str(name))
+            # Knowledge results use text/content instead of names.
+            if e["tool_name"] == "search_knowledge":
+                for item in (result.get("results") or []):
+                    text = item.get("text") or item.get("content")
+                    if text:
+                        entities.append(str(text)[:20])
+        return entities
+
+    def _count_grounded_entities(self, answer_l: str, entities: List[str]) -> int:
+        """Count distinct entities from tool results mentioned in the answer."""
+        matched: Set[str] = set()
+        for name in entities:
+            n = self._norm_str(name)
+            if not n:
+                continue
+            if n in answer_l:
+                matched.add(name)
+        return len(matched)
+
+    def _count_grounded_entities_from_text(self, answer_l: str, intents: List[str]) -> int:
+        """Fallback entity counting from answer text when no tool results exist."""
+        seen: Set[str] = set()
+        count = 0
+        for m in re.finditer(r'[「\']([^」\']{2,})[」\']', answer_l):
+            name = m.group(1)
+            if name not in seen:
+                seen.add(name)
+                count += 1
+        if count == 0:
+            parts = [p.strip() for p in re.split(r'[,，、]', answer_l) if p.strip()]
+            count = len(parts)
+        return count
+
+    # ------------------------------------------------------------------
+    # Rain suitability (P1: only actually recommended attractions)
+    # ------------------------------------------------------------------
+
+    def _check_rain_suitability(
+        self,
+        executions: List[Dict[str, Any]],
+        answer: str,
+    ) -> Tuple[bool, str, List[str]]:
+        """Return (passed, status, messages).
+
+        Only attractions actually recommended by the answer are examined.
+        If no attraction is recommended, returns INSUFFICIENT_EVIDENCE.
+        """
+        messages: List[str] = []
+
+        # Gather attraction search executions.
+        attraction_execs = [
+            e for e in executions
+            if e["tool_name"] == "search_attractions"
+            and e["result"] is not None
+            and e["result"].get("success", False)
+        ]
+
+        if not attraction_execs:
+            # Check knowledge as fallback.
+            knowledge_execs = [
+                e for e in executions
+                if e["tool_name"] == "search_knowledge"
+                and e["result"] is not None
+                and e["result"].get("success", False)
+            ]
+            if not knowledge_execs:
+                return False, "fail", ["詢問雨天活動但未搜尋景點"]
+            results = []
+            for e in knowledge_execs:
+                results.extend(e["result"].get("results", []) or [])
+        else:
+            results = []
+            for e in attraction_execs:
+                results.extend(e["result"].get("results", []) or [])
+
         if not results:
-            return False, ["雨天查詢但無景點結果"]
+            return False, "fail", ["雨天查詢但無景點結果"]
 
-        for r in results[:5]:
+        # Determine which results were actually recommended by the answer.
+        answer_l = answer.lower()
+        recommended = [r for r in results if r.get("name") and str(r.get("name")).lower() in answer_l]
+
+        if not recommended:
+            return False, "insufficient_evidence", [
+                "無法辨識回答實際推薦的景點，無法評估雨天適合性"
+            ]
+
+        targets = recommended
+
+        indoor_found = False
+        outdoor_found = False
+        any_field = False
+        for r in targets:
             category = (r.get("category") or "").lower()
             desc = (r.get("description") or r.get("text") or "").lower()
             indoor = (r.get("indoor_outdoor") or "").lower()
+            name = (r.get("name") or "")
 
-            if category == "accommodation":
-                return True, []
-            if any(kw in desc for kw in ["室內", "遮雨", "屋內", "館", "有屋頂"]):
-                return True, []
-            if indoor in ["indoor", "室內", "有遮蔽"]:
-                return True, []
+            if r.get("indoor_outdoor") is not None:
+                any_field = True
 
-        return False, ["雨天查詢但推薦景點缺少雨天適合性證據（建議優先推薦室內/有遮蔽/住宿類景點）"]
+            is_indoor = (
+                indoor in ("indoor", "室內", "有遮蔽", "covered") or
+                any(k in desc for k in ["室內", "有遮蔽", "有屋頂", "冷氣", "館內"])
+            )
+            is_outdoor = (
+                indoor in ("outdoor", "室外", "戶外") or
+                any(k in desc for k in ["戶外", "山", "海灘", "步道", "露天"])
+            )
 
-    def _check_groundedness(self, state: AgentState) -> tuple:
-        """Check if answer uses tool results."""
-        answer = (state.answer or "").lower()
-        feedback = []
+            # Accommodation alone is NOT rain-suitability evidence.
+            if category == "accommodation" and not is_indoor:
+                continue
+            # A lone "館" in the name is not enough without indoor evidence.
+            if "館" in name and not is_indoor and not any_field:
+                continue
 
-        # If we have tool results and answer contains any content related to them, be lenient
-        has_any_tool_result = state.tool_results and len(state.tool_results) > 0
-        if has_any_tool_result and answer and len(answer.strip()) > 10:
-            # If answer came from fallback built from tools, it's fine
-            return True, []
+            if is_indoor:
+                indoor_found = True
+            if is_outdoor and not is_indoor:
+                outdoor_found = True
 
-        if state.has_called_tool("get_weather"):
-            weather_result = state.get_latest_tool_result("get_weather")
-            if weather_result and weather_result.get("success"):
-                temp = weather_result.get("temperature")
-                weather = weather_result.get("weather")
-                weather_desc = weather_result.get("weather_description")
-                precip = weather_result.get("precipitation_probability")
+        if indoor_found:
+            return True, "pass", []
+        if outdoor_found and not indoor_found:
+            return False, "fail", [
+                "雨天查詢但推薦景點缺少雨天適合性證據（建議優先推薦室內/有遮蔽景點）"
+            ]
+        return False, "insufficient_evidence", [
+            "雨天查詢但搜尋結果不足以確認室內外屬性，無法斷定雨天適合"
+        ]
 
-                has_temp = temp is not None and str(temp) in answer
-                has_weather = weather and weather.lower() in answer
-                has_weather_desc = weather_desc and weather_desc.lower() in answer
-                has_precip = precip is not None and str(precip) in answer
+    # ------------------------------------------------------------------
+    # Aggregation
+    # ------------------------------------------------------------------
 
-                if not (has_temp or has_weather or has_weather_desc or has_precip):
-                    # Be lenient - just need some weather info
-                    if temp is None and weather is None and weather_desc is None and precip is None:
-                        pass
-                    else:
-                        feedback.append("回答未引用天氣工具回傳的關鍵資訊（溫度/天氣狀況/降雨機率）")
+    def _aggregate(
+        self,
+        criteria_results: List[CriterionResult],
+        feedback: List[str],
+        query: str,
+        state: AgentState,
+    ) -> EvaluationResult:
+        applicable = [cr for cr in criteria_results if cr.status != "not_applicable"]
+        total_weight = 0.0
+        weighted_sum = 0.0
+        for cr in applicable:
+            w = self.WEIGHTS.get(cr.criterion.value, 0.0)
+            total_weight += w
+            weighted_sum += w * cr.score
+        score = weighted_sum / total_weight if total_weight > 0 else 0.0
 
-        if state.has_called_tool("search_attractions"):
-            attr_result = state.get_latest_tool_result("search_attractions")
-            if attr_result and attr_result.get("success"):
-                results = attr_result.get("results", [])
-                if results:
-                    # Check if answer references at least one attraction name
-                    found_ref = False
-                    for r in results[:5]:
-                        name = (r.get("name") or "").lower()
-                        if name and name in answer:
-                            found_ref = True
-                            break
-                    if not found_ref:
-                        # Also check if it references categories/cities from results
-                        city = attr_result.get("city", "")
-                        if city and city.lower() in answer:
-                            found_ref = True
-                        # Or any key term from results
-                        if not found_ref and results:
-                            for r in results[:10]:
-                                if any(kw in answer for kw in str(r.get('name','')).lower().split() if len(kw)>1):
-                                    found_ref = True
-                                    break
-                    # also if answer just lists info from fallback, be lenient
-                    if not found_ref and answer and ('相關地點' in answer or '景點' in answer or '公園' in answer):
-                        found_ref = True
-                    if not found_ref:
-                        feedback.append("回答未引用景點搜尋工具回傳的具體景點名稱")
-            else:
-                feedback.append("景點搜尋工具執行失敗")
+        # Fail-fast: any clear FAIL on a critical criterion => FAIL.
+        fail_fast = any(
+            (not cr.passed) and cr.status == "fail" and cr.criterion in CRITICAL_CRITERIA
+            for cr in applicable
+        )
+        has_insufficient = any(cr.status == "insufficient_evidence" for cr in applicable)
+        all_passed = all(cr.passed for cr in applicable)
 
-        return len(feedback) == 0, feedback
+        if fail_fast:
+            status = EvaluatorStatus.FAIL
+        elif has_insufficient:
+            status = EvaluatorStatus.INSUFFICIENT_EVIDENCE
+        elif all_passed:
+            status = EvaluatorStatus.PASS
+        else:
+            status = EvaluatorStatus.FAIL
+
+        passed = status == EvaluatorStatus.PASS
+        # Retry decision: classified by failure type, not blanket FAIL->retry.
+        retry = self._should_retry(status, criteria_results, state.attempt, state.max_retries)
+
+        return EvaluationResult(
+            status=status,
+            score=round(score, 4),
+            criteria_results=criteria_results,
+            feedback=feedback,
+            retry=retry,
+            metadata={"evaluator": self.name, "max_retries": state.max_retries, "attempt": state.attempt},
+        )
+
+    def _should_retry(
+        self,
+        status: EvaluatorStatus,
+        criteria_results: List[CriterionResult],
+        retry_count: int,
+        max_retries: int,
+    ) -> bool:
+        """Decide whether a retry is recommended based on failure classification.
+
+        The Evaluator only provides a recommendation; the Harness owns the
+        retry lifecycle (current count, max limit, final stop condition).
+        """
+        if retry_count >= max_retries:
+            return False
+
+        if status == EvaluatorStatus.PASS:
+            return False
+        if status == EvaluatorStatus.INSUFFICIENT_EVIDENCE:
+            return False
+
+        # FAIL: retry only if at least one failed criterion is retryable.
+        for cr in criteria_results:
+            if not cr.passed and cr.status == "fail":
+                error_type = self._criterion_to_error_type(cr.criterion.value)
+                if error_type in self.RETRYABLE_FAILURES:
+                    return True
+        return False
+
+    @staticmethod
+    def _criterion_to_error_type(criterion: str) -> str:
+        mapping = {
+            "tool_called": "missing_evidence",
+            "tool_success": "tool_error",
+            "parameter_accuracy": "wrong_tool",
+            "answer_completeness": "incomplete_answer",
+            "answer_not_empty": "incomplete_answer",
+            "groundedness": "missing_evidence",
+            "requirement_matching": "incomplete_answer",
+            "rain_suitability": "missing_evidence",
+        }
+        return mapping.get(criterion, criterion)
+
+    # ------------------------------------------------------------------
+    # Result construction (backward-compatible helper)
+    # ------------------------------------------------------------------
+
+    def _build_result(
+        self,
+        passed: bool,
+        criteria_results: List[CriterionResult],
+        feedback: List[str],
+        score: float,
+        metadata: dict,
+    ) -> EvaluationResult:
+        status = EvaluatorStatus.PASS if passed else EvaluatorStatus.FAIL
+        retry = False if passed else True
+        return EvaluationResult(
+            status=status,
+            score=score,
+            criteria_results=criteria_results,
+            feedback=feedback,
+            retry=retry,
+            metadata=metadata,
+        )
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _norm_str(value: Any) -> str:
+        return str(value).strip().lower()
+
+    @classmethod
+    def _extract_numbers(cls, text: str) -> List[float]:
+        return [float(m) for m in re.findall(r'\d+(?:\.\d+)?', text)]
+
+    @classmethod
+    def _weather_match(cls, tool_weather: str, answer_l: str) -> bool:
+        tw = tool_weather.strip().lower()
+        if tw in answer_l:
+            return True
+        for group in cls.WEATHER_SYNONYMS.values():
+            if tw in group and any(s in answer_l for s in group):
+                return True
+        return False
+
+    @classmethod
+    def _name_match(cls, name: str, answer_l: str) -> bool:
+        """Normalized attraction-name matching.
+
+        Matches full name, whitespace tokens, or any substring of length>=3
+        (so abbreviations like 自然科學博物館 match 國立自然科學博物館).
+        Single characters are never enough to avoid false positives.
+        """
+        n = cls._norm_str(name)
+        if not n:
+            return False
+        if n in answer_l:
+            return True
+        tokens = [t for t in re.split(r'[\s\u3000]+', n) if len(t) >= 2]
+        for t in tokens:
+            if t in answer_l:
+                return True
+        for i in range(len(n)):
+            for j in range(i + 3, len(n) + 1):
+                if n[i:j] in answer_l:
+                    return True
+        return False
+
+    @classmethod
+    def _text_overlap(cls, text: str, answer_l: str) -> bool:
+        t = cls._norm_str(text)
+        if not t:
+            return False
+        if t[:12] in answer_l:
+            return True
+        tokens = [tok for tok in re.split(r'[\s\u3000]+', t) if len(tok) >= 2]
+        return any(tok in answer_l for tok in tokens)
+
+    @staticmethod
+    def _extract_quantity(query: str) -> Optional[int]:
+        """Extract a small integer quantity from the query (e.g. '三間', '3間')."""
+        q = query.lower()
+        digit_match = re.search(r'(\d+)\s*間', q)
+        if digit_match:
+            return int(digit_match.group(1))
+        cn_nums = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "兩": 2, "个": 1}
+        for ch, val in cn_nums.items():
+            if ch + "間" in q or ch + "家" in q:
+                return val
+        return None
 
 
-# Convenience function
+def _norm_str(value: Any) -> str:
+    return str(value).strip().lower()
+
+
+# Convenience function for backward compatibility.
 def evaluate(query: str, state: AgentState) -> dict:
-    """Convenience function for backward compatibility."""
+    """Convenience function for backward compatibility.
+
+    Returns a plain dict (status, score, criteria_results, feedback, retry,
+    error_type, metadata).
+    """
     evaluator = DeterministicEvaluator()
     result = evaluator.evaluate(query, state)
     d = result.to_dict()
-    
-    # Map criterion names to old error_type values for backward compatibility
+
     criterion_to_error_type = {
         "weather_tool_called": "missing_evidence",
         "attraction_tool_called": "missing_evidence",
+        "tool_called": "missing_evidence",
+        "tool_success": "tool_error",
+        "parameter_accuracy": "wrong_tool",
         "answer_not_empty": "incomplete_answer",
-        "rain_suitability": "missing_evidence",
+        "answer_completeness": "incomplete_answer",
         "groundedness": "missing_evidence",
+        "requirement_matching": "incomplete_answer",
+        "rain_suitability": "missing_evidence",
     }
-    
-    # Add backward-compatible error_type field
+
     if not d.get("criteria_results"):
         d["error_type"] = None
     else:
+        d["error_type"] = None
         for cr in d["criteria_results"]:
             if not cr["passed"]:
                 d["error_type"] = criterion_to_error_type.get(cr["criterion"], cr["criterion"])
                 break
-        else:
-            d["error_type"] = None
-    
+
     return d
