@@ -297,7 +297,27 @@ class ChatService:
             if retry_decision is not None:
                 decision_val = retry_decision.value if hasattr(retry_decision, "value") else str(retry_decision)
                 attempt = getattr(agent_state, "attempt", 0) if agent_state else 0
-                _emit("retry_decision", decision=decision_val, attempt=attempt, node=current_node)
+                retry_payload: dict[str, Any] = {
+                    "decision": decision_val,
+                    "attempt": attempt,
+                    "node": current_node,
+                }
+                # 補充決策原因與回饋資訊
+                if hasattr(retry_decision, "reason") and retry_decision.reason:
+                    retry_payload["reason"] = str(retry_decision.reason)
+                if hasattr(retry_decision, "feedback") and retry_decision.feedback:
+                    retry_payload["feedback"] = str(retry_decision.feedback)
+                if hasattr(agent_state, "evaluation") and agent_state.evaluation:
+                    ev = getattr(agent_state, "evaluation", None)
+                    if isinstance(ev, dict) and ev.get("criteria"):
+                        failed_criteria = [
+                            c.get("criterion", c.get("name", ""))
+                            for c in ev["criteria"]
+                            if not c.get("passed", False)
+                        ]
+                        if failed_criteria:
+                            retry_payload["reason"] = f"評估未通過：{', '.join(failed_criteria)}"
+                _emit("retry_decision", **retry_payload)
 
         # 最後一個節點 (finalize) 完成
         if prev_node:
@@ -320,6 +340,10 @@ class ChatService:
                 ]) if final_state else []
             elif prev_node == "evaluation":
                 node_payload["evaluation"] = _json_safe(getattr(final_state, "evaluation", None)) if final_state else None
+            elif prev_node == "error_classification":
+                node_payload["errors"] = _json_safe(getattr(final_state, "errors", [])) if final_state else []
+            elif prev_node == "feedback_builder":
+                node_payload["feedback"] = _json_safe(getattr(final_state, "feedback", [])) if final_state else []
             _emit("node_completed", **node_payload)
 
         if final_state is None:

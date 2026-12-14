@@ -27,7 +27,7 @@ export interface UseChatStreamOptions {
   onEvaluation?: (data: { status: string; score?: number; items?: Array<{ name?: string; criterion?: string; passed?: boolean; score?: number; reason?: string; message?: string }> }) => void;
   onNodeStart?: (node: string, attempt?: number) => void;
   onNodeComplete?: (node: string, attempt?: number, data?: any) => void;
-  onRetryDecision?: (decision: string, attempt?: number, node?: string) => void;
+  onRetryDecision?: (decision: string, attempt?: number, node?: string, data?: any) => void;
   onFinal?: (answer: string, conversationId: string, structuredData?: any, status?: string) => void;
   onError?: (error: string) => void;
   onSafetyBlock?: (violations: any[]) => void;
@@ -181,7 +181,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
               options.onNodeComplete?.(event.data.node, event.data.attempt, event.data);
               break;
             case "retry_decision":
-              options.onRetryDecision?.(event.data.decision, event.data.attempt, event.data.node);
+              options.onRetryDecision?.(event.data.decision, event.data.attempt, event.data.node, event.data);
               break;
             case "run_completed":
               break;

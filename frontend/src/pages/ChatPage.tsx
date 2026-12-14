@@ -54,6 +54,8 @@ export default function ChatPage() {
   // 即時流程細節（由上到下展現完整流程，完成後保留）
   const [intentResult, setIntentResult] = useState<{ intent: string | null; city: string | null; language: string | null } | null>(null);
   const [safetyResult, setSafetyResult] = useState<{ inputBlocked: boolean; violations: any[]; outputBlocked: boolean } | null>(null);
+  const [classificationResult, setClassificationResult] = useState<{ error_type: string | null; message: string | null; severity: string | null; retryable: boolean | null } | null>(null);
+  const [feedbackResult, setFeedbackResult] = useState<Array<{ source: string; code: string; message: string; severity: string; actionable: boolean; metadata: any; timestamp: string }>>([]);
 
   // 評估結果與最終狀態（完成後保留顯示）
   const [evaluationResult, setEvaluationResult] = useState<{
@@ -62,6 +64,14 @@ export default function ChatPage() {
     items: Array<{ name: string; passed: boolean; score: number | null; reason: string }>;
   } | null>(null);
   const [toolExecutions, setToolExecutions] = useState<Array<{ name: string; args: any; success: boolean; result: any }>>([]);
+
+  // 重試決策與 fallback 資訊
+  const [retryDecisionResult, setRetryDecisionResult] = useState<{
+    decision: string | null;
+    attempt: number | null;
+    node: string | null;
+    reason: string | null;
+  }>({ decision: null, attempt: null, node: null, reason: null });
 
   // 點選的節點（用於顯示詳細資訊）
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
@@ -110,8 +120,65 @@ export default function ChatPage() {
           outputBlocked: data?.outputBlocked ?? prev?.outputBlocked ?? false,
         }));
       }
+      if (node === "evaluation" && data?.evaluation) {
+        const ev = data.evaluation;
+        setEvaluationResult({
+          status: (ev.status || "failed") as "passed" | "failed" | "fallback",
+          score: ev.score ?? null,
+          items: Array.isArray(ev.items)
+            ? ev.items.map((it: any) => ({
+                name: it.name || it.criterion || "",
+                passed: Boolean(it.passed),
+                score: it.score ?? null,
+                reason: it.reason || it.message || "",
+              }))
+            : [],
+        });
+        // 保存評估失敗原因供 fallback 節點顯示
+        const failedItems = Array.isArray(ev.items)
+          ? ev.items.filter((it: any) => !it.passed)
+          : [];
+        if (failedItems.length > 0) {
+          setRetryDecisionResult((prev) => ({
+            ...prev,
+            reason: failedItems.map((it: any) => it.reason || it.name).join("；"),
+          }));
+        }
+      }
+      if (node === "error_classification" && data?.errors) {
+        const errors = Array.isArray(data.errors) ? data.errors : [];
+        if (errors.length > 0) {
+          const first = errors[0];
+          setClassificationResult({
+            error_type: first.error_type || first.code || null,
+            message: first.message || null,
+            severity: first.severity || null,
+            retryable: first.retryable ?? null,
+          });
+        }
+      }
+      if (node === "feedback_builder" && data?.feedback) {
+        const feedbacks = Array.isArray(data.feedback) ? data.feedback : [];
+        setFeedbackResult(feedbacks.map((fb: any) => ({
+          source: fb.source || "",
+          code: fb.code || "",
+          message: fb.message || "",
+          severity: fb.severity || "",
+          actionable: fb.actionable ?? true,
+          metadata: fb.metadata || {},
+          timestamp: fb.timestamp || "",
+        })));
+      }
     },
-    onRetryDecision: (decision, attempt, node) => {
+    onRetryDecision: (decision: string, attempt?: number, node?: string, data?: any) => {
+      // 從後端數據中解析決策原因
+      const decisionReason = data?.reason || data?.feedback || null;
+      setRetryDecisionResult({
+        decision: decision || null,
+        attempt: attempt || null,
+        node: node || null,
+        reason: decisionReason,
+      });
       if (decision === "retry") {
         setNodeStatus((prev) => {
           const next = new Map(prev);
@@ -538,8 +605,46 @@ export default function ChatPage() {
           <div className="mt-2 pt-2 border-t border-[#DCE3DD]">
             <div className="flex justify-between items-center">
               <span className="text-[#6B7280] text-[10px]">決策</span>
-              <span className="font-medium text-[10px] text-[#92400e]">{currentNode}</span>
+              <span className={`font-medium text-[10px] ${retryDecisionResult.decision === "retry" ? "text-[#92400e]" : retryDecisionResult.decision === "fallback" ? "text-[#dc2626]" : "text-[#166534]"}`}>
+                {retryDecisionResult.decision || currentNode}
+              </span>
             </div>
+            {retryDecisionResult.attempt !== null && retryDecisionResult.attempt !== undefined && (
+              <div className="flex justify-between items-center">
+                <span className="text-[#6B7280] text-[10px]">嘗試次數</span>
+                <span className="font-medium text-[10px]">{retryDecisionResult.attempt}</span>
+              </div>
+            )}
+            {retryDecisionResult.node && (
+              <div className="flex justify-between items-center">
+                <span className="text-[#6B7280] text-[10px]">節點</span>
+                <span className="font-medium text-[10px] truncate">{getNodeLabel(retryDecisionResult.node)}</span>
+              </div>
+            )}
+            {retryDecisionResult.reason && (
+              <div className="flex justify-between items-center mt-1">
+                <span className="text-[#6B7280] text-[10px]">原因</span>
+                <span className="font-medium text-[10px] truncate max-w-[140px]">{retryDecisionResult.reason}</span>
+              </div>
+            )}
+            {retryDecisionResult.decision === "retry" && (
+              <div className="flex justify-between items-center mt-1">
+                <span className="text-[#6B7280] text-[10px]">行動</span>
+                <span className="font-medium text-[10px] text-[#166534]">重新執行代理人</span>
+              </div>
+            )}
+            {retryDecisionResult.decision === "fallback" && (
+              <div className="flex justify-between items-center mt-1">
+                <span className="text-[#6B7280] text-[10px]">行動</span>
+                <span className="font-medium text-[10px] text-[#dc2626]">進入備援降級</span>
+              </div>
+            )}
+            {retryDecisionResult.decision === "stop" && (
+              <div className="flex justify-between items-center mt-1">
+                <span className="text-[#6B7280] text-[10px]">行動</span>
+                <span className="font-medium text-[10px] text-[#dc2626]">停止執行</span>
+              </div>
+            )}
           </div>
         );
       case "fallback":
@@ -549,6 +654,24 @@ export default function ChatPage() {
               <span className="text-[#6B7280] text-[10px]">模式</span>
               <span className="font-medium text-[10px] text-[#92400e]">備援降級</span>
             </div>
+            {retryDecisionResult.reason && (
+              <div className="flex justify-between items-center mt-1">
+                <span className="text-[#6B7280] text-[10px]">觸發原因</span>
+                <span className="font-medium text-[10px] truncate max-w-[140px]">{retryDecisionResult.reason}</span>
+              </div>
+            )}
+            {retryDecisionResult.attempt !== null && retryDecisionResult.attempt !== undefined && (
+              <div className="flex justify-between items-center">
+                <span className="text-[#6B7280] text-[10px]">重試次數</span>
+                <span className="font-medium text-[10px]">{retryDecisionResult.attempt}</span>
+              </div>
+            )}
+            {evaluationResult?.score !== null && evaluationResult && (
+              <div className="flex justify-between items-center mt-1">
+                <span className="text-[#6B7280] text-[10px]">評估分數</span>
+                <span className="font-medium text-[10px] text-[#dc2626]">{evaluationResult.score}</span>
+              </div>
+            )}
           </div>
         );
       case "finalize":
@@ -572,7 +695,32 @@ export default function ChatPage() {
           </div>
         ) : null;
       case "error_classification":
-        return (
+        return classificationResult ? (
+          <div className="mt-2 pt-2 border-t border-[#DCE3DD]">
+            <div className="flex justify-between items-center">
+              <span className="text-[#6B7280] text-[10px]">錯誤分類</span>
+              <span className={`font-medium text-[10px] ${classificationResult.severity === "critical" ? "text-[#dc2626]" : classificationResult.severity === "error" ? "text-[#92400e]" : "text-[#166534]"}`}>
+                {classificationResult.error_type || "未知錯誤"}
+              </span>
+            </div>
+            {classificationResult.message && (
+              <div className="flex justify-between items-center mt-1">
+                <span className="text-[#6B7280] text-[10px]">訊息</span>
+                <span className="font-medium text-[10px] truncate max-w-[140px]">{classificationResult.message}</span>
+              </div>
+            )}
+            <div className="flex justify-between items-center mt-1">
+              <span className="text-[#6B7280] text-[10px]">嚴重度</span>
+              <span className="font-medium text-[10px]">{classificationResult.severity || "—"}</span>
+            </div>
+            <div className="flex justify-between items-center mt-1">
+              <span className="text-[#6B7280] text-[10px]">可重試</span>
+              <span className={`font-medium text-[10px] ${classificationResult.retryable ? "text-[#166534]" : "text-[#dc2626]"}`}>
+                {classificationResult.retryable ? "是" : "否"}
+              </span>
+            </div>
+          </div>
+        ) : (
           <div className="mt-2 pt-2 border-t border-[#DCE3DD]">
             <div className="flex justify-between items-center">
               <span className="text-[#6B7280] text-[10px]">錯誤分類</span>
@@ -580,15 +728,41 @@ export default function ChatPage() {
             </div>
           </div>
         );
-      case "feedback_builder":
+      case "feedback_builder": {
+        const feedbacks = feedbackResult.length > 0 ? feedbackResult : (evaluationResult?.items.filter((it) => !it.passed) || []);
         return (
           <div className="mt-2 pt-2 border-t border-[#DCE3DD]">
             <div className="flex justify-between items-center">
               <span className="text-[#6B7280] text-[10px]">回饋建構</span>
               <span className="font-medium text-[10px] text-[#166534]">已產生</span>
             </div>
+            {feedbacks.length > 0 && (
+              <div className="space-y-1 mt-1">
+                <span className="text-[#6B7280] text-[10px] block mb-1">回饋項目：</span>
+                {feedbacks.map((fb: any, i) => (
+                  <div key={i} className="flex justify-between items-center p-1 rounded bg-[#F7F8F5]">
+                    <div className="flex-1 min-w-0">
+                      <span className="text-[10px] text-[#6B7280] truncate max-w-[80px]">{fb.code || fb.name}</span>
+                      <div className="text-[9px] text-[#4B5563] mt-0.5">{fb.message}</div>
+                    </div>
+                    <span className={`text-[10px] font-medium ${fb.severity === "critical" ? "text-[#dc2626]" : fb.severity === "error" ? "text-[#92400e]" : "text-[#166534]"}`}>
+                      {fb.severity || "—"}
+                    </span>
+                    {fb.actionable !== undefined && (
+                      <span className={`text-[10px] font-medium ${fb.actionable ? "text-[#166534]" : "text-[#dc2626]"}`}>
+                        {fb.actionable ? "可處理" : "不可處理"}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            {!feedbacks.length && (
+              <div className="text-[10px] text-[#166534] mt-1">所有評估項目通過</div>
+            )}
           </div>
         );
+      }
       case "human_review":
         return (
           <div className="mt-2 pt-2 border-t border-[#DCE3DD]">
