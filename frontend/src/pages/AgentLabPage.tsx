@@ -353,9 +353,26 @@ export default function AgentLabPage() {
                   {(evaluation.result || []).map((item: any, idx: number) => (
                     <div key={idx} className="p-2 rounded-xl border border-[#DCE3DD] flex items-center justify-between">
                       <div className="flex-1 min-w-0">
-                        <div className="font-medium text-[#27332F] text-sm">{item.name}</div>
-                        <div className="text-xs text-[#6B7280]">{item.reason || ""}</div>
-                        <div className="mt-0.5 text-[9px] text-[#4B5563]">{evalCriterionDesc(item.name)}</div>
+                        <div className="flex items-center gap-2 mb-0.5">
+                          <div className="font-medium text-[#27332F] text-sm">{item.name}</div>
+                          {item.passed ? (
+                            <span className="text-[10px] bg-[#DCFCE7] text-[#166534] px-1.5 py-0.5 rounded">通過</span>
+                          ) : (
+                            <span className="text-[10px] bg-[#FEE2E2] text-[#dc2626] px-1.5 py-0.5 rounded">失敗</span>
+                          )}
+                        </div>
+                        {item.reason && (
+                          <div className="mt-0.5 flex items-center gap-1">
+                            <span className="text-[9px] text-[#dc2626] font-medium">失敗原因：</span>
+                            <span className="text-[9px] text-[#7f1d1d] truncate">{item.reason}</span>
+                          </div>
+                        )}
+                        {evalCriterionDesc(item.name) && (
+                          <div className="mt-0.5 flex items-center gap-1">
+                            <span className="text-[9px] text-[#6B7280] font-medium">評估標準：</span>
+                            <span className="text-[9px] text-[#4B5563] truncate">{evalCriterionDesc(item.name)}</span>
+                          </div>
+                        )}
                       </div>
                       <div className={`w-5 h-5 rounded-full flex items-center justify-center ${item.passed ? "bg-[#DCFCE7] text-[#16a34a]" : "bg-[#FEE2E2] text-[#dc2626]"}`}>
                         {item.passed ? "✓" : "✗"}
