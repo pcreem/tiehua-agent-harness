@@ -47,9 +47,11 @@ class IntentClassifier:
         # Chinese (Traditional)
         "景點": 1.0, "玩": 0.8, "去哪": 0.9, "推薦": 0.4, "好玩": 0.8,
         "公園": 0.9, "親子": 0.9, "古蹟": 1.0, "歷史": 0.9, "看海": 0.9, "海景": 0.9,
+        "室內": 0.9, "文化": 0.8, "選擇": 0.3, "地方": 0.2,
         # English
         "attraction": 1.0, "sightseeing": 0.9, "park": 0.9, "museum": 0.9,
         "temple": 0.9, "beach": 0.9, "nature": 0.9, "hiking": 0.9,
+        "indoor": 0.9, "cultural": 0.8,
         "day trip": 0.9, "itinerary": 0.9, "plan": 0.8, "arrange": 0.8,
         "where to": 0.9,
         # Japanese
@@ -237,7 +239,7 @@ class IntentClassifier:
         try:
             from src.llm.client import create_llm_client
             self._llm_client = create_llm_client(
-                model="kilo-auto/free",
+                model="nvidia/nemotron-3.5-super-vl:free",
                 temperature=0.1,
                 max_tokens=256,
                 timeout=10.0,

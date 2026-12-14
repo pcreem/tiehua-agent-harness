@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     # LLM / Agent (Kilo gateway)
     KILO_API_KEY: str = ""
     KILO_BASE_URL: str = "https://ai-gateway.kilo.ai/api/v1"
-    LLM_MODEL: str = "kilo-auto/free"
+    LLM_MODEL: str = "nvidia/nemotron-3.5-super-vl:free"
     MAX_AGENT_RETRIES: int = 2
 
     # External services

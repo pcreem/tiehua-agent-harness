@@ -205,7 +205,7 @@ class AgentCore:
     def __init__(
         self,
         api_key: Optional[str] = None,
-        model: str = "kilo-auto/free",
+        model: str = "nvidia/nemotron-3.5-super-vl:free",
         base_url: str = "https://ai-gateway.kilo.ai/api/v1",
         max_tool_calls: int = 4,
         temperature: float = 0.3,
@@ -231,7 +231,7 @@ class AgentCore:
                 model=model,
                 api_key=self.api_key,
                 base_url=base_url,
-                timeout=25.0,
+                timeout=120.0,
                 max_retries=0,
                 temperature=temperature,
                 max_tokens=max_tokens,
@@ -1209,22 +1209,47 @@ class AgentCore:
             f"4. 所有景點、天氣、資訊必須來自參考資訊，禁止編造工具未回傳的內容。",
             f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。",
             f"6. 不要規劃多日行程、不要規劃景點順序、不要編造交通路線，只呈現工具回傳的單一查詢結果。",
-            f"7. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀。",
+            f"7. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀。\n"
+            f"8. 嚴禁使用簡體中文，全文必須使用繁體中文撰寫，不得混用簡體字（例如「很高兴」、「协助」等）。",
         ]
         sys_prompt = "\n".join(sys_prompt_lines)
 
-        # LLM 最終答案合成（支援重試，最多 2 次，快速回退）
-        # 不使用 reasoning 欄位取代 content；finish_reason == "length" 視為截斷，精簡上下文後重試
+        # LLM 最終答案合成（參考 api_sample.py 成功模式：單一 user 訊息、不設 max_tokens）
         llm_error = None
         for attempt in range(2):
             try:
+                # 將系統指令與參考資訊合併為單一 user 訊息（參考 api_sample.py 模式）
+                combined_prompt = (
+                    "你是一位專業的觀光 AI 代理人，擅長根據使用者的需求推薦適合的景點與活動。\n\n"
+                    "根據以下參考資訊與用戶提問，生成一份溫暖、實用、有條理的旅遊建議回覆：\n\n"
+                    "參考資訊：\n"
+                    + context_text
+                    + "\n\n"
+                    "用戶提問：" + user_query
+                    + "\n\n"
+                    "回覆結構（請依此順序撰寫）：\n"
+                    f"1. 開頭：以 {language_name} 友善問候，簡要回應使用者的需求。\n"
+                    f"2. 天氣摘要：若有天氣資訊，先以一句話簡要說明當地天氣與降雨機率。\n"
+                    f"3. 景點推薦：列出參考資訊中的景點，每個景點包含名稱、地點、簡要說明。\n"
+                    f"4. 建議行程：根據使用者需求（例如「雨天」、「情侶」、「兩三個小時」），給出簡短的參觀建議。\n"
+                    f"5. 結尾：誠懇邀請使用者補充偏好（例如喜歡藝術、歷史、建築等），以便進一步推薦。\n\n"
+                    "回覆要求：\n"
+                    f"1. 全文使用 {language_name} 回覆。\n"
+                    "2. 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.）。\n"
+                    f"3. 語氣需符合所選角色（在地導遊親切口語 / 專業客服結構化正式 / 文化專家具文化解說深度）。\n"
+                    f"4. 所有景點、天氣、資訊必須來自參考資訊，禁止編造工具未回傳的內容。\n"
+                    f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。\n"
+                    f"6. 不要規劃多日行程、不要規劃景點順序、不要編造交通路線，只呈現工具回傳的單一查詢結果。\n"
+                    f"7. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀。\n"
+    f"8. 嚴禁使用簡體中文，全文必須使用繁體中文撰寫，不得混用簡體字（例如「很高兴」、「协助」等）。"
+                )
+
                 response = self.llm_client.complete(
                     messages=[
-                        LLMMessage.system(sys_prompt),
-                        LLMMessage.user(user_query),
+                        LLMMessage.user(combined_prompt),
                     ],
                     temperature=0.5,
-                    max_tokens=2500,
+                    # 不設定 max_tokens，使用模型預設值（參考 api_sample.py）
                 )
                 content = response.content or ""
                 finish_reason = getattr(response, "finish_reason", None)
@@ -1241,8 +1266,30 @@ class AgentCore:
                             state, context_parts, language, max_attractions=3, max_knowledge=2
                         )
                         context_text = "\n".join(synthesis_context["context_lines"])
-                        sys_prompt_lines[sys_prompt_lines.index("參考資訊：") + 1] = context_text
-                        sys_prompt = "\n".join(sys_prompt_lines)
+                        # 重新組合 combined_prompt
+                        combined_prompt = (
+                            "你是一位專業的觀光 AI 代理人，擅長根據使用者的需求推薦適合的景點與活動。\n\n"
+                            "根據以下參考資訊與用戶提問，生成一份溫暖、實用、有條理的旅遊建議回覆：\n\n"
+                            "參考資訊：\n"
+                            + context_text
+                            + "\n\n"
+                            "用戶提問：" + user_query
+                            + "\n\n"
+                            "回覆結構（請依此順序撰寫）：\n"
+                            f"1. 開頭：以 {language_name} 友善問候，簡要回應使用者的需求。\n"
+                            f"2. 天氣摘要：若有天氣資訊，先以一句話簡要說明當地天氣與降雨機率。\n"
+                            f"3. 景點推薦：列出參考資訊中的景點，每個景點包含名稱、地點、簡要說明。\n"
+                            f"4. 建議行程：根據使用者需求（例如「雨天」、「情侶」、「兩三個小時」），給出簡短的參觀建議。\n"
+                            f"5. 結尾：誠懇邀請使用者補充偏好（例如喜歡藝術、歷史、建築等），以便進一步推薦。\n\n"
+                            "回覆要求：\n"
+                            f"1. 全文使用 {language_name} 回覆。\n"
+                            "2. 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.）。\n"
+                            f"3. 語氣需符合所選角色（在地導遊親切口語 / 專業客服結構化正式 / 文化專家具文化解說深度）。\n"
+                            f"4. 所有景點、天氣、資訊必須來自參考資訊，禁止編造工具未回傳的內容。\n"
+                            f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。\n"
+                            f"6. 不要規劃多日行程、不要規劃景點順序、不要編造交通路線，只呈現工具回傳的單一查詢結果。\n"
+                            f"7. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀。"
+                        )
                         continue
                     else:
                         llm_error = RuntimeError("LLM output truncated (finish_reason=length) after retry")

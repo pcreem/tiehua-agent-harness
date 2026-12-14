@@ -266,7 +266,27 @@ class ChatService:
                     prev_node = current_node
                     continue
                 if prev_node and prev_node != "start":
-                    _emit("node_completed", node=prev_node, attempt=node_attempts.get(prev_node, 0))
+                    node_payload: dict[str, Any] = {"node": prev_node, "attempt": node_attempts.get(prev_node, 0)}
+                    # 根據節點類型補充詳細資料，讓前端可即時顯示節點詳情
+                    if prev_node == "language_detection":
+                        node_payload["language"] = final_state.language if final_state else None
+                    elif prev_node == "intent_classification":
+                        node_payload["user_intent"] = final_state.user_intent if final_state else None
+                        node_payload["intent_confidence"] = final_state.intent_confidence if final_state else None
+                    elif prev_node in ("safety_input_check", "safety_output_check"):
+                        node_payload["safety_violations"] = _json_safe(getattr(final_state, "safety_violations", [])) if final_state else []
+                    elif prev_node == "agent_execution":
+                        node_payload["tool_calls"] = _json_safe([
+                            {"id": tc.get("id", ""), "name": tc.get("name", ""), "arguments": tc.get("arguments", {})}
+                            for tc in getattr(final_state, "tool_calls", [])
+                        ]) if final_state else []
+                        node_payload["tool_results"] = _json_safe([
+                            {"name": tr.get("name", ""), "arguments": tr.get("arguments", {}), "result": tr.get("result", {})}
+                            for tr in getattr(final_state, "tool_results", [])
+                        ]) if final_state else []
+                    elif prev_node == "evaluation":
+                        node_payload["evaluation"] = _json_safe(getattr(final_state, "evaluation", None)) if final_state else None
+                    _emit("node_completed", **node_payload)
                 if current_node != "finalize":
                     attempt = getattr(agent_state, "attempt", 0) if agent_state else 0
                     node_attempts[current_node] = attempt
@@ -281,7 +301,26 @@ class ChatService:
 
         # 最後一個節點 (finalize) 完成
         if prev_node:
-            _emit("node_completed", node=prev_node, attempt=node_attempts.get(prev_node, 0))
+            node_payload: dict[str, Any] = {"node": prev_node, "attempt": node_attempts.get(prev_node, 0)}
+            if prev_node == "language_detection":
+                node_payload["language"] = final_state.language if final_state else None
+            elif prev_node == "intent_classification":
+                node_payload["user_intent"] = final_state.user_intent if final_state else None
+                node_payload["intent_confidence"] = final_state.intent_confidence if final_state else None
+            elif prev_node in ("safety_input_check", "safety_output_check"):
+                node_payload["safety_violations"] = _json_safe(getattr(final_state, "safety_violations", [])) if final_state else []
+            elif prev_node == "agent_execution":
+                node_payload["tool_calls"] = _json_safe([
+                    {"id": tc.get("id", ""), "name": tc.get("name", ""), "arguments": tc.get("arguments", {})}
+                    for tc in getattr(final_state, "tool_calls", [])
+                ]) if final_state else []
+                node_payload["tool_results"] = _json_safe([
+                    {"name": tr.get("name", ""), "arguments": tr.get("arguments", {}), "result": tr.get("result", {})}
+                    for tr in getattr(final_state, "tool_results", [])
+                ]) if final_state else []
+            elif prev_node == "evaluation":
+                node_payload["evaluation"] = _json_safe(getattr(final_state, "evaluation", None)) if final_state else None
+            _emit("node_completed", **node_payload)
 
         if final_state is None:
             raise RuntimeError("Harness streaming produced no final state")

@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "react-router-dom";
-import { Database, Languages, Search, ShieldCheck, type LucideIcon } from "lucide-react";
+import { Search, ShieldCheck, RefreshCw, type LucideIcon } from "lucide-react";
 import { useUIStore } from "@/stores";
 import { t } from "@/lib/i18n";
 
@@ -10,7 +10,6 @@ const capabilityCards: Array<{
   descKey: string;
   queryKey: string;
   icon: LucideIcon;
-  mock?: boolean;
 }> = [
   {
     titleKey: "cap1_title",
@@ -22,19 +21,13 @@ const capabilityCards: Array<{
     titleKey: "cap2_title",
     descKey: "cap2_desc",
     queryKey: "cap2_query",
-    icon: Database,
+    icon: ShieldCheck,
   },
   {
     titleKey: "cap3_title",
     descKey: "cap3_desc",
     queryKey: "cap3_query",
-    icon: ShieldCheck,
-  },
-  {
-    titleKey: "cap4_title",
-    descKey: "cap4_desc",
-    queryKey: "cap4_query",
-    icon: Languages,
+    icon: RefreshCw,
   },
 ];
 
@@ -86,7 +79,7 @@ export default function HomePage() {
             <h2 className="text-2xl font-bold text-[#27332F]">{t(language, "home_section2_title")}</h2>
             <p className="text-[#6B7280] mt-2">{t(language, "home_section2_desc")}</p>
           </div>
-          <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-6">
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
             {capabilityCards.map((card, i) => {
               const q = t(language, card.queryKey);
               return (
@@ -99,11 +92,6 @@ export default function HomePage() {
                     <card.icon className="w-5 h-5" />
                   </div>
                   <h3 className="font-semibold text-[#27332F]">{t(language, card.titleKey)}</h3>
-                  {card.mock && (
-                    <span className="text-[10px] font-bold bg-[#FEF3C7] text-[#92400e] px-2 py-0.5 rounded">
-                      Mock Fault Injection
-                    </span>
-                  )}
                   <p className="text-sm text-[#6B7280] line-clamp-3">{t(language, card.descKey)}</p>
                   <span className="text-xs font-medium text-[#0ea5e9] mt-auto">{t(language, "start_chat")}</span>
                 </div>

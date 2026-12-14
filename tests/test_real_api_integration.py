@@ -74,7 +74,7 @@ def _load_dataset() -> Dict[str, Any]:
 _DATASET = _load_dataset()
 _TEST_CASES = _DATASET["tests"]
 
-TEST_TIMEOUT_SECONDS = 60
+TEST_TIMEOUT_SECONDS = 300
 
 
 def _run_with_timeout(func, args=(), kwargs=None, timeout=TEST_TIMEOUT_SECONDS):

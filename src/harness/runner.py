@@ -24,7 +24,7 @@ class HarnessRunner:
     def __init__(
         self,
         agent_factory: Optional[Callable] = None,
-        max_retries: int = 1,  # Reduced from 2 to 1 for faster execution
+        max_retries: int = 0,  # Default 0 to avoid duplicate tool calls on retry
         evaluator_fn: Optional[Callable] = None,
     ):
         self.agent_factory = agent_factory or create_agent

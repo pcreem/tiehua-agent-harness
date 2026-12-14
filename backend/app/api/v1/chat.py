@@ -68,7 +68,7 @@ async def chat_stream(req: ChatRequest, db=Depends(get_db)):
                 elif event_type == "tool_completed":
                     yield f"event: tool_end\ndata: {json.dumps({'name': payload.get('name'), 'result': payload.get('result')}, ensure_ascii=False)}\n\n"
                 elif event_type == "evaluation":
-                    yield f"event: evaluation\ndata: {json.dumps({'status': payload.get('status', 'passed')}, ensure_ascii=False)}\n\n"
+                    yield f"event: evaluation\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
                 elif event_type == "node_started":
                     yield f"event: node_started\ndata: {json.dumps({'node': payload.get('node'), 'attempt': payload.get('attempt', 0)}, ensure_ascii=False)}\n\n"
                 elif event_type == "node_completed":
@@ -95,7 +95,7 @@ async def chat_stream(req: ChatRequest, db=Depends(get_db)):
                 elif event_type == "tool_completed":
                     yield f"event: tool_end\ndata: {json.dumps({'name': payload.get('name'), 'result': payload.get('result')}, ensure_ascii=False)}\n\n"
                 elif event_type == "evaluation":
-                    yield f"event: evaluation\ndata: {json.dumps({'status': payload.get('status', 'passed')}, ensure_ascii=False)}\n\n"
+                    yield f"event: evaluation\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
                 elif event_type == "node_started":
                     yield f"event: node_started\ndata: {json.dumps({'node': payload.get('node'), 'attempt': payload.get('attempt', 0)}, ensure_ascii=False)}\n\n"
                 elif event_type == "node_completed":

@@ -24,9 +24,9 @@ export interface UseChatStreamOptions {
   onStatus?: (stage: string) => void;
   onToolStart?: (toolName: string) => void;
   onToolEnd?: (toolName: string, result: any) => void;
-  onEvaluation?: (status: string) => void;
+  onEvaluation?: (data: { status: string; score?: number; items?: Array<{ name?: string; criterion?: string; passed?: boolean; score?: number; reason?: string; message?: string }> }) => void;
   onNodeStart?: (node: string, attempt?: number) => void;
-  onNodeComplete?: (node: string, attempt?: number) => void;
+  onNodeComplete?: (node: string, attempt?: number, data?: any) => void;
   onRetryDecision?: (decision: string, attempt?: number, node?: string) => void;
   onFinal?: (answer: string, conversationId: string, structuredData?: any, status?: string) => void;
   onError?: (error: string) => void;
@@ -172,13 +172,13 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
               options.onToolEnd?.(event.data.name, event.data.result);
               break;
             case "evaluation":
-              options.onEvaluation?.(event.data.status);
+              options.onEvaluation?.(event.data);
               break;
             case "node_started":
               options.onNodeStart?.(event.data.node, event.data.attempt);
               break;
             case "node_completed":
-              options.onNodeComplete?.(event.data.node, event.data.attempt);
+              options.onNodeComplete?.(event.data.node, event.data.attempt, event.data);
               break;
             case "retry_decision":
               options.onRetryDecision?.(event.data.decision, event.data.attempt, event.data.node);

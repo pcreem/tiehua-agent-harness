@@ -27,6 +27,8 @@ def clear_llm_call_log():
 
 
 KILO_MODELS = [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
     "kilo-auto/free",
 ]
 
@@ -54,9 +56,6 @@ class KiloClient(LLMClient):
         max_tokens: Optional[int] = None,
         tool_choice: str = "auto",
     ) -> "LLMResponse":
-        import inspect as _ins
-        _caller = next((f.filename.split("/")[-1]+":"+str(f.lineno) for f in _ins.stack()[1:] if "client.py" not in f.filename), "unknown")
-        _LLM_CALL_LOG.append({"caller": _caller, "messages": len(messages)})
         from src.llm.types import LLMResponse
 
         openai_messages = [msg.to_dict() for msg in messages]
@@ -65,61 +64,53 @@ class KiloClient(LLMClient):
         if tools:
             openai_tools = [tool.to_dict() for tool in tools]
 
-        models_to_try = [self._model]
-        models_to_try += [m for m in KILO_MODELS if m != self._model]
+        kwargs = {
+            "model": self._model,
+            "messages": openai_messages,
+            "temperature": temperature,
+            "timeout": self.config.timeout,
+        }
+        if max_tokens is not None:
+            kwargs["max_tokens"] = max_tokens
+        if openai_tools:
+            kwargs["tools"] = openai_tools
+            kwargs["tool_choice"] = tool_choice
 
-        last_error = None
-        for model in models_to_try:
-            client = self._get_client_for_model(model)
-            try:
-                kwargs = {
-                    "model": model,
-                    "messages": openai_messages,
-                    "temperature": temperature,
-                    "max_tokens": max_tokens or self.config.max_tokens,
-                    "timeout": self.config.timeout,
-                }
-                if openai_tools:
-                    kwargs["tools"] = openai_tools
-                    kwargs["tool_choice"] = tool_choice
+        try:
+            response = self.client.chat.completions.create(**kwargs)
 
-                response = client.chat.completions.create(**kwargs)
+            if not response.choices or not response.choices[0].message:
+                raise RuntimeError(f"LLM 回傳異常 (無 choices 或 message): {response}")
 
-                if not response.choices or not response.choices[0].message:
-                    raise RuntimeError(f"LLM 回傳異常 (無 choices 或 message): {response}")
+            message = response.choices[0].message
 
-                message = response.choices[0].message
+            tool_calls = []
+            if message.tool_calls:
+                for tc in message.tool_calls:
+                    tool_calls.append({
+                        "id": tc.id,
+                        "type": tc.type,
+                        "function": {
+                            "name": tc.function.name,
+                            "arguments": tc.function.arguments,
+                        }
+                    })
 
-                tool_calls = []
-                if message.tool_calls:
-                    for tc in message.tool_calls:
-                        tool_calls.append({
-                            "id": tc.id,
-                            "type": tc.type,
-                            "function": {
-                                "name": tc.function.name,
-                                "arguments": tc.function.arguments,
-                            }
-                        })
+            return LLMResponse(
+                content=message.content,
+                tool_calls=tool_calls,
+                finish_reason=response.choices[0].finish_reason,
+                model=response.model,
+                usage={
+                    "prompt_tokens": response.usage.prompt_tokens if response.usage else 0,
+                    "completion_tokens": response.usage.completion_tokens if response.usage else 0,
+                    "total_tokens": response.usage.total_tokens if response.usage else 0,
+                },
+                raw=response,
+            )
 
-                return LLMResponse(
-                    content=message.content,
-                    tool_calls=tool_calls,
-                    finish_reason=response.choices[0].finish_reason,
-                    model=response.model,
-                    usage={
-                        "prompt_tokens": response.usage.prompt_tokens if response.usage else 0,
-                        "completion_tokens": response.usage.completion_tokens if response.usage else 0,
-                        "total_tokens": response.usage.total_tokens if response.usage else 0,
-                    },
-                    raw=response,
-                )
-
-            except Exception as e:
-                last_error = e
-                continue
-
-        raise RuntimeError(f"All models failed. Last error: {last_error}")
+        except Exception as e:
+            raise RuntimeError(f"LLM API 呼叫失敗: {e}")
 
     def get_model_name(self) -> str:
         return self._model
@@ -138,7 +129,7 @@ def create_llm_client(
     from src.llm.types import LLMConfig
 
     config = LLMConfig(
-        model=model or os.getenv("KILO_MODEL", "kilo-auto/free"),
+        model=model or os.getenv("KILO_MODEL", "nvidia/nemotron-3.5-super-vl:free"),
         base_url=base_url or os.getenv("KILO_BASE_URL", "https://ai-gateway.kilo.ai/api/v1"),
         api_key=api_key or os.getenv("KILO_API_KEY"),
         timeout=timeout,

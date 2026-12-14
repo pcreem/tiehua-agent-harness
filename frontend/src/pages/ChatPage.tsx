@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { MapPin, Sun, Route, Loader2, X, MessageCircle, AlertCircle, Activity } from "lucide-react";
+import { MapPin, Sun, Route, Loader2, X, AlertCircle, Activity } from "lucide-react";
 import { Attraction, ChatMessage, Restaurant, Hotel } from "@/types";
 import { useChatStream } from "@/hooks/useChatStream";
 import { useUIStore } from "@/stores";
@@ -41,16 +41,30 @@ export default function ChatPage() {
     return urlParams.get("role") || "local_guide";
   });
   const language = useUIStore((state) => state.language as Language);
-  const [lastQuery, setLastQuery] = useState<string>("");
   const [notice, setNotice] = useState<{ kind: "fallback" | "empty"; message: string } | null>(null);
-  const [selectedAttraction, setSelectedAttraction] = useState<Attraction | null>(null);
-  const [selectedRestaurant, setSelectedRestaurant] = useState<Restaurant | null>(null);
-  const [selectedHotel, setSelectedHotel] = useState<Hotel | null>(null);
+
+  // 使用者詢問的景點數量（從查詢中解析，預設 5）
+  const [requestedAttractionCount, setRequestedAttractionCount] = useState(5);
 
   // 執行流程圖狀態
   const [executionPath, setExecutionPath] = useState<string[]>([]);
   const [nodeStatus, setNodeStatus] = useState<Map<string, { status: "pending" | "completed" | "failed"; attempt: number }>>(new Map());
   const [currentNode, setCurrentNode] = useState<string | null>(null);
+
+  // 即時流程細節（由上到下展現完整流程，完成後保留）
+  const [intentResult, setIntentResult] = useState<{ intent: string | null; city: string | null; language: string | null } | null>(null);
+  const [safetyResult, setSafetyResult] = useState<{ inputBlocked: boolean; violations: any[]; outputBlocked: boolean } | null>(null);
+
+  // 評估結果與最終狀態（完成後保留顯示）
+  const [evaluationResult, setEvaluationResult] = useState<{
+    status: "passed" | "failed" | "fallback" | null;
+    score: number | null;
+    items: Array<{ name: string; passed: boolean; score: number | null; reason: string }>;
+  } | null>(null);
+  const [toolExecutions, setToolExecutions] = useState<Array<{ name: string; args: any; success: boolean; result: any }>>([]);
+
+  // 點選的節點（用於顯示詳細資訊）
+  const [selectedNode, setSelectedNode] = useState<string | null>(null);
 
   const { send: sendStream, abort, isStreaming } = useChatStream({
     onStatus: (stage) => setAgentStage(stage),
@@ -63,7 +77,7 @@ export default function ChatPage() {
       });
       setExecutionPath((prev) => (prev.includes(node) ? prev : [...prev, node]));
     },
-    onNodeComplete: (node, attempt) => {
+    onNodeComplete: (node, attempt, data) => {
       setNodeStatus((prev) => {
         const next = new Map(prev);
         const cur = next.get(node);
@@ -71,6 +85,31 @@ export default function ChatPage() {
         return next;
       });
       setCurrentNode(null);
+      // 節點完成後即時更新詳情資料（從後端 node_completed 事件取得）
+      if (node === "language_detection" && data?.language) {
+        setIntentResult((prev) => {
+          const current = prev || { intent: null, city: null, language: null };
+          return { ...current, language: data.language as string };
+        });
+      }
+      if (node === "intent_classification") {
+        setIntentResult((prev) => {
+          const current = prev || { intent: null, city: null, language: null };
+          return {
+            ...current,
+            intent: (data?.user_intent ?? current.intent ?? null) as string | null,
+            city: (data?.city ?? current.city ?? null) as string | null,
+            language: (data?.language ?? current.language ?? null) as string | null,
+          };
+        });
+      }
+      if (node === "safety_input_check" || node === "safety_output_check") {
+        setSafetyResult((prev) => ({
+          inputBlocked: data?.inputBlocked ?? prev?.inputBlocked ?? false,
+          violations: data?.violations ?? prev?.violations ?? [],
+          outputBlocked: data?.outputBlocked ?? prev?.outputBlocked ?? false,
+        }));
+      }
     },
     onRetryDecision: (decision, attempt, node) => {
       if (decision === "retry") {
@@ -82,20 +121,53 @@ export default function ChatPage() {
         setCurrentNode(node || null);
       }
     },
+    onToolStart: (name) => {
+      setToolExecutions((prev) => {
+        const exists = prev.find((t) => t.name === name);
+        if (exists) return prev;
+        return [...prev, { name, args: {}, success: false, result: null }];
+      });
+    },
+    onToolEnd: (name, result) => {
+      const success = result?.success !== false;
+      setToolExecutions((prev) =>
+        prev.map((t) =>
+          t.name === name ? { ...t, success, result } : t
+        )
+      );
+    },
+    onEvaluation: (data) => {
+      setEvaluationResult({
+        status: (data.status || "failed") as "passed" | "failed" | "fallback",
+        score: data.score ?? null,
+        items: Array.isArray(data.items)
+          ? data.items.map((it: any) => ({
+              name: it.name || it.criterion || "",
+              passed: Boolean(it.passed),
+              score: it.score ?? null,
+              reason: it.reason || it.message || "",
+            }))
+          : [],
+      });
+    },
     onFinal: (answer, convId, structuredData, status) => {
       setConversationId(convId);
       setAgentStage(null);
       setNotice(null);
-      // 重置流程圖，準備下一次查詢
-      setExecutionPath([]);
-      setNodeStatus(new Map());
-      setCurrentNode(null);
       // 提取結構化資料到右側欄
       if (structuredData?.weather) setInfo((prev) => ({ ...prev, weather: structuredData.weather }));
       if (structuredData?.transport) setInfo((prev) => ({ ...prev, transport: structuredData.transport }));
-      if (structuredData?.attraction_ids) {
-        // attraction_ids 是 ID 列表，景點卡片由 tool_results 呈現
-      }
+      // 擷取意圖與安全結果，供左側欄節點詳情顯示
+      setIntentResult({
+        intent: structuredData?.user_intent || null,
+        city: structuredData?.weather?.city || null,
+        language: structuredData?.language || null,
+      });
+      setSafetyResult({
+        inputBlocked: structuredData?.safety_violations?.some((v: any) => v.phase === "input") || false,
+        violations: structuredData?.safety_violations || [],
+        outputBlocked: structuredData?.safety_violations?.some((v: any) => v.phase === "output") || false,
+      });
       if (status === "fallback") {
         setNotice({
           kind: "fallback",
@@ -129,10 +201,8 @@ export default function ChatPage() {
       initialQueryHandled.current = true;
       setInput(initialQuery);
       handleSendQuery(initialQuery);
-      // 清除 URL 參數，避免重新整理後重複觸發
       window.history.replaceState(null, "", window.location.pathname);
     }
-    // 捲動到底部
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [initialQuery]);
 
@@ -141,7 +211,7 @@ export default function ChatPage() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, safetyBlocked]);
 
-  // 工具結果副作用：在 render 之後更新 info（避免 render 期間呼叫 setState）
+  // 工具結果副作用：在 render 之後更新 info
   useEffect(() => {
     const latestAssistant = [...messages].reverse().find((m) => m.role === "assistant");
     if (!latestAssistant) return;
@@ -175,8 +245,17 @@ export default function ChatPage() {
   }, [input, isStreaming]);
 
   const handleSendQuery = useCallback(async (query: string) => {
-    setLastQuery(query);
     setNotice(null);
+    setEvaluationResult(null);
+    setToolExecutions([]);
+    setExecutionPath([]);
+    setNodeStatus(new Map());
+    setCurrentNode(null);
+    setIntentResult(null);
+    setSafetyResult(null);
+    const countMatch = query.match(/(\d+)\s*個/);
+    const parsedCount = countMatch ? parseInt(countMatch[1], 10) : 5;
+    setRequestedAttractionCount(parsedCount > 0 ? parsedCount : 5);
     await sendStream(query, conversationId, (msg) => {
       setMessages((prev) => {
         const existing = prev.find((m) => m.id === msg.id);
@@ -195,10 +274,10 @@ export default function ChatPage() {
 
   const handleRetry = useCallback(() => {
     setNotice(null);
-    if (lastQuery) {
-      handleSendQuery(lastQuery);
+    if (input) {
+      handleSendQuery(input);
     }
-  }, [lastQuery, handleSendQuery]);
+  }, [input, handleSendQuery]);
 
   const renderToolResult = (tr: any) => {
     const rd = tr.result || {};
@@ -207,13 +286,12 @@ export default function ChatPage() {
         <div key={tr.name} className="mt-3 p-3 bg-[#F7F8F5] rounded-xl border border-[#DCE3DD]">
           <div className="flex items-center gap-2 mb-2">
             <MapPin className="w-4 h-4 text-[#0ea5e9]" />
-            <span className="text-sm font-semibold text-[#27332F]">4 個景點</span>
+            <span className="text-sm font-semibold text-[#27332F]">景點推薦</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {rd.results.slice(0, 4).map((a: Attraction) => (
+          {rd.results.slice(0, requestedAttractionCount).map((a: Attraction) => (
             <div
               key={a.id}
-              onClick={() => setSelectedAttraction(a)}
               className="p-2 bg-white rounded border border-[#DCE3DD] cursor-pointer hover:bg-[#E9F0E9] transition-colors"
             >
               <div className="flex items-center gap-2">
@@ -239,10 +317,9 @@ export default function ChatPage() {
             <span className="text-sm font-semibold text-[#27332F]">{rd.count} 間餐廳</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {rd.results.slice(0, 4).map((r: Restaurant) => (
+          {rd.results.map((r: Restaurant) => (
             <div
               key={r.id}
-              onClick={() => setSelectedRestaurant(r)}
               className="p-2 bg-white rounded border border-[#DCE3DD] cursor-pointer hover:bg-[#E9F0E9] transition-colors"
             >
               <div className="flex items-center gap-2">
@@ -267,10 +344,9 @@ export default function ChatPage() {
             <span className="text-sm font-semibold text-[#27332F]">{rd.count} 間飯店</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {rd.results.slice(0, 4).map((h: Hotel) => (
+          {rd.results.map((h: Hotel) => (
             <div
               key={h.id}
-              onClick={() => setSelectedHotel(h)}
               className="p-2 bg-white rounded border border-[#DCE3DD] cursor-pointer hover:bg-[#E9F0E9] transition-colors"
             >
               <div className="flex items-center gap-2">
@@ -319,7 +395,6 @@ export default function ChatPage() {
     return null;
   };
 
-  // 安全攔截提示卡
   const renderSafetyBlock = () => {
     if (!safetyBlocked) return null;
     return (
@@ -342,8 +417,195 @@ export default function ChatPage() {
     );
   };
 
+  // 節點標籤映射
+  const getNodeLabel = (node: string) => {
+    const m: Record<string, string> = {
+      language_detection: t(language, "node_language_detection"),
+      intent_classification: t(language, "node_intent_classification"),
+      safety_input_check: t(language, "node_safety_input_check"),
+      agent_execution: t(language, "node_agent_execution"),
+      safety_output_check: t(language, "node_safety_output_check"),
+      evaluation: t(language, "node_evaluation"),
+      error_classification: t(language, "node_error_classification"),
+      feedback_builder: t(language, "node_feedback_builder"),
+      retry_decision: t(language, "node_retry_decision"),
+      human_review: t(language, "node_human_review"),
+      fallback: t(language, "node_fallback"),
+      finalize: t(language, "node_finalize"),
+    };
+    return m[node] || node;
+  };
+
+  // 節點詳情內容
+  const getNodeDetail = (node: string) => {
+    switch (node) {
+      case "language_detection":
+        return intentResult ? (
+          <div className="mt-2 pt-2 border-t border-[#DCE3DD]">
+            <div className="flex justify-between items-center">
+              <span className="text-[#6B7280] text-[10px]">偵測語言</span>
+              <span className="font-medium text-[10px]">{intentResult.language}</span>
+            </div>
+          </div>
+        ) : null;
+      case "intent_classification":
+        return intentResult ? (
+          <div className="mt-2 pt-2 border-t border-[#DCE3DD]">
+            <div className="flex justify-between items-center">
+              <span className="text-[#6B7280] text-[10px]">意圖</span>
+              <span className="font-medium text-[10px] truncate max-w-[120px]">{intentResult.intent}</span>
+            </div>
+            <div className="flex justify-between items-center">
+              <span className="text-[#6B7280] text-[10px]">城市</span>
+              <span className="font-medium text-[10px]">{intentResult.city || "—"}</span>
+            </div>
+            <div className="flex justify-between items-center">
+              <span className="text-[#6B7280] text-[10px]">語言</span>
+              <span className="font-medium text-[10px]">{intentResult.language}</span>
+            </div>
+          </div>
+        ) : null;
+      case "safety_input_check":
+        return safetyResult ? (
+          <div className="mt-2 pt-2 border-t border-[#DCE3DD]">
+            <div className="flex justify-between items-center">
+              <span className="text-[#6B7280] text-[10px]">輸入安全</span>
+              <span className={`font-medium text-[10px] ${safetyResult.inputBlocked ? "text-[#dc2626]" : "text-[#166534]"}`}>
+                {safetyResult.inputBlocked ? "攔截" : "通過"}
+              </span>
+            </div>
+            {safetyResult.violations.length > 0 && (
+              <div className="mt-1">
+                <span className="text-[10px] text-[#dc2626] block mb-1">違規：</span>
+                {safetyResult.violations.map((v, i) => (
+                  <div key={i} className="text-[10px] text-[#7f1d1d] truncate">{v.message || v.type}</div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : null;
+      case "agent_execution":
+        return toolExecutions.length > 0 ? (
+          <div className="mt-2 pt-2 border-t border-[#DCE3DD]">
+            <span className="text-[#6B7280] text-[10px] block mb-1">工具呼叫：</span>
+            {toolExecutions.map((t, i) => (
+              <div key={i} className="flex justify-between items-center p-1 bg-[#F7F8F5] rounded">
+                <span className="text-[10px] font-medium text-[#1E40AF] truncate">{t.name}</span>
+                <span className={`text-[10px] font-medium ${t.success ? "text-[#166534]" : "text-[#dc2626]"}`}>
+                  {t.success ? "成功" : "失敗"}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : null;
+      case "evaluation":
+        return evaluationResult ? (
+          <div className="mt-2 pt-2 border-t border-[#DCE3DD]">
+            <div className="flex justify-between items-center mb-2">
+              <span className="text-[#6B7280] text-[10px]">最終狀態</span>
+              <span className={`font-medium text-[10px] ${evaluationResult.status === "passed" ? "text-[#166534]" : evaluationResult.status === "fallback" ? "text-[#92400e]" : "text-[#dc2626]"}`}>
+                {evaluationResult.status}
+              </span>
+            </div>
+            {evaluationResult.score !== null && (
+              <div className="flex justify-between items-center mb-2">
+                <span className="text-[#6B7280] text-[10px]">評分</span>
+                <span className="font-medium text-[10px]">{evaluationResult.score}</span>
+              </div>
+            )}
+            <div className="space-y-1">
+              {evaluationResult.items.map((it, i) => (
+                <div key={i} className="flex justify-between items-center p-1.5 rounded bg-[#F7F8F5]">
+                  <div className="flex-1 min-w-0">
+                    <span className="text-[10px] text-[#6B7280] truncate">{it.name}</span>
+                    {it.reason && (
+                      <div className="text-[9px] text-[#4B5563] mt-0.5">{it.reason}</div>
+                    )}
+                  </div>
+                  <span className={`text-[10px] font-medium ${it.passed ? "text-[#166534]" : "text-[#dc2626]"}`}>
+                    {it.passed ? "通過" : "失敗"}
+                  </span>
+                  {it.score !== null && (
+                    <span className="text-[10px] text-[#6B7280] ml-1">{it.score}</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null;
+      case "retry_decision":
+        return (
+          <div className="mt-2 pt-2 border-t border-[#DCE3DD]">
+            <div className="flex justify-between items-center">
+              <span className="text-[#6B7280] text-[10px]">決策</span>
+              <span className="font-medium text-[10px] text-[#92400e]">{currentNode}</span>
+            </div>
+          </div>
+        );
+      case "fallback":
+        return (
+          <div className="mt-2 pt-2 border-t border-[#DCE3DD]">
+            <div className="flex justify-between items-center">
+              <span className="text-[#6B7280] text-[10px]">模式</span>
+              <span className="font-medium text-[10px] text-[#92400e]">備援降級</span>
+            </div>
+          </div>
+        );
+      case "finalize":
+        return (
+          <div className="mt-2 pt-2 border-t border-[#DCE3DD]">
+            <div className="flex justify-between items-center">
+              <span className="text-[#6B7280] text-[10px]">最終狀態</span>
+              <span className="font-medium text-[10px]">{evaluationResult?.status || "—"}</span>
+            </div>
+          </div>
+        );
+      case "safety_output_check":
+        return safetyResult ? (
+          <div className="mt-2 pt-2 border-t border-[#DCE3DD]">
+            <div className="flex justify-between items-center">
+              <span className="text-[#6B7280] text-[10px]">輸出安全</span>
+              <span className={`font-medium text-[10px] ${safetyResult.outputBlocked ? "text-[#dc2626]" : "text-[#166534]"}`}>
+                {safetyResult.outputBlocked ? "攔截" : "通過"}
+              </span>
+            </div>
+          </div>
+        ) : null;
+      case "error_classification":
+        return (
+          <div className="mt-2 pt-2 border-t border-[#DCE3DD]">
+            <div className="flex justify-between items-center">
+              <span className="text-[#6B7280] text-[10px]">錯誤分類</span>
+              <span className="font-medium text-[10px] text-[#92400e]">已分類</span>
+            </div>
+          </div>
+        );
+      case "feedback_builder":
+        return (
+          <div className="mt-2 pt-2 border-t border-[#DCE3DD]">
+            <div className="flex justify-between items-center">
+              <span className="text-[#6B7280] text-[10px]">回饋建構</span>
+              <span className="font-medium text-[10px] text-[#166534]">已產生</span>
+            </div>
+          </div>
+        );
+      case "human_review":
+        return (
+          <div className="mt-2 pt-2 border-t border-[#DCE3DD]">
+            <div className="flex justify-between items-center">
+              <span className="text-[#6B7280] text-[10px]">人工審核</span>
+              <span className="font-medium text-[10px] text-[#92400e]">等待中</span>
+            </div>
+          </div>
+        );
+      default:
+        return null;
+    }
+  };
+
   return (
     <div className="flex flex-col flex-1 min-h-0">
+      {/* AI 執行狀態橫幅 */}
       {agentStage && (
         <div className="px-4 sm:px-6 lg:px-8 pt-2">
           <div className="flex items-center gap-2 bg-[#E9F0E9] text-[#183F35] px-3 py-2 rounded-lg text-sm font-medium max-w-md mx-auto mb-4">
@@ -352,74 +614,113 @@ export default function ChatPage() {
           </div>
         </div>
       )}
-      {executionPath.length > 0 && (
-        <div className="px-4 sm:px-6 lg:px-8 pt-2">
-          <div className="flex items-center gap-2 mb-2 text-xs font-medium text-[#6B7280]">
-            <Activity className="w-3 h-3" />
-            <span>執行流程</span>
-          </div>
-          <div className="flex flex-col sm:flex-row gap-2">
-            {executionPath.map((node, i) => {
-              const status = nodeStatus.get(node)?.status || "pending";
-              const isCurrent = currentNode === node && status === "pending";
-              const isLast = i === executionPath.length - 1;
-              return (
-                <div key={node} className="flex items-center">
-                  <div className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-                    status === "completed"
-                      ? "bg-[#DCFCE7] border-[#86EFAC] text-[#166534]"
-                      : isCurrent
-                      ? "bg-[#DBEAFE] border-[#3B82F6] text-[#1E40AF] animate-pulse"
-                      : "bg-[#E9F0E9] border-[#DCE3DD] text-[#27332F]"
-                  }`}
-                  >
-                    {node}
-                  </div>
-                  {!isLast && (
-                    <div className={`w-2 h-2 ${
-                      status === "completed" ? "bg-[#166534]" : isCurrent ? "bg-[#3B82F6]" : "bg-[#DCE3DD]"
-                    } rounded-full mx-1`} />
-                  )}
-                </div>
-              );
-            })}
-          </div>
-          {currentNode && (
-            <div className="mt-1 text-xs text-[#6B7280]">
-              目前節點：{currentNode}
-            </div>
-          )}
-        </div>
-      )}
+
+      {/* 三欄版面：左側流程監控 | 中間聊天區 | 右側即時資訊 */}
       <div className="flex-1 flex overflow-hidden">
-        {/* 左側：對話歷史 */}
+        {/* 左側：執行流程監控（垂直佈局，完成後保留顯示） */}
         <aside className="w-80 border-r border-[#DCE3DD] bg-[#F7F8F5] flex-shrink-0 hidden lg:flex flex-col">
           <div className="p-4 border-b border-[#DCE3DD]">
-            <h3 className="font-semibold text-[#27332F] text-sm">對話歷史</h3>
-            <p className="text-xs text-[#6B7280] mt-1">最近對話紀錄</p>
+            <h3 className="font-semibold text-[#27332F] text-sm">{t(language, "flow_panel_title")}</h3>
+            <p className="text-xs text-[#6B7280] mt-1">{t(language, "flow_panel_desc")}</p>
           </div>
-          <div className="flex-1 overflow-y-auto p-2 space-y-2">
-            {messages.length > 0 ? (
-              messages
-                .filter((m) => m.role === "user")
-                .map((m) => (
-                  <div
-                    key={m.id}
-                    className="p-2 rounded-lg border cursor-pointer hover:bg-[#E9F0E9] text-sm truncate"
-                    onClick={() => {}}
-                  >
-                    <MessageCircle className="w-3 h-3 mr-2 inline text-[#6B7280]" />
-                    {m.content.length > 30 ? m.content.slice(0, 30) + "…" : m.content}
-                  </div>
-                ))
-            ) : (
-              <div className="text-xs text-[#9CA3AF] text-center py-8">尚無對話紀錄</div>
-            )}
+          <div className="flex-1 overflow-y-auto p-3 space-y-4">
+            {/* 節點時間軸（垂直） */}
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 mb-1">
+                <Activity className="w-3 h-3 text-[#0ea5e9]" />
+                <span className="text-xs font-medium text-[#27332F]">{t(language, "flow_path")}</span>
+              </div>
+              {executionPath.length === 0 ? (
+                <div className="text-xs text-[#9CA3AF] text-center py-4">{t(language, "flow_no_path")}</div>
+              ) : (
+                <div className="space-y-2">
+                  {executionPath.map((node, i) => {
+                    const status = nodeStatus.get(node)?.status || "pending";
+                    const attempt = nodeStatus.get(node)?.attempt || 0;
+                    const isCurrent = currentNode === node && status === "pending";
+                    const isExpanded = selectedNode === node;
+                    const label = getNodeLabel(node);
+                    return (
+                      <div key={node} className="space-y-1">
+                        <div
+                          onClick={() => setSelectedNode(selectedNode === node ? null : node)}
+                          className="flex items-center gap-2 px-2 py-2 rounded-lg border transition-colors cursor-pointer hover:bg-[#E9F0E9]"
+                          style={{
+                            backgroundColor: status === "completed" ? "#DCFCE7" : isCurrent ? "#DBEAFE" : "#E9F0E9",
+                            borderColor: status === "completed" ? "#86EFAC" : isCurrent ? "#3B82F6" : "#DCE3DD",
+                            color: status === "completed" ? "#166534" : isCurrent ? "#1E40AF" : "#27332F",
+                          }}
+                        >
+                          <div className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold"
+                            style={{
+                              backgroundColor: status === "completed" ? "#166534" : isCurrent ? "#3B82F6" : "#DCE3DD",
+                              color: status === "completed" || isCurrent ? "#ffffff" : "#6B7280",
+                            }}
+                          >
+                            {i + 1}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-medium text-[#27332F] truncate">{label}</span>
+                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded"
+                                style={{
+                                  backgroundColor: status === "completed" ? "#DCFCE7/10" : isCurrent ? "#DBEAFE/10" : "#E9F0E9",
+                                  color: status === "completed" ? "#166534" : isCurrent ? "#3B82F6" : "#6B7280",
+                                }}
+                              >
+                                {status === "completed"
+                                  ? t(language, "status_completed")
+                                  : isCurrent
+                                  ? t(language, "status_current")
+                                  : t(language, "status_pending")}
+                              </span>
+                              {isExpanded && (
+                                <span className="text-[10px] text-[#0ea5e9]">▲</span>
+                              )}
+                            </div>
+                            {attempt > 0 && (
+                              <div className="text-[10px] text-[#6B7280] mt-0.5">
+                                第 {attempt} 次嘗試
+                              </div>
+                            )}
+                          </div>
+                          {i < executionPath.length - 1 && (
+                            <div className="w-px h-3 bg-[#DCE3DD] mx-1" />
+                          )}
+                        </div>
+
+                        {/* 節點詳情（在節點下方展開） */}
+                        {isExpanded && (
+                          <div className="ml-8 space-y-1.5 pt-1 border-l-2 border-[#DCE3DD]">
+                            <div className="flex justify-between items-center pb-1 border-b border-[#DCE3DD]/50">
+                              <span className="text-[#6B7280] text-[10px]">狀態</span>
+                              <span className="font-medium text-[10px]">{nodeStatus.get(node)?.status || "pending"}</span>
+                            </div>
+                            {nodeStatus.get(node)?.attempt && nodeStatus.get(node)!.attempt > 0 && (
+                              <div className="flex justify-between items-center">
+                                <span className="text-[#6B7280] text-[10px]">嘗試次數</span>
+                                <span className="font-medium text-[10px]">{nodeStatus.get(node)!.attempt}</span>
+                              </div>
+                            )}
+                            {getNodeDetail(node)}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {currentNode && executionPath.length > 0 && (
+                <div className="mt-1 text-xs text-[#0ea5e9] font-medium">
+                  目前節點：{currentNode}
+                </div>
+              )}
+            </div>
           </div>
         </aside>
 
-        {/* 中間：聊天訊息 */}
-        <div className="flex-1 flex flex-col min-w-0">
+        {/* 中間：聊天訊息區域 */}
+        <main className="flex-1 flex flex-col min-w-0">
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 scroll-smooth min-h-[60vh]" ref={scrollRef}>
             {messages.length === 0 && !isStreaming && !safetyBlocked && (
               <div className="flex flex-col items-center justify-center h-full text-[#6B7280]">
@@ -436,14 +737,9 @@ export default function ChatPage() {
                 <div className={`max-w-[85%] px-4 py-3 rounded-2xl ${
                   msg.role === "user"
                     ? "bg-[#183F35] text-white"
-                    : "bg-white border border-[#DCE3DD] text-[#27332F]"
-                }`}>
-                  {msg.role === "assistant" && msg.status === "streaming" && (
-                    <div className="flex items-center gap-2 mb-1">
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                      <span className="text-xs font-medium text-[#6B7280]">{t(language, "nav_chat")} 回應中…</span>
-                    </div>
-                  )}
+                    : "bg-[#F7F8F5] text-[#27332F]"
+                }`}
+                >
                   {msg.role === "assistant" && msg.status !== "streaming" && (
                     <div className="flex items-center gap-2 mb-1">
                       {msg.status === "failed" ? (
@@ -487,316 +783,36 @@ export default function ChatPage() {
                 </div>
               </div>
             ))}
-            {selectedAttraction && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-                <div
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSelectedAttraction(null);
-                  }}
-                  className="absolute inset-0 z-0 bg-black/40 backdrop-blur-sm"
-                />
-                <div className="relative z-20 bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85vh] overflow-y-auto border border-[#DCE3DD]">
-                  <div className="p-4 border-b border-[#DCE3DD] flex items-center justify-between">
-                    <h2 className="text-lg font-bold text-[#27332F]">{selectedAttraction.name}</h2>
-                    <button
-                      onClick={() => setSelectedAttraction(null)}
-                      className="p-2 hover:bg-[#E9F0E9] rounded-lg"
-                    >
-                      <X className="w-5 h-5 text-[#6B7280]" />
-                    </button>
-                  </div>
-                  <div className="p-4 space-y-4">
-                    {selectedAttraction.images?.[0]?.url && (
-                      <img
-                        src={selectedAttraction.images[0].url}
-                        alt={selectedAttraction.name}
-                        className="w-full h-48 object-cover rounded-xl"
-                      />
-                    )}
-                    <div className="space-y-2 text-sm">
-                      {selectedAttraction.city || selectedAttraction.district && (
-                        <div className="flex items-center gap-1 text-[#6B7280]">
-                          <span className="text-[#0ea5e9]">📍</span>
-                          <span>
-                            {selectedAttraction.city} {selectedAttraction.district}
-                          </span>
-                        </div>
-                      )}
-                      {selectedAttraction.category && (
-                        <div className="flex items-center gap-1 text-[#6B7280]">
-                          <span className="text-[#0ea5e9]">🏷️</span>
-                          <span>類別：{selectedAttraction.category}</span>
-                        </div>
-                      )}
-                      {selectedAttraction.tags?.length && (
-                        <div className="flex items-center gap-1 text-[#6B7280]">
-                          <span className="text-[#0ea5e9]">🏷️</span>
-                          <span>標籤：{selectedAttraction.tags.slice(0, 5).join("、")}</span>
-                        </div>
-                      )}
-                      {selectedAttraction.description && (
-                        <div>
-                          <div className="font-semibold text-[#27332F] mb-1">簡介</div>
-                          <p className="text-[#27332F] leading-relaxed">
-                            {selectedAttraction.description}
-                          </p>
-                        </div>
-                      )}
-                      {selectedAttraction.address && (
-                        <div className="flex items-start gap-1 text-[#6B7280]">
-                          <span className="text-[#0ea5e9]">📮</span>
-                          <span>地址：{selectedAttraction.address}</span>
-                        </div>
-                      )}
-                      {selectedAttraction.phones?.length && (
-                        <div className="flex items-start gap-1 text-[#6B7280]">
-                          <span className="text-[#0ea5e9]">📞</span>
-                          <span>電話：{selectedAttraction.phones.join("、")}</span>
-                        </div>
-                      )}
-                      {selectedAttraction.traffic_info && (
-                        <div>
-                          <div className="font-semibold text-[#27332F] mb-1">交通</div>
-                          <p className="text-[#27332F] leading-relaxed">
-                            {selectedAttraction.traffic_info}
-                          </p>
-                        </div>
-                      )}
-                      {selectedAttraction.website_url && (
-                        <div className="flex items-center gap-1">
-                          <a
-                            href={selectedAttraction.website_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-[#0ea5e9] hover:underline text-sm"
-                          >
-                            🌐 官方網站
-                          </a>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-            {selectedRestaurant && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-                <div
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSelectedRestaurant(null);
-                  }}
-                  className="absolute inset-0 z-0 bg-black/40 backdrop-blur-sm"
-                />
-                <div className="relative z-20 bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85vh] overflow-y-auto border border-[#DCE3DD]">
-                  <div className="p-4 border-b border-[#DCE3DD] flex items-center justify-between">
-                    <h2 className="text-lg font-bold text-[#27332F]">{selectedRestaurant.name}</h2>
-                    <button
-                      onClick={() => setSelectedRestaurant(null)}
-                      className="p-2 hover:bg-[#E9F0E9] rounded-lg"
-                    >
-                      <X className="w-5 h-5 text-[#6B7280]" />
-                    </button>
-                  </div>
-                  <div className="p-4 space-y-4">
-                    <div className="space-y-2 text-sm">
-                      {selectedRestaurant.city || selectedRestaurant.district && (
-                        <div className="flex items-center gap-1 text-[#6B7280]">
-                          <span className="text-[#0ea5e9]">📍</span>
-                          <span>
-                            {selectedRestaurant.city} {selectedRestaurant.district}
-                          </span>
-                        </div>
-                      )}
-                      {selectedRestaurant.category && (
-                        <div className="flex items-center gap-1 text-[#6B7280]">
-                          <span className="text-[#0ea5e9]">🏷️</span>
-                          <span>類別：{selectedRestaurant.category}</span>
-                        </div>
-                      )}
-                      {selectedRestaurant.tel && (
-                        <div className="flex items-start gap-1 text-[#6B7280]">
-                          <span className="text-[#0ea5e9]">📞</span>
-                          <span>電話：{selectedRestaurant.tel}</span>
-                        </div>
-                      )}
-                      {selectedRestaurant.address && (
-                        <div className="flex items-start gap-1 text-[#6B7280]">
-                          <span className="text-[#0ea5e9]">📮</span>
-                          <span>地址：{selectedRestaurant.address}</span>
-                        </div>
-                      )}
-                      {selectedRestaurant.price_range && (
-                        <div className="flex items-start gap-1 text-[#6B7280]">
-                          <span className="text-[#0ea5e9]">💰</span>
-                          <span>價位：{selectedRestaurant.price_range}</span>
-                        </div>
-                      )}
-                      {selectedRestaurant.opentime && (
-                        <div>
-                          <div className="font-semibold text-[#27332F] mb-1">營業時間</div>
-                          <p className="text-[#27332F] leading-relaxed">
-                            {selectedRestaurant.opentime}
-                          </p>
-                        </div>
-                      )}
-                      {selectedRestaurant.description && (
-                        <div>
-                          <div className="font-semibold text-[#27332F] mb-1">簡介</div>
-                          <p className="text-[#27332F] leading-relaxed">
-                            {selectedRestaurant.description}
-                          </p>
-                        </div>
-                      )}
-                      {selectedRestaurant.parking_info && (
-                        <div>
-                          <div className="font-semibold text-[#27332F] mb-1">停車資訊</div>
-                          <p className="text-[#27332F] leading-relaxed">
-                            {selectedRestaurant.parking_info}
-                          </p>
-                        </div>
-                      )}
-                      {selectedRestaurant.website_url && (
-                        <div className="flex items-center gap-1">
-                          <a
-                            href={selectedRestaurant.website_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-[#0ea5e9] hover:underline text-sm"
-                          >
-                            🌐 官方網站
-                          </a>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-            {selectedHotel && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-                <div
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSelectedHotel(null);
-                  }}
-                  className="absolute inset-0 z-0 bg-black/40 backdrop-blur-sm"
-                />
-                <div className="relative z-20 bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85vh] overflow-y-auto border border-[#DCE3DD]">
-                  <div className="p-4 border-b border-[#DCE3DD] flex items-center justify-between">
-                    <h2 className="text-lg font-bold text-[#27332F]">{selectedHotel.name}</h2>
-                    <button
-                      onClick={() => setSelectedHotel(null)}
-                      className="p-2 hover:bg-[#E9F0E9] rounded-lg"
-                    >
-                      <X className="w-5 h-5 text-[#6B7280]" />
-                    </button>
-                  </div>
-                  <div className="p-4 space-y-4">
-                    <div className="space-y-2 text-sm">
-                      {selectedHotel.city || selectedHotel.district && (
-                        <div className="flex items-center gap-1 text-[#6B7280]">
-                          <span className="text-[#0ea5e9]">📍</span>
-                          <span>
-                            {selectedHotel.city} {selectedHotel.district}
-                          </span>
-                        </div>
-                      )}
-                      {selectedHotel.rating_star && (
-                        <div className="flex items-center gap-1 text-[#6B7280]">
-                          <span className="text-[#0ea5e9]">⭐</span>
-                          <span>星級：{selectedHotel.rating_star}</span>
-                        </div>
-                      )}
-                      {selectedHotel.price_range && (
-                        <div className="flex items-start gap-1 text-[#6B7280]">
-                          <span className="text-[#0ea5e9]">💰</span>
-                          <span>價位：{selectedHotel.price_range}</span>
-                        </div>
-                      )}
-                      {selectedHotel.tel && (
-                        <div className="flex items-start gap-1 text-[#6B7280]">
-                          <span className="text-[#0ea5e9]">📞</span>
-                          <span>電話：{selectedHotel.tel}</span>
-                        </div>
-                      )}
-                      {selectedHotel.address && (
-                        <div className="flex items-start gap-1 text-[#6B7280]">
-                          <span className="text-[#0ea5e9]">📮</span>
-                          <span>地址：{selectedHotel.address}</span>
-                        </div>
-                      )}
-                      {selectedHotel.facility && (
-                        <div>
-                          <div className="font-semibold text-[#27332F] mb-1">設施</div>
-                          <p className="text-[#27332F] leading-relaxed">
-                            {selectedHotel.facility}
-                          </p>
-                        </div>
-                      )}
-                      {selectedHotel.room_type && (
-                        <div>
-                          <div className="font-semibold text-[#27332F] mb-1">房型</div>
-                          <p className="text-[#27332F] leading-relaxed">
-                            {selectedHotel.room_type}
-                          </p>
-                        </div>
-                      )}
-                      {selectedHotel.description && (
-                        <div>
-                          <div className="font-semibold text-[#27332F] mb-1">簡介</div>
-                          <p className="text-[#27332F] leading-relaxed">
-                            {selectedHotel.description}
-                          </p>
-                        </div>
-                      )}
-                      {selectedHotel.website_url && (
-                        <div className="flex items-center gap-1">
-                          <a
-                            href={selectedHotel.website_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-[#0ea5e9] hover:underline text-sm"
-                          >
-                            🌐 官方網站
-                          </a>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-            {renderSafetyBlock()}
-            {pageError && (
-              <div className="flex justify-center">
-                <div className="bg-[#FEE2E2] border border-[#FCA5A5] text-[#dc2626] px-4 py-3 rounded-lg text-sm max-w-md mx-auto">
-                  {pageError}
-                  <button
-                    onClick={() => setPageError(null)}
-                    className="ml-2 text-xs underline hover:text-[#991b1b]"
-                  >
-                    {t(language, "chat_close")}
-                  </button>
-                </div>
-              </div>
-              )}
-              {notice && (
-                <div className="flex justify-center">
-                  <div className="bg-[#FEF3C7] border border-[#FDE047] text-[#92400e] px-4 py-3 rounded-lg text-sm max-w-md mx-auto">
-                    {notice.message}
-                    <button
-                      onClick={handleRetry}
-                      className="ml-2 text-xs underline font-medium hover:text-[#b45309]"
-                    >
-                      {t(language, "chat_retry")}
-                    </button>
-                  </div>
-                </div>
-              )}
-              <div ref={bottomRef} />
           </div>
+
+          {renderSafetyBlock()}
+          {pageError && (
+            <div className="flex justify-center">
+              <div className="bg-[#FEE2E2] border border-[#FCA5A5] text-[#dc2626] px-4 py-3 rounded-lg text-sm max-w-md mx-auto">
+                {pageError}
+                <button
+                  onClick={() => setPageError(null)}
+                  className="ml-2 text-xs underline hover:text-[#991b1b]"
+                >
+                  {t(language, "chat_close")}
+                </button>
+              </div>
+            </div>
+          )}
+          {notice && (
+            <div className="flex justify-center">
+              <div className="bg-[#FEF3C7] border border-[#FDE047] text-[#92400e] px-4 py-3 rounded-lg text-sm max-w-md mx-auto">
+                {notice.message}
+                <button
+                  onClick={handleRetry}
+                  className="ml-2 text-xs underline font-medium hover:text-[#b45309]"
+                >
+                  {t(language, "chat_retry")}
+                </button>
+              </div>
+            </div>
+          )}
+          <div ref={bottomRef} />
 
           {/* 控制面板：角色 */}
           <div className="border-t border-[#DCE3DD] bg-[#F7F8F5] p-3 sm:p-4">
@@ -848,7 +864,7 @@ export default function ChatPage() {
               )}
             </form>
           </div>
-        </div>
+        </main>
 
         {/* 右側：即時資訊 */}
         <aside className="w-80 border-l border-[#DCE3DD] bg-[#F7F8F5] flex-shrink-0 hidden lg:flex flex-col">
@@ -888,7 +904,7 @@ export default function ChatPage() {
                   <span className="text-sm font-semibold text-[#27332F]">{t(language, "chat_attractions")}</span>
                 </div>
                 <div className="space-y-2">
-                  {info.attractions.slice(0, 3).map((a) => (
+                  {info.attractions.slice(0, requestedAttractionCount).map((a) => (
                     <div key={a.id} className="text-sm text-[#27332F] truncate">{a.name}</div>
                   ))}
                 </div>

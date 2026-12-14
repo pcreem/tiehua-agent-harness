@@ -203,14 +203,7 @@ class AttractionHandler(ToolHandler):
         return "search_attractions"
 
     def handles(self, decision: RouteDecision, state: AgentState) -> bool:
-        if IntentType.ATTRACTION not in decision.intents:
-            return False
-        if state.has_called_tool("search_attractions"):
-            return False
-        for t in ("search_hotels", "search_restaurants"):
-            if state.has_called_tool(t):
-                return False
-        return True
+        return IntentType.ATTRACTION in decision.intents and not state.has_called_tool("search_attractions")
 
     def handle(self, decision: RouteDecision, state: AgentState,
                policy: ToolPolicy, error_handler: ErrorHandler,
@@ -234,7 +227,7 @@ class AttractionHandler(ToolHandler):
             }, "rule_call_attraction")
             return result
 
-        category = decision.category or ""
+        category = decision.category or "sightseeing"
         args: Dict[str, Any] = {
             "city": city,
             "language": state.language or "zh-TW",

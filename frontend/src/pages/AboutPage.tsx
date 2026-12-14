@@ -53,32 +53,20 @@ export default function AboutPage() {
       </section>
 
       <section className="mb-12">
-        <h2 className="text-xl font-bold text-[#27332F] mb-4">技術架構</h2>
-        <div className="grid md:grid-cols-2 gap-6">
-          <div className="card p-4 border border-[#DCE3DD] rounded bg-[#F7F8F5]">
-            <h3 className="font-semibold text-[#27332F] mb-2">後端</h3>
-            <ul className="text-sm text-[#6B7280] space-y-1">
-              <li>Python 3.11+ + FastAPI</li>
-              <li>LangGraph（Agent 工作流 / Harness 控制）</li>
-              <li>ChromaDB + sentence-transformers（向量檢索）</li>
-            </ul>
-          </div>
-          <div className="card p-4 border border-[#DCE3DD] rounded bg-[#F7F8F5]">
-            <h3 className="font-semibold text-[#27332F] mb-2">前端</h3>
-            <ul className="text-sm text-[#6B7280] space-y-1">
-              <li>React 18 + Vite + TypeScript</li>
-              <li>Tailwind CSS</li>
-              <li>TanStack React Query v5、Zustand</li>
-              <li>Leaflet + OpenStreetMap（地圖）</li>
-            </ul>
-          </div>
-        </div>
-      </section>
-
-      <section className="mb-12">
-        <h2 className="text-xl font-bold text-[#27332F] mb-4">延伸能力</h2>
+        <h2 className="text-xl font-bold text-[#27332F] mb-4">專案限制</h2>
+        <p className="text-[#6B7280] leading-relaxed mb-4">
+          為確保回答可驗證且不編造資料，本 Agent 明確不支援以下功能：
+        </p>
+        <ul className="list-disc pl-6 text-[#6B7280] space-y-2 leading-relaxed mb-4">
+          <li><strong>多日行程規劃：</strong>不提供 Day 1 / Day 2 等多天排程，僅支援單次查詢。</li>
+          <li><strong>多站點路線：</strong>開車路線僅支援兩地點，不支援環島或多個景點串聯。</li>
+          <li><strong>即時房價與預訂：</strong>住宿與餐廳為靜態資料集，無即時房態與訂位。</li>
+          <li><strong>即時營業狀態：</strong>不提供餐廳、景點目前是否營業。</li>
+          <li><strong>超過 7 天天氣：</strong>天氣預報上限為 7 天。</li>
+          <li><strong>大眾運輸時刻表：</strong>僅支援開車/步行/騎車路線，不支援公車、火車時刻。</li>
+        </ul>
         <p className="text-[#6B7280] leading-relaxed">
-          除景點外，尚支援住宿、餐飲、天氣（Open-Meteo）與開車路線（OSRM）查詢，屬延伸功能。
+          若使用者詢問上述不支援功能，Agent 會誠實拒答並說明可支援的單項查詢範圍。
         </p>
       </section>
     </div>
