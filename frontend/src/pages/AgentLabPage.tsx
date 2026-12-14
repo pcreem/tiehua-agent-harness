@@ -125,6 +125,20 @@ export default function AgentLabPage() {
     }
   };
 
+  // 評估項目通過條件說明
+  const evalCriterionDesc = (name: string) => {
+    const descMap: Record<string, string> = {
+      tool_called: "必要工具是否已呼叫（例如天氣、景點、住宿等查詢工具）。未呼叫必要工具會失敗。",
+      tool_success: "工具執行是否成功（工具回傳 success=true）。工具執行失敗會失敗。",
+      parameter_accuracy: "工具傳入的參數是否準確（城市名稱、價格範圍等必須與使用者查詢一致）。",
+      answer_completeness: "回答是否完整（內容不為空、不是簡短無實質的回覆）。",
+      groundedness: "回答內容是否基於工具回傳的真實資料，未編造資訊。",
+      requirement_matching: "回答是否滿足使用者的具體需求（如室內、雨天、情侶、2-3小時等條件）。",
+      rain_suitability: "若查詢涉及雨天，景點推薦是否適合室內參觀，未建議戶外景點。",
+    };
+    return descMap[name] || "";
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
 
@@ -338,9 +352,10 @@ export default function AgentLabPage() {
                 <div className="space-y-1">
                   {(evaluation.result || []).map((item: any, idx: number) => (
                     <div key={idx} className="p-2 rounded-xl border border-[#DCE3DD] flex items-center justify-between">
-                      <div>
+                      <div className="flex-1 min-w-0">
                         <div className="font-medium text-[#27332F] text-sm">{item.name}</div>
                         <div className="text-xs text-[#6B7280]">{item.reason || ""}</div>
+                        <div className="mt-0.5 text-[9px] text-[#4B5563]">{evalCriterionDesc(item.name)}</div>
                       </div>
                       <div className={`w-5 h-5 rounded-full flex items-center justify-center ${item.passed ? "bg-[#DCFCE7] text-[#16a34a]" : "bg-[#FEE2E2] text-[#dc2626]"}`}>
                         {item.passed ? "✓" : "✗"}
