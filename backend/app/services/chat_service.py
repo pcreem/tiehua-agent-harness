@@ -268,24 +268,30 @@ class ChatService:
                 if prev_node and prev_node != "start":
                     node_payload: dict[str, Any] = {"node": prev_node, "attempt": node_attempts.get(prev_node, 0)}
                     # 根據節點類型補充詳細資料，讓前端可即時顯示節點詳情
+                    # 使用 agent_state（當前 step 的 state），因為 final_state 只在迴圈結束後才被設定
+                    cur_state = agent_state if agent_state else final_state
                     if prev_node == "language_detection":
-                        node_payload["language"] = final_state.language if final_state else None
+                        node_payload["language"] = cur_state.language if cur_state else None
                     elif prev_node == "intent_classification":
-                        node_payload["user_intent"] = final_state.user_intent if final_state else None
-                        node_payload["intent_confidence"] = final_state.intent_confidence if final_state else None
+                        node_payload["user_intent"] = cur_state.user_intent if cur_state else None
+                        node_payload["intent_confidence"] = cur_state.intent_confidence if cur_state else None
                     elif prev_node in ("safety_input_check", "safety_output_check"):
-                        node_payload["safety_violations"] = _json_safe(getattr(final_state, "safety_violations", [])) if final_state else []
+                        node_payload["safety_violations"] = _json_safe(getattr(cur_state, "safety_violations", [])) if cur_state else []
                     elif prev_node == "agent_execution":
                         node_payload["tool_calls"] = _json_safe([
                             {"id": tc.get("id", ""), "name": tc.get("name", ""), "arguments": tc.get("arguments", {})}
-                            for tc in getattr(final_state, "tool_calls", [])
-                        ]) if final_state else []
+                            for tc in getattr(cur_state, "tool_calls", [])
+                        ]) if cur_state else []
                         node_payload["tool_results"] = _json_safe([
                             {"name": tr.get("name", ""), "arguments": tr.get("arguments", {}), "result": tr.get("result", {})}
-                            for tr in getattr(final_state, "tool_results", [])
-                        ]) if final_state else []
+                            for tr in getattr(cur_state, "tool_results", [])
+                        ]) if cur_state else []
                     elif prev_node == "evaluation":
-                        node_payload["evaluation"] = _json_safe(getattr(final_state, "evaluation", None)) if final_state else None
+                        node_payload["evaluation"] = _json_safe(getattr(cur_state, "evaluation", None)) if cur_state else None
+                    elif prev_node == "error_classification":
+                        node_payload["errors"] = _json_safe(getattr(cur_state, "errors", [])) if cur_state else []
+                    elif prev_node == "feedback_builder":
+                        node_payload["feedback"] = _json_safe(getattr(cur_state, "feedback", [])) if cur_state else []
                     _emit("node_completed", **node_payload)
                 if current_node != "finalize":
                     attempt = getattr(agent_state, "attempt", 0) if agent_state else 0
