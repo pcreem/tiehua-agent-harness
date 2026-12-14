@@ -275,6 +275,11 @@ class ChatService:
                     elif prev_node == "intent_classification":
                         node_payload["user_intent"] = cur_state.user_intent if cur_state else None
                         node_payload["intent_confidence"] = cur_state.intent_confidence if cur_state else None
+                        node_payload["city"] = (
+                            (cur_state.conversation_memory or {}).get("last_city")
+                            if cur_state
+                            else None
+                        )
                     elif prev_node in ("safety_input_check", "safety_output_check"):
                         node_payload["safety_violations"] = _json_safe(getattr(cur_state, "safety_violations", [])) if cur_state else []
                     elif prev_node == "agent_execution":
@@ -292,6 +297,12 @@ class ChatService:
                         node_payload["errors"] = _json_safe(getattr(cur_state, "errors", [])) if cur_state else []
                     elif prev_node == "feedback_builder":
                         node_payload["feedback"] = _json_safe(getattr(cur_state, "feedback", [])) if cur_state else []
+                    logger.debug(
+                        "node_completed node=%s attempt=%s payload=%s",
+                        prev_node,
+                        node_attempts.get(prev_node, 0),
+                        node_payload,
+                    )
                     _emit("node_completed", **node_payload)
                 if current_node != "finalize":
                     attempt = getattr(agent_state, "attempt", 0) if agent_state else 0
@@ -333,6 +344,11 @@ class ChatService:
             elif prev_node == "intent_classification":
                 node_payload["user_intent"] = final_state.user_intent if final_state else None
                 node_payload["intent_confidence"] = final_state.intent_confidence if final_state else None
+                node_payload["city"] = (
+                    (final_state.conversation_memory or {}).get("last_city")
+                    if final_state
+                    else None
+                )
             elif prev_node in ("safety_input_check", "safety_output_check"):
                 node_payload["safety_violations"] = _json_safe(getattr(final_state, "safety_violations", [])) if final_state else []
             elif prev_node == "agent_execution":
@@ -350,6 +366,12 @@ class ChatService:
                 node_payload["errors"] = _json_safe(getattr(final_state, "errors", [])) if final_state else []
             elif prev_node == "feedback_builder":
                 node_payload["feedback"] = _json_safe(getattr(final_state, "feedback", [])) if final_state else []
+            logger.debug(
+                "node_completed(node_final) node=%s attempt=%s payload=%s",
+                prev_node,
+                node_attempts.get(prev_node, 0),
+                node_payload,
+            )
             _emit("node_completed", **node_payload)
 
         if final_state is None:

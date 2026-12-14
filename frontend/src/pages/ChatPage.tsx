@@ -96,10 +96,13 @@ export default function ChatPage() {
       });
       setCurrentNode(null);
       // 節點完成後即時更新詳情資料（從後端 node_completed 事件取得）
-      if (node === "language_detection" && data?.language) {
+      if (node === "language_detection") {
         setIntentResult((prev) => {
           const current = prev || { intent: null, city: null, language: null };
-          return { ...current, language: data.language as string };
+          return {
+            ...current,
+            language: (data?.language ?? current.language ?? "zh-TW") as string,
+          };
         });
       }
       if (node === "intent_classification") {
