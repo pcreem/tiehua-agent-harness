@@ -168,13 +168,13 @@ run_started → run_completed
 |------|--------|--------|------|
 | 安全檢查入口 | Harness 與 Agent Core 各檢查一次 | Harness 唯一入口；Agent Core `enable_safety` 開關 | `src/agent_core/agent_core.py`, `src/harness/runner.py` |
 | 語言輸出 | 語言指令在 system prompt 末端 | 語言指令置於 system prompt 最前端 | `src/agent_core/agent_core.py` |
-| `max_tool_calls` | ToolPolicy=2, AgentCore=4, ToolExecutor=5 | 全部統一為 4 | `src/agent_core/tool_dispatcher.py`, `src/agent_core/tool_executor.py` |
-| RAG 整合 | 僅在無工具結果時啟動 | 語意模糊查詢時亦補充 RAG 結果 | `src/agent_core/agent_core.py` |
+| `max_tool_calls` | ToolPolicy=2, AgentCore=4, ToolExecutor=5 | 全部統一為 2（僅保留 weather/attraction） | `src/agent_core/tool_dispatcher.py`, `src/agent_core/tool_executor.py` |
+| RAG 整合 | 僅在無工具結果時啟動 | 已移除 RAG 向量搜尋 fallback，服務項目僅保留天氣＋景點 | `src/agent_core/agent_core.py` |
 | 安全阻斷評估 | 直接終端，無 evaluations 記錄 | `finalize` 節點補記錄最小評估結果 | `src/harness/graph.py` |
 | 重試決策 | Evaluator 與 Harness 雙重管線 | Harness `retry_decision` 為最終決策者 | `src/evaluation/deterministic.py` (註釋說明) |
 | LLM 客戶端超時 | `complete()` 嘗試 3 個模型 fallback，timeout 25s | 僅試首選模型，timeout 120s，失敗直接拋錯 | `src/llm/client.py`, `src/agent_core/agent_core.py` |
 | LLM 合成參數 | `max_tokens` 預設 2048，system+user 兩則訊息 | `max_tokens=None`（不設定），單一 user 訊息，參考 `api_sample.py` | `src/llm/client.py`, `src/agent_core/agent_core.py` |
-| 景點搜尋分類 | `decision.category or ""` (可能為空) | `decision.category or "sightseeing"` | `src/agent_core/tool_dispatcher.py` |
+| 景點搜尋分類 | `decision.category or ""` (可能為空) | 一般景點推薦不指定類別（回傳 None），避免 sightseeing 僅 6 筆導致結果為空 | `src/agent_core/intent_router.py`, `src/agent_core/tool_dispatcher.py` |
 | 天氣 grounding 驗譃 | 僅驗證 current 溫度/降雨機率 | 擴及 daily_forecast（不只 current），避免誤判預報數值為幻覺 | `src/evaluation/deterministic.py` |
 | 飯店價格解析 | `re.findall(r"-?\d+")` 抓查詢所有數字（吞入「5個」、「2至3小時」），導致 `min_price=2, max_price=5`、結果 0 筆 | 僅解析跟「元」相關的價格模式（X元以下/以上/區間），「每晚2000元以下」正確解析為 `max_price=2000` | `src/agent_core/tool_dispatcher.py` |
 | 景點數量一致性 | LLM 回答、景點卡片、地圖三者數量可能不一致（LLM 可自由列幾個、地圖硬編碼 slice(0,5)） | 前端預設 4 個、地圖改用 `requestedAttractionCount`、後端 `_synthesize_answer` 景點改 `results[:4]`、SYSTEM_PROMPT 增加「建議列 3–4 個」 | `src/agent_core/agent_core.py`, `frontend/src/pages/ChatPage.tsx` |
@@ -195,6 +195,28 @@ run_started → run_completed
 | 城市多候選選錯 | 查詢中有「宜蘭」和「台北」時，resolver 選錯城市 | resolver 排序時，優先級相同則按匹配在查詢中出現位置（較早 = 較高優先級） | `src/geo/location_resolver.py` |
 | 行政區解析錯誤（日文北投） | 「北投101」landmark 導致 district 解析為信義區，而非北投區 | IntentRouter 加入 DISTRICT_ALIASES，查詢中明確提到的行政區關鍵字覆寫 resolver 結果 | `src/agent_core/intent_router.py` |
 | 前端景點卡片重複 | `search_attractions` 被多次呼叫時，每次都渲染一個「景點推薦」卡片 | ChatPage.tsx 添加 `renderedToolTypes` ref，同類型工具結果只渲染一次；新對話時重置 | `frontend/src/pages/ChatPage.tsx` |
+
+---
+
+## 6.1 景點資料限制說明（台北市）
+
+景點資料來源為交通部觀光署開放資料，共 378 筆（台北市）。資料分布極度不均，必須誠實說明限制：
+
+| 維度 | 數據 | 說明 |
+|------|------|------|
+| 總筆數 | 378 筆 | 僅限台北市行政區 |
+| 類別分布 | nature 363 筆 (96%) | 極度偏向自然景觀 |
+| | sightseeing 6 筆 | 文化歷史類極少 |
+| | activity 7 筆 | 活動類極少 |
+| | accommodation 2 筆 | 住宿類極少 |
+| 室內/戶外 | indoor 72 筆 | 室內場館資料有限 |
+| | unknown 306 筆 | 絕大部分無室內/戶外標記 |
+| 區域分布 | 中山區 49、中正區 47、北投區 45... | 12 個區皆有資料，但信義區僅 24 筆 |
+
+**實務影響：**
+- 「雨天室內景點」類查詢可能因 indoor 資料僅 72 筆而回傳 0 筆，此為資料邊界，非系統錯誤。
+- 「文化歷史類景點」類查詢可能因 sightseeing 僅 6 筆而回傳較少結果。
+- 系統不會編造資料，若查詢結果為空，會誠實告知「沒有找到符合條件的資料」。
 
 ---
 
