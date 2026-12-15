@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { MapPin, Sun, Route, Loader2, X, AlertCircle, Activity } from "lucide-react";
-import { Attraction, ChatMessage, Restaurant, Hotel } from "@/types";
+import { Attraction, ChatMessage } from "@/types";
 import { useChatStream } from "@/hooks/useChatStream";
 import { useUIStore } from "@/stores";
 import { t } from "@/lib/i18n";
@@ -35,7 +35,7 @@ export default function ChatPage() {
   const [agentStage, setAgentStage] = useState<string | null>(null);
   const [safetyBlocked, setSafetyBlocked] = useState<{ violations: any[]; answer: string } | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
-  const [info, setInfo] = useState<{ weather?: any; transport?: any; attractions?: any[]; restaurants?: any[]; hotels?: any[] }>({});
+  const [info, setInfo] = useState<{ weather?: any; transport?: any; attractions?: any[] }>({});
   const [role, setRole] = useState(() => {
     const urlParams = new URLSearchParams(window.location.search);
     return urlParams.get("role") || "local_guide";
@@ -287,17 +287,11 @@ export default function ChatPage() {
     const latestAssistant = [...messages].reverse().find((m) => m.role === "assistant");
     if (!latestAssistant) return;
     const toolResults = latestAssistant.tool_results || [];
-    const newInfo: { weather?: any; transport?: any; attractions?: any[]; restaurants?: any[]; hotels?: any[] } = {};
+    const newInfo: { weather?: any; transport?: any; attractions?: any[] } = {};
     for (const tr of toolResults) {
       const rd = tr.result || {};
       if (tr.name === "search_attractions" && rd.results) {
         newInfo.attractions = rd.results;
-      }
-      if (tr.name === "search_restaurants" && rd.results) {
-        newInfo.restaurants = rd.results;
-      }
-      if (tr.name === "search_hotels" && rd.results) {
-        newInfo.hotels = rd.results;
       }
       if (tr.name === "get_transport_info" && rd.success) {
         newInfo.transport = rd;
@@ -378,60 +372,6 @@ export default function ChatPage() {
                 <div>
                   <div className="text-sm font-bold text-[#27332F] truncate max-w-[120px]">{a.name}</div>
                   {a.district && <div className="text-xs text-[#6B7280]">{a.district}</div>}
-                </div>
-              </div>
-            </div>
-          ))}
-          </div>
-        </div>
-      );
-    }
-    if (tr.name === "search_restaurants" && rd.results) {
-      return (
-        <div key={tr.name} className="mt-3 p-3 bg-[#F7F8F5] rounded-xl border border-[#DCE3DD]">
-          <div className="flex items-center gap-2 mb-2">
-            <MapPin className="w-4 h-4 text-[#0ea5e9]" />
-            <span className="text-sm font-semibold text-[#27332F]">{rd.count} 間餐廳</span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {rd.results.map((r: Restaurant) => (
-            <div
-              key={r.id}
-              className="p-2 bg-white rounded border border-[#DCE3DD] cursor-pointer hover:bg-[#E9F0E9] transition-colors"
-            >
-              <div className="flex items-center gap-2">
-                <div>
-                  <div className="text-sm font-bold text-[#27332F] truncate max-w-[120px]">{r.name}</div>
-                  {r.district && <div className="text-xs text-[#6B7280]">{r.district}</div>}
-                  {r.category && <div className="text-xs text-[#6B7280]">{r.category}</div>}
-                  {r.tel && <div className="text-xs text-[#6B7280]">電話 {r.tel}</div>}
-                </div>
-              </div>
-            </div>
-          ))}
-          </div>
-        </div>
-      );
-    }
-    if (tr.name === "search_hotels" && rd.results) {
-      return (
-        <div key={tr.name} className="mt-3 p-3 bg-[#F7F8F5] rounded-xl border border-[#DCE3DD]">
-          <div className="flex items-center gap-2 mb-2">
-            <Sun className="w-4 h-4 text-[#0ea5e9]" />
-            <span className="text-sm font-semibold text-[#27332F]">{rd.count} 間飯店</span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {rd.results.map((h: Hotel) => (
-            <div
-              key={h.id}
-              className="p-2 bg-white rounded border border-[#DCE3DD] cursor-pointer hover:bg-[#E9F0E9] transition-colors"
-            >
-              <div className="flex items-center gap-2">
-                <div>
-                  <div className="text-sm font-bold text-[#27332F] truncate max-w-[120px]">{h.name}</div>
-                  {h.district && <div className="text-xs text-[#6B7280]">{h.district}</div>}
-                  {h.price_range && <div className="text-xs text-[#6B7280]">價位 {h.price_range}</div>}
-                  {h.tel && <div className="text-xs text-[#6B7280]">電話 {h.tel}</div>}
                 </div>
               </div>
             </div>

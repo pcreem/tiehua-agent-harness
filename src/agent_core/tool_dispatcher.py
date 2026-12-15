@@ -248,7 +248,7 @@ class AttractionHandler(ToolHandler):
             }, "rule_call_attraction")
             return result
 
-        category = decision.category or "sightseeing"
+        category = decision.category
         args: Dict[str, Any] = {
             "city": city,
             "language": state.language or "zh-TW",

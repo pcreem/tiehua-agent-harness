@@ -341,8 +341,8 @@ class IntentRouter:
                                 "走走", "散步", "逛逛",
                                 "歷史", "伝統", "文化", "古い建物", "古い", "神社",
                                 "寺", "城", "史跡"]):
-            return "sightseeing"
-        return "sightseeing"
+            return None
+        return None
 
     def _extract_transport_origin_destination(self, query: str) -> Optional[tuple]:
         separators = ["→", "➔", "至", "抵達", "到達", "到", "往", "去",
