@@ -57,23 +57,20 @@ logger = get_logger(__name__)
 
 SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢台灣各地的景點、住宿、餐飲、天氣與開車路線資訊。
 
-【服務範圍 - 僅限以下六項】
+【服務範圍 - 僅限以下兩項】
 可處理：
-1. 查詢台灣各縣市即時天氣與未來 7 天預報（溫度、降雨機率、天氣狀況）
-2. 搜尋景點（依城市、類別、關鍵字）
-3. 搜尋住宿/飯店/民宿（依城市、價格區間、星等）
-4. 搜尋餐廳/美食（依城市、類別、價格區間）
-5. 搜尋活動/節慶（依城市、類別、日期）
-6. 開車路線規劃（兩地間里程與預估時間，僅限兩點）
+1. 查詢台北市即時天氣與未來 7 天預報（溫度、降雨機率、天氣狀況）
+2. 搜尋台北市景點（依行政區、類別、關鍵字）
 
 【明確不支援 - 請誠實拒絕】
+- 非台北市地區查詢（住宿、餐飲、交通、其他縣市景點/天氣）
+- 住宿/飯店/民宿搜尋與預訂
+- 餐廳/美食搜尋與訂位
 - 多站點路線規劃（僅支援兩地點）
 - 多日複雜行程規劃（不提供 Day 1/Day 2 等排程）
-- 餐廳即時營業狀態與訂位
-- 住宿即時房價與預訂
-- 預算總規劃（無即時報價）
 - 未來超過 7 天的天氣預報
 - 大眾運輸時刻表（僅開車路線）
+- 即時房價、票價與預算總規劃
 
 核心任務：
 1. 呼叫適當工具取得資料
@@ -81,12 +78,9 @@ SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢台灣�
 3. 回答必須直接、有用，像在地朋友給建議
 
 工具使用規則：
+- 詢問天氣 → 呼叫 get_weather(city, forecast_days=3)，取得未來 3 天預報；若詢問更遠（如「下週」）可用 forecast_days=7
 - 詢問景點 → 呼叫 search_attractions(city, category)
-- 詢問住宿/飯店/民宿 → 呼叫 search_hotels(city, min_price, max_price, min_star)
-- 詢問餐廳/美食 → 呼叫 search_restaurants(city, category, min_price, max_price)
-- 詢問未來天氣 → 呼叫 get_weather(city, forecast_days=3)，取得未來 3 天預報；若詢問更遠（如「下週」）可用 forecast_days=7
-- 詢問開車路線（兩地）→ 呼叫 get_transport_info(origin, destination, mode)
-- 語意模糊查詢（如「下雨天適合去哪」）→ 可呼叫 search_knowledge(query)，但優先使用上述工具
+- 語意模糊查詢（如「下雨天適合去哪」）→ 可呼叫 search_attractions(query)，優先使用上述工具
 - 同一個問題最多呼叫 2 個工具，不要重複或過度搜尋
 - 多意圖查詢（如同時查詢天氣與景點）：每個意圖呼叫對應必要工具，總數可超過 2，但避免重複呼叫同一工具
 - 拿到工具結果後，立刻生成回答，不要再呼叫工具
@@ -403,11 +397,7 @@ class AgentCore:
 
     INTENT_TOOLS: Dict[str, List[str]] = {
         "weather": ["get_weather"],
-        "restaurant": ["search_restaurants"],
-        "hotel": ["search_hotels"],
         "attraction": ["search_attractions"],
-        "transport": ["get_transport_info"],
-        "knowledge": ["search_knowledge"],
     }
 
     def _acceptable_tools(self, intent: str) -> List[str]:
@@ -475,8 +465,21 @@ class AgentCore:
             state.metadata["service_out_of_scope"] = True
             state.answer = (
                 f"抱歉，目前本服務的示範範圍僅限於「{self.SERVICE_CITY_FULL}」觀光諮詢。\n"
-                f"您詢問的「{refused_city}」尚未納入服務區，無法提供該地區的天氣、景點、住宿、餐廳或交通資訊。\n"
-                f"若您有關於{self.SERVICE_CITY_FULL}的旅遊需求（例如：天氣、景點推薦、住宿、餐廳、開車路線），歡迎直接告訴我，我很樂意協助。"
+                f"您詢問的「{refused_city}」尚未納入服務區，無法提供該地區的天氣與景點資訊。\n"
+                f"若您有關於{self.SERVICE_CITY_FULL}的天氣或景點需求，歡迎直接告訴我，我很樂意協助。"
+            )
+            state.add_message("assistant", state.answer)
+            state.set_status("blocked")
+            return state
+
+        # ---- 服務項目邊界：僅限天氣與景點查詢 ----
+        if decision.metadata.get("service_intent_out_of_scope"):
+            refused_intents = decision.metadata.get("out_of_service_intents", [])
+            state.metadata["service_intent_out_of_scope"] = True
+            state.answer = (
+                f"抱歉，目前本服務僅提供「天氣查詢」與「景點推薦」兩項服務。\n"
+                f"您詢問的「{', '.join(refused_intents)}」尚未納入服務項目，無法提供相關資訊。\n"
+                f"若您有關於{self.SERVICE_CITY_FULL}的天氣或景點需求，歡迎直接告訴我，我很樂意協助。"
             )
             state.add_message("assistant", state.answer)
             state.set_status("blocked")
@@ -493,13 +496,9 @@ class AgentCore:
             state.answer = (
                 "抱歉，這項需求超出我的服務範圍，我無法提供。\n"
                 "目前我僅能協助以下單項查詢：\n"
-                "1. 查詢台灣各縣市即時天氣與未來 7 天預報\n"
-                "2. 搜尋景點（依城市、類別、關鍵字）\n"
-                "3. 搜尋住宿/飯店/民宿（依城市、價格區間、星等）\n"
-                "4. 搜尋餐廳/美食（依城市、類別、價格區間）\n"
-                "5. 搜尋活動/節慶（依城市、類別、日期）\n"
-                "6. 查詢兩地開車路線（里程與預估時間，僅限兩點）\n"
-                "我不提供多日行程規劃、多站點路線、即時房價/票價、餐廳或住宿預訂、總預算計算。\n"
+                "1. 查詢台北市即時天氣與未來 7 天預報\n"
+                "2. 搜尋台北市景點（依行政區、類別、關鍵字）\n"
+                "我不提供住宿/飯店預訂、餐廳訂位、多站點路線規劃、多日行程規劃、即時房價/票價或總預算計算。\n"
                 "若您有上述單項需求，歡迎再告訴我具體地點與條件，我會盡力協助。"
             )
             state.add_message("assistant", state.answer)
@@ -521,15 +520,10 @@ class AgentCore:
             if not intent_tool_success:
                 unsatisfied_intents.append(intent)
 
-        # ---- 5. Vector search fallback（對未滿足的語意模糊意圖） ----
-        # 語意模糊查詢（室內/雨天/文化/情侶等）優先透過 RAG 補充
-        semantic_query = self._is_semantic_query(state.query or "")
-        if unsatisfied_intents or semantic_query or not any(
-            r.success for r in dispatcher_results
-        ):
-            if self._try_vector_search_fallback(state):
-                # RAG 已補充結果，標記為已處理
-                state.metadata["rag_supplemented"] = True
+        # ---- 5. （已移除 RAG 向量搜尋 fallback，僅保留天氣與景點兩項服務） ----
+        # 語意模糊查詢（如「下雨天適合去哪」）直接透過 search_attractions 處理，
+        # 不再透過 RAG 知識庫補充，確保服務項目純粹。
+        state.metadata["rag_supplemented"] = False
 
         # ---- 6. LLM tool-calling loop（最後保底，讓 LLM 決策剩餘工具） ----
         # 若規則式分派 + RAG 已取得足夠資料，跳過 LLM 工具決策循環，

@@ -256,6 +256,23 @@ class IntentRouter:
             decision.confidence = 0.0
             decision.metadata["service_out_of_scope"] = True
 
+        # ---- 服務項目邊界：僅限天氣與景點查詢 ----
+        # 僅允許 weather 與 attraction 意圖，其他（hotel/restaurant/transport/knowledge）
+        # 直接標記為 out_of_service_intent，交由 AgentCore 回覆禮貌拒絕。
+        ALLOWED_INTENTS = {IntentType.WEATHER, IntentType.ATTRACTION}
+        filtered_intents = [i for i in decision.intents if i in ALLOWED_INTENTS]
+        if filtered_intents != decision.intents:
+            decision.metadata["service_intent_out_of_scope"] = True
+            decision.metadata["out_of_service_intents"] = [
+                i for i in decision.intents if i not in ALLOWED_INTENTS
+            ]
+        decision.intents = filtered_intents
+        if decision.intents:
+            decision.primary_intent = decision.intents[0]
+        else:
+            decision.primary_intent = IntentType.UNKNOWN
+            decision.confidence = 0.0
+
         return decision
 
     # ------------------------------------------------------------------

@@ -261,6 +261,7 @@ run_started → run_completed
 | 多站點路線未識別為 Out-of-Scope | 台中三點路線（火車站→彩虹眷村→逢甲夜市→高美濕地）未被攔截，靜默呼叫工具後失敗 | `_is_complex_out_of_scope_query` 加強多站點路線偵測（3+ 地點、先去/再去/然後去句型），直接回邊界提示 | `src/agent_core/agent_core.py` |
 | RAG 無城市過濾，回傳錯誤縣市資料 | 宜蘭題回傳台北萬華區景點；屏東題回傳台北楊英風美術館；城市解析失敗時靜默沿用對話記憶城市 | `_try_vector_search_fallback` 強制使用 `decision.city` 過濾 RAG 結果，city 為 None 時不執行 RAG，結果嚴格按城市過濾 | `src/agent_core/agent_core.py` |
 | 服務範圍縮小至台北市 | 原本支援全台灣 22 縣市，無資料時亂抓台北/花蓮充數，導致非示範縣市查詢破功 | IntentRouter 路由結尾檢查城市，非「臺北市」直接標記 out_of_service_city，AgentCore 回覆禮貌拒絕；RAG 決策 city 為 None 時不執行，避免回傳其他縣市資料 | `src/agent_core/intent_router.py`, `src/agent_core/agent_core.py` |
+| 服務項目縮小為天氣＋景點 | 原本支援天氣、景點、飯店、餐廳、交通、知識庫六項工具，導致配額打架與維護負擔 | INTENT_TOOLS 僅保留 weather/attraction；ToolDispatcher HANDLER_ORDER 僅保留 WeatherHandler、AttractionHandler；max_tool_calls 改為 2；移除 RAG 向量搜尋 fallback；_acceptable_tools 只回傳兩項對應工具；SYSTEM_PROMPT 說明僅限天氣與景點 | `src/agent_core/agent_core.py`, `src/agent_core/tool_dispatcher.py` |
 | 城市多候選選錯 | 查詢中有「宜蘭」和「台北」時，resolver 選錯城市 | resolver 排序時，優先級相同則按匹配在查詢中出現位置（較早 = 較高優先級） | `src/geo/location_resolver.py` |
 | 行政區解析錯誤（日文北投） | 「北投101」landmark 導致 district 解析為信義區，而非北投區 | IntentRouter 加入 DISTRICT_ALIASES，查詢中明確提到的行政區關鍵字覆寫 resolver 結果 | `src/agent_core/intent_router.py` |
 | 前端景點卡片重複 | `search_attractions` 被多次呼叫時，每次都渲染一個「景點推薦」卡片 | ChatPage.tsx 添加 `renderedToolTypes` ref，同類型工具結果只渲染一次；新對話時重置 | `frontend/src/pages/ChatPage.tsx` |

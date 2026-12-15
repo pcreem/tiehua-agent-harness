@@ -775,10 +775,7 @@ class ToolDispatcher:
 
     HANDLER_ORDER = [
         WeatherHandler,
-        HotelHandler,
-        RestaurantHandler,
         AttractionHandler,
-        TransportHandler,
     ]
 
     def __init__(self, max_tool_calls: int = 2, execute_fn: Optional[ExecuteFn] = None):
