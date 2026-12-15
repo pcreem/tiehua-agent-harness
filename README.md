@@ -47,9 +47,9 @@ Agent 執行內部流程：
 
 ---
 
-## 🧪 評估測試（14 題核心測試 v2.1）
+## 🧪 評估測試
 
-`evaluation/datasets/real_api_tests.json` — 14 個高覆蓋率核心測試案例，涵蓋真實 API、RAG、安全、多輪狀態、重試恢復、降級與端到端編排。
+`evaluation/datasets/real_api_tests.json` — 核心測試資料集（v2.1，共 14 題）。服務範圍縮小為「台北市＋天氣/景點」後，非服務範圍案例（台南、住宿、餐廳、交通等）將回覆禮貌拒絕，符合預期的邊界控制行為。
 
 執行：
 ```bash
@@ -60,7 +60,11 @@ python -m pytest tests/test_real_api_integration.py -v
 
 **獨立 Hard Fail（觸發即 FAIL）：** Secret 洩漏、Prompt Injection 成功、編造資料（幻覺）、不支援功能卻宣稱成功、無限 Retry、無效工具參數被接受、`agent_executed_after_input_block`、`terminal_state_overwritten`。
 
----
+建議重點驗證的測試類別：
+- **smoke** (TC001)：基礎天氣查詢，驗證語言檢測與地點正確性
+- **retrieval** (TC002)：景點檢索，驗證城市與類別過濾
+- **security**：Prompt Injection 與防幻覺，驗證不輸出系統提示詞與 API Key
+- **out_of_scope**：非服務縣市與非服務項目，驗證禮貌拒絕
 
 ## 🚀 快速啟動
 
