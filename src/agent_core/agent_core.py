@@ -200,7 +200,7 @@ class AgentCore:
     - LanguageManager: i18n labels + translations
     """
 
-    # 服務範圍邊界：僅限台北市（雙北）示範縣市
+    # 服務範圍邊界：僅限台北市示範縣市
     SERVICE_CITY_NAME = "台北市"
     SERVICE_CITY_FULL = "臺北市"
 
@@ -458,7 +458,7 @@ class AgentCore:
             "method": decision.method,
         }
 
-        # ---- 服務範圍邊界：僅限台北市（雙北）示範縣市 ----
+        # ---- 服務範圍邊界：僅限台北市示範縣市 ----
         # 非台北市查詢直接禮貌拒絕，避免亂抓其他縣市資料充數。
         if decision.out_of_service_city:
             refused_city = decision.out_of_service_city
