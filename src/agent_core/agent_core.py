@@ -206,6 +206,10 @@ class AgentCore:
     - LanguageManager: i18n labels + translations
     """
 
+    # 服務範圍邊界：僅限台北市（雙北）示範縣市
+    SERVICE_CITY_NAME = "台北市"
+    SERVICE_CITY_FULL = "臺北市"
+
     def __init__(
         self,
         api_key: Optional[str] = None,
@@ -463,6 +467,20 @@ class AgentCore:
             "confidence": decision.confidence,
             "method": decision.method,
         }
+
+        # ---- 服務範圍邊界：僅限台北市（雙北）示範縣市 ----
+        # 非台北市查詢直接禮貌拒絕，避免亂抓其他縣市資料充數。
+        if decision.out_of_service_city:
+            refused_city = decision.out_of_service_city
+            state.metadata["service_out_of_scope"] = True
+            state.answer = (
+                f"抱歉，目前本服務的示範範圍僅限於「{self.SERVICE_CITY_FULL}」觀光諮詢。\n"
+                f"您詢問的「{refused_city}」尚未納入服務區，無法提供該地區的天氣、景點、住宿、餐廳或交通資訊。\n"
+                f"若您有關於{self.SERVICE_CITY_FULL}的旅遊需求（例如：天氣、景點推薦、住宿、餐廳、開車路線），歡迎直接告訴我，我很樂意協助。"
+            )
+            state.add_message("assistant", state.answer)
+            state.set_status("blocked")
+            return state
 
         # ---- 2.5. Tool execution state management (P0: prevent duplicates) ---
         # Track executed tool calls by (name, normalized_args) to avoid

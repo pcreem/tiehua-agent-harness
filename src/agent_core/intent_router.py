@@ -51,6 +51,7 @@ class RouteDecision:
     confidence: float = 0.0
     method: str = "none"
     metadata: Dict[str, Any] = field(default_factory=dict)
+    out_of_service_city: Optional[str] = None
 
 
 class IntentRouter:
@@ -243,6 +244,17 @@ class IntentRouter:
                 state.update_conversation_memory("last_city", decision.city)
             if decision.district:
                 state.update_conversation_memory("last_district", decision.district)
+
+        # ---- 服務範圍邊界：僅限台北市（雙北）示範縣市 ----
+        # 非台北市查詢直接標記為 out_of_service，交由 AgentCore 回覆禮貌拒絕，
+        # 避免亂抓其他縣市資料充數。
+        SERVICE_CITY = "臺北市"
+        if decision.city and decision.city != SERVICE_CITY:
+            decision.out_of_service_city = decision.city
+            decision.intents = []
+            decision.primary_intent = IntentType.UNKNOWN
+            decision.confidence = 0.0
+            decision.metadata["service_out_of_scope"] = True
 
         return decision
 
