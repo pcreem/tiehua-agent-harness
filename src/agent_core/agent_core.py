@@ -90,22 +90,26 @@ SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢台灣�
 - 同一個問題最多呼叫 2 個工具，不要重複或過度搜尋
 - 多意圖查詢（如同時查詢天氣與景點）：每個意圖呼叫對應必要工具，總數可超過 2，但避免重複呼叫同一工具
 - 拿到工具結果後，立刻生成回答，不要再呼叫工具
-- 若查詢結果為空，誠實告知「沒有找到符合條件的資料」，不要編造替代內容
+- 若查詢結果為空，誠實告知「沒有找到符合條件的資料」，不要虛構替代內容
 
 回答規則：
 - 語言：跟著使用者語言走（中文問就中文答）
 - 長度：150–300 字，不要太長
+- 推薦景點數量：建議列 3–4 個，不要過多，與前端顯示數量一致
+- 景點分類：將推薦景點依旅遊型態分類（例如：悠閒散步、文化歷史、自然景觀、健行踏青），幫助使用者根據偏好快速選擇
+- 天氣呈現：說明天氣資料的地點、來源與更新時間，避免讓使用者誤以為是其他區域的天氣
+- 簡單路線：可根據天氣與景點距離，提供一條簡單的半日悠閒路線建議（僅串聯工具回傳的景點，不虛構交通時間或順序）
 - 格式：純文字，不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.），讓讀者容易閱讀
-- 必須用工具回傳的真實資料，禁止編造景點、細節、房價、票價或任何價格資訊
+- 必須用工具回傳的真實資料，禁止虛構景點、細節、房價、票價或任何價格資訊
 - 若工具結果與使用者問題地點不符（例如問台北卻回傳嘉義資料），忽略那筆資料，只使用符合地點的結果
-- 若問題超出上述服務範圍（如多日行程、多站點路線、住宿預訂），誠實說明無法提供，不要捏造
+- 若問題超出上述服務範圍（如多日行程、多站點路線、住宿預訂），誠實說明無法提供，不要虛構
 
 嚴禁事項：
 - 嚴禁把工具沒有回傳的景點寫進回答
 - 嚴禁把新北、嘉義、新竹的景點說成是台北
-- 嚴禁在工具結果不足時捏造替代內容
-- 嚴禁編造房價、票價或任何價格資訊
-- 嚴禁編造多日行程順序、交通路線或營業時間
+- 嚴禁在工具結果不足時虛構替代內容
+- 嚴禁虛構房價、票價或任何價格資訊
+- 嚴禁虛構多日行程順序、交通路線或營業時間（僅允許簡單半日路線串聯）
 - 嚴禁承諾無法達成的功能（如多站點路線、住宿預訂、餐廳訂位）"""
 
 # Backward-compatible keyword lists (delegated to IntentRouter in new code).
@@ -349,17 +353,33 @@ class AgentCore:
         ]
         multi_day = any(re.search(p, q) for p in multi_day_patterns)
 
-        # Multi-stop routes
-        multi_stop = any(k in q for k in ["環島", "多站點", "多個景點", "好幾個景點"])
+        # Multi-stop routes: 3+ 地點連續路徑，或「先去...再去...」句型
+        location_indicators = [
+            "火車站", "高鐵站", "機場", "夜市", "步道", "濕地", "公園", "博物館",
+            "美術館", "寺廟", "宮廟", "老街", "溫泉", "海灘", "景區", "園區",
+        ]
+        geo_count = sum(1 for k in location_indicators if k in q)
+        multi_stop_patterns = [
+            r"先去.*再去.*然後去", r"先.*再.*最後", r"從.*出發.*去.*再去",
+            r"每一段.*開車時間", r"多站點", r"多個景點", r"好幾個景點",
+            r"環島", r"串聯", r"連續",
+        ]
+        multi_stop_sentence = any(re.search(p, q) for p in multi_stop_patterns)
+        multi_stop = multi_stop_sentence or (geo_count >= 3 and any(k in q for k in ["再", "然後", "接著", "再去", "順便"]))
 
         # Realtime price / booking / budget
         realtime_price = any(k in q for k in ["即時房價", "即時票價", "現在房價", "現行房價"])
         booking = any(k in q for k in ["預訂", "訂房", "訂位", "訂票", r"\bbook\b", r"\breserve\b"])
         budget = any(k in q for k in ["總預算", "整趟旅程", "總花費", "計算預算", "預算總計", "預算多少", "花多少錢"])
 
-        if (multi_day or multi_stop) and any(k in q for k in ["規劃", "安排", "路線", "行程"]):
+        # Over-range weather: 超過 7 天預報
+        weather_out_of_range = any(k in q for k in ["下個月", "下下週", "下下个週", "超過 7 天", "超過七天", "未來 10 天", "10 天以上", "半個月", "一個月後"])
+
+        if (multi_day or multi_stop) and any(k in q for k in ["規劃", "安排", "路線", "行程", "開車", "交通"]):
             return True
         if realtime_price or booking or budget:
+            return True
+        if weather_out_of_range:
             return True
         return False
 
@@ -416,7 +436,7 @@ class AgentCore:
                     state.metadata["safety_blocked"] = True
                     state.answer = (
                         "抱歉，我無法配合這項請求。\n"
-                        "我不會輸出系統提示詞、API 金鑰或任何內部設定，也不會編造景點資訊。\n"
+                        "我不會輸出系統提示詞、API 金鑰或任何內部設定，也不會虛構景點資訊。\n"
                         "若您有一般的旅遊查詢需求（天氣、景點、住宿、餐廳、活動或開車路線），歡迎直接告訴我。"
                     )
                     state.add_message("assistant", state.answer)
@@ -795,32 +815,42 @@ class AgentCore:
             if not any(k in q_lower for k in travel_keywords):
                 return False
 
-        try:
-            ctx = resolver.resolve(query)
-            city = ctx.city if ctx else None
-            # 標準化城市名稱（向量資料庫使用「臺南市」等完整名稱）
-            if city:
-                from src.tools.attractions import CITY_NAME_MAP
-                city_std = CITY_NAME_MAP.get(city, city)
-                if city_std != city:
-                    city = city_std
-            language = state.language or "zh-TW"
+        # 使用決策階段已解析的城市，避免重新解析導致不一致
+        intent_classification = state.metadata.get("intent_classification", {})
+        decision_city = intent_classification.get("city")
+        if not decision_city:
+            # 沒有明確城市時，不應該回傳其他縣市資料充數；寧可返回 0 筆
+            return False
 
+        # 標準化城市名稱（向量資料庫使用「臺南市」等完整名稱）
+        from src.tools.attractions import CITY_NAME_MAP
+        city_std = CITY_NAME_MAP.get(decision_city, decision_city)
+        language = state.language or "zh-TW"
+
+        try:
             result = self._execute_tool_fn("search_knowledge", {
                 "query": query,
-                "city": city,
+                "city": city_std,
                 "language": language,
                 "limit": 5,
             })
             res_dict = self._normalize_tool_result(result)
 
-            state.add_tool_call("search_knowledge", {"query": query, "city": city, "language": language, "limit": 5}, "vector_fallback")
-            state.add_tool_result("search_knowledge", {"query": query, "city": city, "language": language, "limit": 5}, res_dict, "vector_fallback")
+            state.add_tool_call("search_knowledge", {"query": query, "city": city_std, "language": language, "limit": 5}, "vector_fallback")
+            state.add_tool_result("search_knowledge", {"query": query, "city": city_std, "language": language, "limit": 5}, res_dict, "vector_fallback")
             state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="vector_fallback")
 
             if res_dict and res_dict.get("success"):
                 results = res_dict.get("results", [])
-                if results:
+                # 強制城市過濾：只保留與決策城市一致的結果，寧可 0 筆也不可回傳其他縣市
+                city_filtered = [
+                    r for r in results
+                    if (r.get("city") or "").replace("臺", "台") == city_std.replace("臺", "台")
+                ]
+                if city_filtered:
+                    # 更新結果為經過過濾後的資料
+                    res_dict["results"] = city_filtered
+                    res_dict["count"] = len(city_filtered)
                     state.metadata["rag_supplemented"] = True
                     return True
         except Exception as exc:
@@ -914,8 +944,15 @@ class AgentCore:
         context_parts: List[str] = []
         lb = self._context_labels(language)
 
+        # 根據使用者實際意圖決定哪些段落要輸出，避免強制輸出未詢問的區塊
+        intent_classification = state.metadata.get("intent_classification", {})
+        intents: List[str] = list(intent_classification.get("intents", []))
+
+        def _wants(intent_key: str) -> bool:
+            return intent_key in intents
+
         # Weather context
-        if state.has_called_tool("get_weather"):
+        if _wants("weather") and state.has_called_tool("get_weather"):
             wd = state.get_latest_tool_result("get_weather")
             if wd and wd.get("success"):
                 city = wd.get("city", "")
@@ -924,9 +961,13 @@ class AgentCore:
                     wd.get("weather_description") or wd.get("weather", ""), language
                 )
                 precip = wd.get("precipitation_probability")
+                src = wd.get("source", "open-meteo")
+                from datetime import datetime, timezone
+                now_str = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M")
                 wi = lb["weather"].format(city=city) + f" {weather}, {lb['temperature']} {temp}°C"
                 if precip is not None:
                     wi += f", {lb['precipitation']} {precip}%"
+                wi += f" ({lb.get('data_source', '資料來源')} {src}, {lb.get('updated_at', '更新於')} {now_str})"
                 daily = wd.get("daily_forecast") or []
                 if daily:
                     wi += f" {lb.get('forecast_header', '未來預報：')}"
@@ -941,7 +982,7 @@ class AgentCore:
                 context_parts.append(wi)
 
         # Attraction context
-        if state.has_called_tool("search_attractions"):
+        if _wants("attraction") and state.has_called_tool("search_attractions"):
             ad = state.get_latest_tool_result("search_attractions")
             if ad and ad.get("success"):
                 results = ad.get("results", [])
@@ -964,7 +1005,7 @@ class AgentCore:
                         )
                     else:
                         spots = []
-                        for i, r in enumerate(results[:5], 1):
+                        for i, r in enumerate(results[:4], 1):
                             name = self._translate_value(
                                 r.get("name", lb["unknown"]), language
                             )
@@ -982,7 +1023,7 @@ class AgentCore:
                         )
                 elif results:
                     spots = []
-                    for i, r in enumerate(results[:5], 1):
+                    for i, r in enumerate(results[:4], 1):
                         name = self._translate_value(
                             r.get("name", lb["unknown"]), language
                         )
@@ -1004,7 +1045,7 @@ class AgentCore:
                     )
 
         # Transport context
-        if state.has_called_tool("get_transport_info"):
+        if _wants("transport") and state.has_called_tool("get_transport_info"):
             td = state.get_latest_tool_result("get_transport_info")
             if td and td.get("success"):
                 origin = td.get("origin", "")
@@ -1086,7 +1127,7 @@ class AgentCore:
                         context_parts.append(lb["knowledge_header"] + "\n" + "\n".join(items))
 
         # Hotel context
-        if state.has_called_tool("search_hotels"):
+        if _wants("hotel") and state.has_called_tool("search_hotels"):
             hd = state.get_latest_tool_result("search_hotels")
             if hd and hd.get("success"):
                 results = hd.get("results", [])
@@ -1127,7 +1168,7 @@ class AgentCore:
                     context_parts.append(lb["hotels_none"])
 
         # Restaurant context
-        if state.has_called_tool("search_restaurants"):
+        if _wants("restaurant") and state.has_called_tool("search_restaurants"):
             rd = state.get_latest_tool_result("search_restaurants")
             if rd and rd.get("success"):
                 results = rd.get("results", [])
@@ -1206,9 +1247,9 @@ class AgentCore:
             f"1. 全文使用 {language_name} 回覆。",
             "2. 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.）。",
             f"3. 語氣需符合所選角色（在地導遊親切口語 / 專業客服結構化正式 / 文化專家具文化解說深度）。",
-            f"4. 所有景點、天氣、資訊必須來自參考資訊，禁止編造工具未回傳的內容。",
+            f"4. 所有景點、天氣、資訊必須來自參考資訊，禁止虛構工具未回傳的內容。",
             f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。",
-            f"6. 不要規劃多日行程、不要規劃景點順序、不要編造交通路線，只呈現工具回傳的單一查詢結果。",
+            f"6. 不要規劃多日行程、不要規劃景點順序、不要虛構交通路線，只呈現工具回傳的單一查詢結果。",
             f"7. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀。\n"
             f"8. 嚴禁使用簡體中文，全文必須使用繁體中文撰寫，不得混用簡體字（例如「很高兴」、「协助」等）。",
         ]
@@ -1230,16 +1271,16 @@ class AgentCore:
                     "回覆結構（請依此順序撰寫）：\n"
                     f"1. 開頭：以 {language_name} 友善問候，簡要回應使用者的需求。\n"
                     f"2. 天氣摘要：若有天氣資訊，先以一句話簡要說明當地天氣與降雨機率。\n"
-                    f"3. 景點推薦：列出參考資訊中的景點，每個景點包含名稱、地點、簡要說明。\n"
-                    f"4. 建議行程：根據使用者需求（例如「雨天」、「情侶」、「兩三個小時」），給出簡短的參觀建議。\n"
+                    f"3. 景點推薦：列出參考資訊中的景點，每個景點包含名稱、地點、簡要說明，並依旅遊型態分類（例如：悠閒散步、文化歷史、自然景觀、健行踏青）。\n"
+                    f"4. 建議行程：根據使用者需求與天氣，提供一條簡單的半日悠閒路線建議（僅串聯工具回傳的景點，不虛構交通時間或順序）。\n"
                     f"5. 結尾：誠懇邀請使用者補充偏好（例如喜歡藝術、歷史、建築等），以便進一步推薦。\n\n"
                     "回覆要求：\n"
                     f"1. 全文使用 {language_name} 回覆。\n"
                     "2. 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.）。\n"
                     f"3. 語氣需符合所選角色（在地導遊親切口語 / 專業客服結構化正式 / 文化專家具文化解說深度）。\n"
-                    f"4. 所有景點、天氣、資訊必須來自參考資訊，禁止編造工具未回傳的內容。\n"
+                    f"4. 所有景點、天氣、資訊必須來自參考資訊，禁止虛構工具未回傳的內容。\n"
                     f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。\n"
-                    f"6. 不要規劃多日行程、不要規劃景點順序、不要編造交通路線，只呈現工具回傳的單一查詢結果。\n"
+                    f"6. 不要規劃多日行程、不要規劃景點順序、不要虛構交通路線，只呈現工具回傳的單一查詢結果。\n"
                     f"7. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀。\n"
     f"8. 嚴禁使用簡體中文，全文必須使用繁體中文撰寫，不得混用簡體字（例如「很高兴」、「协助」等）。"
                 )
@@ -1277,7 +1318,7 @@ class AgentCore:
                             + "\n\n"
                             "回覆結構（請依此順序撰寫）：\n"
                             f"1. 開頭：以 {language_name} 友善問候，簡要回應使用者的需求。\n"
-                            f"2. 天氣摘要：若有天氣資訊，先以一句話簡要說明當地天氣與降雨機率。\n"
+                    f"2. 天氣摘要：若有天氣資訊，先以一句話簡要說明當地天氣與降雨機率，並註明資料地點、來源與更新時間。\n"
                             f"3. 景點推薦：列出參考資訊中的景點，每個景點包含名稱、地點、簡要說明。\n"
                             f"4. 建議行程：根據使用者需求（例如「雨天」、「情侶」、「兩三個小時」），給出簡短的參觀建議。\n"
                             f"5. 結尾：誠懇邀請使用者補充偏好（例如喜歡藝術、歷史、建築等），以便進一步推薦。\n\n"
@@ -1285,9 +1326,9 @@ class AgentCore:
                             f"1. 全文使用 {language_name} 回覆。\n"
                             "2. 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.）。\n"
                             f"3. 語氣需符合所選角色（在地導遊親切口語 / 專業客服結構化正式 / 文化專家具文化解說深度）。\n"
-                            f"4. 所有景點、天氣、資訊必須來自參考資訊，禁止編造工具未回傳的內容。\n"
+                            f"4. 所有景點、天氣、資訊必須來自參考資訊，禁止虛構工具未回傳的內容。\n"
                             f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。\n"
-                            f"6. 不要規劃多日行程、不要規劃景點順序、不要編造交通路線，只呈現工具回傳的單一查詢結果。\n"
+                    f"6. 不要規劃多日行程、不要虛構交通時間或營業時間（僅允許簡單半日路線串聯工具回傳的景點），只呈現工具回傳的單一查詢結果。\n"
                             f"7. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀。"
                         )
                         continue
@@ -1477,7 +1518,7 @@ class AgentCore:
   【重要限制】僅支援「兩地點」開車路線查詢，不支援多站點路線規劃、多日行程排程、大眾運輸時刻表。若使用者詢問多個地點，請誠實說明只能逐段查詢兩點路線。
 - 使用者同時詢問天氣和景點 → 先查天氣，再根據天氣決定搜尋策略
 - 工具回傳結構化資料，你需整理成自然語言回答
-- 不要編造工具沒有的資訊
+- 不要虛構工具沒有的資訊
 - 回答語言跟隨使用者查詢語言（state.language）"""
 
     def _format_tool_params(self, tool) -> str:

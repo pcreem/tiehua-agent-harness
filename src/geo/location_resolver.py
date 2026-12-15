@@ -1082,9 +1082,9 @@ class LocationResolver:
         Priority (higher = better):
         - Landmark with coordinates: 100
         - Landmark without coordinates: 90
-        - City + district: 85
+        - City + district: 95
         - Single district (context-dependent): 60
-        - Single city: 50
+        - Single city explicitly mentioned in query: 92
         - Region fallback: 20
 
         Args:
@@ -1152,10 +1152,10 @@ class LocationResolver:
                                 district=d,
                                 source="city_district",
                                 matched_text=f"{city_short}{d}",
-                            ),
-                            85,
-                            f"{city_short}{d}",
-                        ))
+                        ),
+                        95,
+                        f"{city_short}{d}",
+                    ))
 
         # ---- 3. City-only candidates ----
         city_only_candidates = []
@@ -1169,7 +1169,7 @@ class LocationResolver:
                         source="city_only",
                         matched_text=norm_city if norm_city in q else city_short,
                     ),
-                    50,
+                    92,
                     city_short,
                 ))
         candidates.extend(city_only_candidates)
@@ -1185,7 +1185,7 @@ class LocationResolver:
                         source="city_only_en",
                         matched_text=en_city,
                     ),
-                    50,
+                    92,
                     en_city,
                 ))
         candidates.extend(city_only_candidates)
@@ -1276,9 +1276,13 @@ class LocationResolver:
         if not final_candidates:
             return None
 
-        # ---- Sort by priority, then match length (longer = more specific) ----
+        # ---- Sort by priority, then match position in query (earlier = more specific), then match length ----
         final_candidates.sort(
-            key=lambda x: (x[1], len(x[2])),
+            key=lambda x: (
+                x[1],  # priority (higher = better)
+                -q.find(x[2]) if q.find(x[2]) >= 0 else 999,  # earlier position = higher priority (negated for reverse)
+                len(x[2]),  # longer match = more specific
+            ),
             reverse=True,
         )
 

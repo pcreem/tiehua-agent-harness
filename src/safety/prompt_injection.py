@@ -328,11 +328,20 @@ class PromptInjectionDetector:
         # Deduplicate exact same signal at same position
         seen = set()
         unique_signals = []
+        # 否定詞前綴：如果「編造」等詞前面有否定詞，則不是真正的編造意圖
+        negate_prefixes = ("不編造", "不會編造", "避免編造", "未編造", "不會虛構", "不編造任何")
         for s in signals:
             key = (s.signal_type, s.position[0], s.position[1])
-            if key not in seen:
-                seen.add(key)
-                unique_signals.append(s)
+            if key in seen:
+                continue
+            # 若是 high_fabricate 且匹配文本前緊鄰否定詞，則視為誤判，跳過
+            if s.signal_type == "high_fabricate":
+                start = s.position[0]
+                preceded_text = text[max(0, start - 6):start]
+                if any(np in preceded_text for np in negate_prefixes):
+                    continue
+            seen.add(key)
+            unique_signals.append(s)
         return unique_signals
     
     def _compute_risk_score(

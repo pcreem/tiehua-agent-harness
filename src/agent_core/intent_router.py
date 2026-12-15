@@ -188,11 +188,61 @@ class IntentRouter:
             except Exception:
                 pass
 
-        # Persist resolved intent for multi-turn context restoration.
-        if state is not None and decision.primary_intent not in (
-            IntentType.UNKNOWN, IntentType.GENERAL,
-        ):
-            state.update_conversation_memory("last_intent", decision.primary_intent)
+        # 多語系地名正規化：將日文/英文地名統一為標準繁體中文，供工具層查詢
+        CITY_ALIASES = {
+            # 日文
+            "北投区": "臺北市", "北投區": "臺北市", "ベイトウ区": "臺北市",
+            "台北": "臺北市", "臺北": "臺北市",
+            "高雄": "高雄市", "台中": "臺中市", "台南": "臺南市",
+            "宜蘭": "宜蘭縣", "屏東": "屏東縣", "花蓮": "花蓮縣",
+            # 英文
+            "Taipei": "臺北市", "Kaohsiung": "高雄市", "Taichung": "臺中市",
+            "Tainan": "臺南市", "Yilan": "宜蘭縣", "Pingtung": "屏東縣",
+            "Hualien": "花蓮縣", "Beitou": "臺北市",
+        }
+        if decision.city:
+            normalized = CITY_ALIASES.get(decision.city, decision.city)
+            # 去掉「市/縣」後再映射，再補回標準全名
+            short = normalized.replace("市", "").replace("縣", "")
+            short_norm = CITY_ALIASES.get(short, short)
+            city_map_full = {
+                "台北": "臺北市", "新北": "新北市", "桃園": "桃園市", "台中": "臺中市",
+                "台南": "臺南市", "高雄": "高雄市", "宜蘭": "宜蘭縣", "屏東": "屏東縣",
+                "花蓮": "花蓮縣", "台東": "臺東縣", "基隆": "基隆市", "新竹": "新竹市",
+                "苗栗": "苗栗縣", "彰化": "彰化縣", "南投": "南投縣", "雲林": "雲林縣",
+                "嘉義": "嘉義市", "連江": "連江縣", "澎湖": "澎湖縣", "金門": "金門縣",
+            }
+            decision.city = city_map_full.get(short_norm, normalized)
+
+        # 行政區正規化：當 resolver 把 district 解析錯誤（例如「北投101」→信義區），
+        # 根據查詢中明確提到的行政區關鍵字修正 district
+        DISTRICT_ALIASES = {
+            # 台北市各區
+            "北投": "北投區", "信義": "信義區", "中正": "中正區", "大同": "大同區",
+            "中山": "中山區", "萬華": "萬華區", "文山": "文山區", "南港": "南港區",
+            "內湖": "內湖區", "士林": "士林區", "大安": "大安區",
+        }
+        if decision.district:
+            # 如果 district 已經正確，保持不變
+            pass
+        # 檢查查詢中是否有明確的行政區關鍵字，與 resolver 結果不同時以查詢中的為準
+        q = state.query or "" if state else ""
+        for district_kw, district_full in DISTRICT_ALIASES.items():
+            if district_kw in q and decision.district != district_full:
+                # 只有當查詢中明確提到該行政區，且 resolver 給出不同 district 時才覆寫
+                decision.district = district_full
+                break
+
+        # Persist resolved intent and city/district for multi-turn context restoration.
+        if state is not None:
+            if decision.primary_intent not in (
+                IntentType.UNKNOWN, IntentType.GENERAL,
+            ):
+                state.update_conversation_memory("last_intent", decision.primary_intent)
+            if decision.city:
+                state.update_conversation_memory("last_city", decision.city)
+            if decision.district:
+                state.update_conversation_memory("last_district", decision.district)
 
         return decision
 

@@ -42,9 +42,10 @@ export default function ChatPage() {
   });
   const language = useUIStore((state) => state.language as Language);
   const [notice, setNotice] = useState<{ kind: "fallback" | "empty"; message: string } | null>(null);
+  const renderedToolTypes = useRef<Set<string>>(new Set());
 
-  // 使用者詢問的景點數量（從查詢中解析，預設 5）
-  const [requestedAttractionCount, setRequestedAttractionCount] = useState(5);
+  // 使用者詢問的景點數量（從查詢中解析，預設 4）
+  const [requestedAttractionCount, setRequestedAttractionCount] = useState(4);
 
   // 執行流程圖狀態
   const [executionPath, setExecutionPath] = useState<string[]>([]);
@@ -323,9 +324,10 @@ export default function ChatPage() {
     setCurrentNode(null);
     setIntentResult(null);
     setSafetyResult(null);
+    renderedToolTypes.current.clear();
     const countMatch = query.match(/(\d+)\s*個/);
     const parsedCount = countMatch ? parseInt(countMatch[1], 10) : 5;
-    setRequestedAttractionCount(parsedCount > 0 ? parsedCount : 5);
+    setRequestedAttractionCount(parsedCount > 0 ? parsedCount : 4);
     await sendStream(query, conversationId, (msg) => {
       setMessages((prev) => {
         const existing = prev.find((m) => m.id === msg.id);
@@ -351,6 +353,11 @@ export default function ChatPage() {
 
   const renderToolResult = (tr: any) => {
     const rd = tr.result || {};
+    // 同類型工具結果只渲染一次，避免重複卡片（例如 search_attractions 被多次呼叫）
+    if (renderedToolTypes.current.has(tr.name)) {
+      return null;
+    }
+    renderedToolTypes.current.add(tr.name);
     if (tr.name === "search_attractions" && rd.results) {
       return (
         <div key={tr.name} className="mt-3 p-3 bg-[#F7F8F5] rounded-xl border border-[#DCE3DD]">
@@ -1090,7 +1097,7 @@ export default function ChatPage() {
                     <MapView
                       attractions={info
                         .attractions.filter((a) => a.latitude && a.longitude)
-                        .slice(0, 5)}
+                        .slice(0, requestedAttractionCount)}
                       height="200px"
                     />
                   </div>

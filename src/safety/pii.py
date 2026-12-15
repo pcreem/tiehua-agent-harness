@@ -88,7 +88,13 @@ class PIIDetector:
                         "position": match.span(),
                         "redacted": pii.redacted_value,
                     },
-                    suggested_action=SafetyAction.BLOCK if entity_type == PIIEntityType.PHONE_TW else SafetyAction.REDACT,
+                    # 輸出端的公開商家電話不是個人隱私，僅做遮罩不攔截；
+                    # 輸入端的電話才屬於使用者個人 PII，採用 BLOCK。
+                    suggested_action=(
+                        SafetyAction.REDACT
+                        if entity_type == PIIEntityType.PHONE_TW and location == "output"
+                        else SafetyAction.BLOCK
+                    ),
                     confidence=confidence,
                 )
                 result.add_violation(violation)

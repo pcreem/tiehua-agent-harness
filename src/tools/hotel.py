@@ -208,6 +208,16 @@ class HotelSearchTool(BaseTool):
         # Filter by city
         city_filtered = [h for h in hotels if self._matches_city(h, city)]
 
+        # Filter by district (landmark-based proximity, e.g. 左營高鐵站 -> 左營區/鼓山區/三民區)
+        if input.district:
+            district_filtered = []
+            for h in city_filtered:
+                h_district = h.get("Town") or h.get("District") or h.get("district") or ""
+                if h_district and input.district in h_district:
+                    district_filtered.append(h)
+            if district_filtered:
+                city_filtered = district_filtered
+
         # Filter by price range
         if input.min_price is not None or input.max_price is not None:
             price_filtered = []

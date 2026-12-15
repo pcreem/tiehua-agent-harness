@@ -121,6 +121,7 @@ class WeatherHandler(ToolHandler):
             return None
 
         city = decision.city
+        district = decision.district
         if not city:
             city = state.get_conversation_memory("last_city")
         if not city:
@@ -138,13 +139,33 @@ class WeatherHandler(ToolHandler):
             }, "rule_call_weather")
             return result
 
+        # 組合更精確的地點：城市 + 區（若有），讓 geocode 能解析到區級座標
+        city_param = f"{city}{district}" if district else city
+
         forecast_days = 3
         q = (state.query or "").lower()
         farther = ["下週", "下个", "next week", "一週後", "七天", "7天"]
+        # 超過 7 天的預報不在支援範圍內，直接回邊界提示而非靜默失敗
+        out_of_range = any(k in q for k in ["下個月", "下下週", "下下个週", "超過 7 天", "超過七天", "未來 10 天", "10 天以上", "半個月", "一個月後"])
+        if out_of_range:
+            result = ToolResult(
+                tool_name=self.tool_name(),
+                success=False,
+                error="目前僅支援未來 7 天內的天氣預報，無法查詢超過一週的天氣。請將日期改為未來一週內，或出發前再查詢最新預報。",
+                error_type="out_of_scope",
+                retryable=False,
+            )
+            state.add_tool_call(self.tool_name(), {"city": city_param, "forecast_days": None, "reason": "out_of_range"}, "rule_call_weather")
+            state.add_tool_result(self.tool_name(), {"city": city_param, "forecast_days": None, "reason": "out_of_range"}, {
+                "success": False,
+                "error_type": "out_of_scope",
+                "message": "目前僅支援未來 7 天內的天氣預報，無法查詢超過一週的天氣。",
+            }, "rule_call_weather")
+            return result
         if any(k in q for k in farther):
             forecast_days = 7
 
-        args = {"city": city, "language": state.language or "zh-TW", "forecast_days": forecast_days}
+        args = {"city": city_param, "language": state.language or "zh-TW", "forecast_days": forecast_days}
         return self._execute(args, state, policy, error_handler, execute_fn)
 
     def _execute(self, args: Dict[str, Any], state: AgentState,
@@ -354,24 +375,62 @@ class HotelHandler(ToolHandler):
             }, "rule_call_hotel")
             return result
 
+        # 地標到行政區映射：當使用者提到交通樞紐或地標時，
+        # 優先過濾該地標所在或鄰近的行政區，避免推薦遠離地標的住宿。
+        LANDMARK_DISTRICT_MAP = {
+            "左營高鐵站": ["左營區", "鼓山區", "三民區"],
+            "左營站": ["左營區", "鼓山區", "三民區"],
+            "高鐵左營站": ["左營區", "鼓山區", "三民區"],
+            "台北車站": ["中正區", "大同區", "松山區"],
+            "台中車站": ["西區", "北區", "東區"],
+        }
+        district = decision.district
+        q = (state.query or "")
+        for landmark, districts in LANDMARK_DISTRICT_MAP.items():
+            if landmark in q and not district:
+                district = districts[0]
+                break
+
         args = self._parse_args(state, city)
         args["city"] = city
         args["language"] = state.language or "zh-TW"
         args["limit"] = 10
+        if district:
+            args["district"] = district
         return self._execute(args, state, policy, error_handler, execute_fn)
 
     def _parse_args(self, state: AgentState, city: str) -> Dict[str, Any]:
         q = state.query or ""
-        query_clean = q.replace(",", "")
-        price_matches = re.findall(r"-?\d+", query_clean)
-        prices = [int(m) for m in price_matches if 0 <= int(m) <= 1000000]
-        min_price = None
-        max_price = None
-        if len(prices) >= 2:
-            min_price = min(prices[0], prices[1])
-            max_price = max(prices[0], prices[1])
-        elif len(prices) == 1:
-            max_price = prices[0]
+        args: Dict[str, Any] = {}
+
+        price_min = None
+        price_max = None
+
+        # 價格區間：X-Y元 / X元~Y元 / X元到Y元
+        range_match = re.search(r"(\d+)\s*[-~到]\s*(\d+)\s*元", q)
+        if range_match:
+            p1, p2 = int(range_match.group(1)), int(range_match.group(2))
+            price_min = min(p1, p2)
+            price_max = max(p1, p2)
+        else:
+            # X元以下 / 以內 / 不超過 / 最多 -> 上限
+            below_match = re.search(r"(\d+)\s*元\s*(以下|以內|不超過|最多)", q)
+            if below_match:
+                price_max = int(below_match.group(1))
+            # X元以上 / 起 / 起跳 / 最少 -> 下限
+            above_match = re.search(r"(\d+)\s*元\s*(以上|起|起跳|最少)", q)
+            if above_match:
+                price_min = int(above_match.group(1))
+            # 單純 X元 (無方向詞) -> 視為上限
+            if price_min is None and price_max is None:
+                single_match = re.search(r"(\d+)\s*元", q)
+                if single_match:
+                    price_max = int(single_match.group(1))
+
+        if price_min is not None and 0 <= price_min <= 1000000:
+            args["min_price"] = price_min
+        if price_max is not None and 0 <= price_max <= 1000000:
+            args["max_price"] = price_max
 
         min_star = None
         star_match = re.search(r"([1-5])\s*星", q)
@@ -384,11 +443,6 @@ class HotelHandler(ToolHandler):
                     min_star = val
                     break
 
-        args: Dict[str, Any] = {}
-        if min_price is not None:
-            args["min_price"] = min_price
-        if max_price is not None:
-            args["max_price"] = max_price
         if min_star is not None:
             args["min_star"] = min_star
         return args
