@@ -234,7 +234,7 @@ class AttractionHandler(ToolHandler):
         if not policy.can_call():
             return None
 
-        city, district = self._resolve_location(decision, state)
+        city, districts = self._resolve_location(decision, state)
         if not city:
             result = ToolResult(
                 tool_name=self.tool_name(),
@@ -251,37 +251,64 @@ class AttractionHandler(ToolHandler):
             return result
 
         attraction_classes = decision.attraction_classes
+        q = (state.query or "").lower()
         args: Dict[str, Any] = {
             "city": city,
             "language": state.language or "zh-TW",
         }
-        if district:
-            args["district"] = district
+        if districts:
+            args["districts"] = districts
+        elif decision.district:
+            args["district"] = decision.district
         # 優先使用多值類別代碼（AttractionClasses），避免單一 category 壓縮導致誤過濾
         if attraction_classes:
             args["attraction_classes"] = attraction_classes
+
+        # If the query expresses exclusion ("除了…之外/以外/非/不含"), treat the
+        # inferred category as an exclude filter instead of a positive filter, so
+        # we don't return only the excluded category (e.g. "北投除了溫泉之外").
+        exclusion_kws = ["除了", "以外", "非", "不含", "沒有", "不要", "排除"]
+        has_exclusion = any(k in q for k in exclusion_kws)
         if decision.category:
-            args["category"] = decision.category
+            if has_exclusion:
+                args.setdefault("exclude_category", [])
+                if decision.category not in args["exclude_category"]:
+                    args["exclude_category"].append(decision.category)
+            else:
+                args["category"] = decision.category
 
-        q = (state.query or "").lower()
+        # Support excluding categories (e.g. "除了溫泉以外的景點").
+        exclude_cats = decision.metadata.get("exclude_categories")
+        if exclude_cats:
+            args.setdefault("exclude_category", [])
+            for c in exclude_cats:
+                if c not in args["exclude_category"]:
+                    args["exclude_category"].append(c)
+
+        # Free-text query triggers FTS5 multi-stage retrieval (name/description/tags).
         if any(k in q for k in ["室內", "室内", "indoor"]):
-            args["indoor_outdoor"] = "indoor"
+            args["query"] = (args.get("query", "") + " 室內 博物館 美術館 館 室內場館").strip()
         elif any(k in q for k in ["戶外", "户外", "outdoor"]):
-            args["indoor_outdoor"] = "outdoor"
+            args["query"] = (args.get("query", "") + " 戶外 步道 公園 風景").strip()
 
-        if any(k in q for k in ["親子", "亲子", "家庭", "儿童", "兒童", "小孩", "兒子", "女兒", "女儿"]):
-            args["family_suitability"] = "high"
+        if any(k in q for k in ["親子", "亲子", "家庭", "儿童", "兒童", "小孩"]):
+            args["query"] = (args.get("query", "") + " 親子 兒童 家庭").strip()
 
-        args["limit"] = 10
+        args["limit"] = 8
         return self._execute(args, state, policy, error_handler, execute_fn)
 
     def _resolve_location(self, decision: RouteDecision, state: AgentState) -> tuple:
         city = decision.city
         district = decision.district
+        districts = None
+        if decision.metadata.get("districts"):
+            districts = list(decision.metadata["districts"])
         if not city:
             city = state.get_conversation_memory("last_city")
-        if not district:
-            district = state.get_conversation_memory("last_district")
+        if not district and not districts:
+            last_district = state.get_conversation_memory("last_district")
+            if last_district:
+                district = last_district
         if not city:
             try:
                 ctx = resolver.resolve(state.query or "")
@@ -292,9 +319,11 @@ class AttractionHandler(ToolHandler):
                 pass
         if not city:
             q = (state.query or "").lower()
-            if any(k in q for k in ["海景", "看海", "海邊", "海灘", "沙灘", "衝浪", "海"]):
-                city = "高雄"
-        return city, district
+            # NOTE: removed the "sea -> Kaohsiung" heuristic (Taitung-era leftover).
+            # The service scope is Taipei only; an unresolved city means we ask.
+        if districts:
+            return city, districts
+        return city, [district] if district else None
 
     def _execute(self, args: Dict[str, Any], state: AgentState,
                  policy: ToolPolicy, error_handler: ErrorHandler,
@@ -307,9 +336,11 @@ class AttractionHandler(ToolHandler):
 
             # Bug 1: 兩段式查詢降級 - 若精確查詢返回 0 筆，放寬條件重試
             if (res_dict.get("success") and res_dict.get("count", 0) == 0
-                    and (args.get("category") or args.get("attraction_classes"))):
+                    and (args.get("category") or args.get("attraction_classes")
+                         or args.get("exclude_category"))):
                 broad_args = {k: v for k, v in args.items()
-                              if k not in ("category", "attraction_classes")}
+                              if k not in ("category", "attraction_classes",
+                                           "indoor_outdoor", "family_suitability")}
                 with trace_tool_call("search_attractions", broad_args):
                     result2 = self._call_tool(broad_args, execute_fn)
                 res_dict2 = _normalize_result(result2)
@@ -890,12 +921,15 @@ class TransportHandler(ToolHandler):
 
 
 class ToolDispatcher:
-    """Orchestrates tool handlers with a unified call quota."""
+    """Orchestrates tool handlers with a unified call quota.
+
+    Only WeatherHandler and AttractionHandler are registered: the service
+    scope covers Taipei weather and Taipei attractions only.
+    """
 
     HANDLER_ORDER = [
         WeatherHandler,
         AttractionHandler,
-        KnowledgeHandler,
     ]
 
     def __init__(self, max_tool_calls: int = 2, execute_fn: Optional[ExecuteFn] = None):

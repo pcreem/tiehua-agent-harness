@@ -38,9 +38,13 @@ def register_default_tools() -> ToolRegistry:
     """Register built-in tools into the global registry.
 
     Idempotent: safe to call multiple times.
+
+    Only two tools are registered by design: get_weather and search_attractions.
+    Hotel/Restaurant/Transport/Knowledge tools are intentionally excluded because
+    the service scope only covers Taipei weather and Taipei attractions.
     """
     registry = get_tool_registry()
-    defaults = [WeatherTool(), AttractionsTool(), NearbyAttractionTool(), RandomAttractionTool(), AttractionComparisonTool(), TransportTool(), KnowledgeSearchTool(), HotelSearchTool(), RestaurantSearchTool()]
+    defaults = [WeatherTool(), AttractionsTool()]
     for tool in defaults:
         if tool.name not in registry._tools:
             registry.register(tool)
@@ -67,32 +71,4 @@ __all__ = [
     "AttractionSearchInput",
     "AttractionSearchOutput",
     "search_attractions",
-    "NearbyAttractionTool",
-    "NearbyAttractionInput",
-    "NearbyAttractionOutput",
-    "search_nearby_attractions",
-    "RandomAttractionTool",
-    "RandomAttractionInput",
-    "RandomAttractionOutput",
-    "get_random_attraction",
-    "AttractionComparisonTool",
-    "AttractionComparisonInput",
-    "AttractionComparisonOutput",
-    "compare_attractions",
-    "TransportTool",
-    "TransportInput",
-    "TransportOutput",
-    "get_transport_info",
-    "KnowledgeSearchTool",
-    "KnowledgeSearchInput",
-    "KnowledgeSearchOutput",
-    "search_knowledge",
-    "HotelSearchTool",
-    "HotelSearchInput",
-    "HotelSearchOutput",
-    "search_hotels",
-    "RestaurantSearchTool",
-    "RestaurantSearchInput",
-    "RestaurantSearchOutput",
-    "search_restaurants",
 ]

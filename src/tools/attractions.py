@@ -103,8 +103,6 @@ AttractionCategory = Literal[
     "觀光遊樂業類", "原住民文化類", "客家文化類", "交通場站類", "水域環境類",
     "藝文場館類", "生態場館類", "娛樂場館類", "其他",
 ]
-IndoorOutdoorValue = Literal["indoor", "outdoor"]
-FamilySuitabilityValue = Literal["high", "medium", "low", "unknown", "family_friendly"]
 
 _DISTRICT_LIKE = [
     "中正", "大安", "信義", "士林", "北投", "內湖", "南港", "文山", "萬華", "中山", "松山", "大同",
@@ -356,38 +354,31 @@ dataset_manager = AttractionDatasetManager()
 from src.data.retrieval import multi_stage_search, parse_query
 
 class AttractionSearchInput(BaseModel):
-    """Input schema for attraction search tool."""
-    city: str = Field(..., description="City name (e.g., Taitung, Taipei, 台東, 台北)")
-    district: Optional[str] = Field(None, description="District name (e.g., 中正區, 士林區)")
-    category: str = Field("", description="Category: 文化類, 生態類, 文化資產類, 宗教廟宇類, 藝術類, 商圈商店類, 國家公園類, 國家風景區類, 休閒農業類, 溫泉類, 自然風景類, 遊憩類, 體育健身類, 觀光工廠類, 都會公園類, 森林遊樂區類, 平地森林園區類, 國家自然公園類, 公園綠地類, 觀光遊樂業類, 原住民文化類, 客家文化類, 交通場站類, 水域環境類, 藝文場館類, 生態場館類, 娛樂場館類, 其他")
-    attraction_classes: Optional[List[int]] = Field(None, description="Attraction class codes (e.g., [12, 23, 24])")
+    """Input schema for attraction search tool.
+
+    Simplified to the fields the dataset actually supports:
+    - city / districts: location filter (hard constraint)
+    - category: exact primary category filter
+    - exclude_category: exclude one or more categories (e.g. exclude "溫泉類")
+    - query: free-text full-text search over name/description/tags/tags (FTS5)
+    - limit: max results
+    """
+    city: str = Field(default="臺北市", description="City name (e.g., 臺北市, 台北)")
+    district: Optional[str] = Field(None, description="Single district name (e.g., 北投區) — kept for backward compat")
+    districts: Optional[List[str]] = Field(None, description="Multiple district names (e.g., [大安區, 信義區])")
+    category: str = Field(default="", description="Primary category filter: 文化類, 文化資產類, 溫泉類, 遊憩類, 藝文場館類, etc.")
+    exclude_category: Optional[List[str]] = Field(None, description="Exclude attractions whose primary category is in this list")
+    query: Optional[str] = Field(None, description="Free-text full-text search over name/description/tags/categories")
+    attraction_classes: Optional[List[int]] = Field(None, description="Attraction class codes (kept for backward compat)")
     language: str = Field(default="zh-TW", description="Response language: zh-TW, en, ja")
-    limit: int = Field(default=20, description="Maximum number of results to return", ge=1, le=200)
-    indoor_outdoor: Optional[IndoorOutdoorValue] = Field(None, description="Filter by indoor/outdoor: indoor, outdoor")
-    family_suitability: Optional[str] = Field(None, description="Filter by family suitability: high, medium, low, unknown")
-    lat: Optional[float] = Field(None, description="Reference latitude for distance sorting")
-    lon: Optional[float] = Field(None, description="Reference longitude for distance sorting")
-    is_free: Optional[bool] = Field(None, description="Filter by free admission")
-    # New: free-text query triggers multi-stage retrieval (exact -> semantic -> relaxation -> FTS5).
-    query: Optional[str] = Field(None, description="Free-text natural-language query for multi-stage retrieval")
-    suitable_for: Optional[List[str]] = Field(None, description="Filter by suitable audience: 親子, 長輩, 情侶, 獨行")
-    activity_types: Optional[List[str]] = Field(None, description="Filter by activity types: 散步, 健行, 賞景, 野餐, 露營, 購物, 泡湯")
-    features: Optional[List[str]] = Field(None, description="Filter by features (free-text match)")
-    rainy_day_suitable: Optional[str] = Field(None, description="Filter by rainy-day suitability: suitable, partially, unsuitable")
+    limit: int = Field(default=8, description="Maximum number of results to return", ge=1, le=200)
 
-    @field_validator("lat")
+    @field_validator("city")
     @classmethod
-    def _validate_lat(cls, v: Optional[float]) -> Optional[float]:
-        if v is not None and not -90 <= v <= 90:
-            raise ValueError("latitude must be between -90 and 90")
-        return v
-
-    @field_validator("lon")
-    @classmethod
-    def _validate_lon(cls, v: Optional[float]) -> Optional[float]:
-        if v is not None and not -180 <= v <= 180:
-            raise ValueError("longitude must be between -180 and 180")
-        return v
+    def _validate_city(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("city must not be empty")
+        return v.strip()
 
 
 class AttractionResult(BaseModel):
@@ -499,6 +490,20 @@ class AttractionsTool(BaseTool):
     def _matches_category(self, attraction: Dict[str, Any], category: str) -> bool:
         return self._dm.matches_category(attraction, category)
 
+    def _district_matches(self, attraction: Dict[str, Any], districts: Optional[List[str]]) -> bool:
+        """Return True if attraction's district is in the allowed districts list."""
+        if not districts:
+            return True
+        ad = attraction.get("district") or ""
+        return any(d and ad == d for d in districts)
+
+    def _category_excluded(self, attraction: Dict[str, Any], exclude_category: Optional[List[str]]) -> bool:
+        """Return True if attraction's primary category is in the exclude list."""
+        if not exclude_category:
+            return False
+        cat = attraction.get("category") or ""
+        return any(c and cat == c for c in exclude_category)
+
     def execute(self, input: AttractionSearchInput) -> ToolResult:
         """Execute the attraction search tool."""
         city = input.city.strip()
@@ -544,7 +549,7 @@ class AttractionsTool(BaseTool):
             )
 
         search_city = self._normalize_city(city)
-        orig = city.strip().replace("台", "臺")
+        orig = city.replace("台", "臺")
         for dl in _DISTRICT_LIKE:
             if dl in orig and ("區" in orig or dl == orig):
                 search_city = "臺北市"
@@ -552,74 +557,52 @@ class AttractionsTool(BaseTool):
         if search_city not in SUPPORTED_CITIES:
             for standard in SUPPORTED_CITIES:
                 short = standard.replace("市", "").replace("縣", "")
-                if short in city or standard in city or short in city.replace("台", "臺"):
+                if short in city or standard in city or short in orig:
                     search_city = standard
                     break
 
-        # Filter by city
+        # Build the list of districts to constrain by (single district + districts list).
+        districts: Optional[List[str]] = None
+        if input.districts:
+            districts = [str(d) for d in input.districts]
+        elif input.district:
+            districts = [input.district]
+
+        # Filter by city (hard constraint).
         city_filtered = [a for a in attractions if self._matches_city(a, search_city)]
 
-        # Multi-stage retrieval path: triggered when a free-text query is provided.
-        # Stages: exact search -> semantic mapping -> controlled relaxation -> FTS5.
-        # Hard constraints (district) are never relaxed; results are deduped & ranked.
+        # Free-text query path: FTS5 multi-stage retrieval over name/description/tags/categories.
+        # Hard constraint (district) is never relaxed.
+        relaxed_query = False
         if input.query:
             category_filter = input.category if input.category else None
             ms_results = multi_stage_search(
                 city_filtered,
                 query=input.query,
-                district=input.district,
+                district=districts[0] if districts else None,
                 category=category_filter,
-                indoor_outdoor=input.indoor_outdoor,
                 limit=input.limit,
                 language=input.language,
             )
-
-            # Post-filters not covered by multi-stage parsing.
-            if input.suitable_for:
-                aud = set(input.suitable_for)
+            # Apply exclude_category as a post-filter (hard constraint).
+            if input.exclude_category:
                 ms_results = [
-                    a for a in ms_results
-                    if aud.intersection(set(a.get("suitable_for", []) or []))
+                    a for a in ms_results if not self._category_excluded(a, input.exclude_category)
                 ]
-            if input.activity_types:
-                acts = set(input.activity_types)
+            # If the query returned nothing but a district was specified, fall back to
+            # all attractions in that district (minus excluded categories) so the LLM
+            # can pick the most relevant ones from the description field.
+            if not ms_results and districts:
+                relaxed_query = True
                 ms_results = [
-                    a for a in ms_results
-                    if acts.intersection(set(a.get("activity_types", []) or []))
+                    a for a in city_filtered
+                    if self._district_matches(a, districts)
+                    and not self._category_excluded(a, input.exclude_category)
+                    and (not input.category or self._matches_category(a, input.category))
                 ]
-            if input.features:
-                feats = set(input.features)
-                ms_results = [
-                    a for a in ms_results
-                    if feats.intersection(set(a.get("features", []) or []))
-                ]
-            if input.rainy_day_suitable:
-                ms_results = [
-                    a for a in ms_results
-                    if (a.get("rainy_day_suitable") or "").lower() == input.rainy_day_suitable.lower()
-                ]
-            if input.is_free is not None:
-                ms_results = [
-                    a for a in ms_results if a.get("is_free") is input.is_free
-                ]
-
-            # Distance sort if reference lat/lon provided
-            if input.lat is not None and input.lon is not None and ms_results:
-                def _dist_ms(a: Dict[str, Any]) -> float:
-                    lat = a.get("latitude")
-                    lon = a.get("longitude")
-                    if lat is None or lon is None:
-                        return float("inf")
-                    return self._haversine_km(input.lat, input.lon, float(lat), float(lon))
-
-                ms_results.sort(key=_dist_ms)
-
+            searched_district = districts[0] if districts else None
             limited = ms_results[:input.limit]
-            searched_district = input.district
-
-            # Convert to output format
             results = [self._attraction_to_result(a) for a in limited]
-
             output = AttractionSearchOutput(
                 city=search_city,
                 category=category_filter,
@@ -633,82 +616,48 @@ class AttractionsTool(BaseTool):
                     "dataset_last_updated": dataset.get("last_updated"),
                     "provider_id": dataset.get("provider_id"),
                     "searched_district": searched_district,
+                    "districts": districts,
+                    "exclude_category": input.exclude_category,
                     "retrieval": "multi_stage",
+                    "relaxed_query": relaxed_query,
                 }
             )
             return ToolResult.ok(output)
 
-        # --- Legacy exact-filter path (no free-text query) ---
-        # District filter: explicit district required; no match -> empty result.
-        district = input.district
-        searched_district = None
-        if district:
-            district_filtered = [
-                a for a in city_filtered
-                if a.get("district") == district
-            ]
+        # --- Exact-filter path (no free-text query) ---
+        searched_district = districts[0] if districts else None
+        category_filtered = city_filtered
+
+        # District filter (hard constraint).
+        if districts:
+            district_filtered = [a for a in category_filtered if self._district_matches(a, districts)]
             if district_filtered:
-                city_filtered = district_filtered
-                searched_district = district
+                category_filtered = district_filtered
             else:
-                city_filtered = []
+                category_filtered = []
 
-        # Filter by category if specified
+        # Exclude category (hard constraint).
+        if input.exclude_category:
+            category_filtered = [
+                a for a in category_filtered if not self._category_excluded(a, input.exclude_category)
+            ]
+
+        # Filter by category if specified.
         if input.category:
-            category_filtered = [a for a in city_filtered if self._matches_category(a, input.category)]
-        else:
-            category_filtered = city_filtered
+            category_filtered = [a for a in category_filtered if self._matches_category(a, input.category)]
 
-        # Filter by attraction_classes if specified (any class code matches)
+        # Filter by attraction_classes if specified (any class code matches) — backward compat.
         attraction_classes = input.attraction_classes
         if attraction_classes:
-            classes_filtered = [
+            category_filtered = [
                 a for a in category_filtered
                 if any(c in (a.get("attraction_classes") or []) for c in attraction_classes)
             ]
-            category_filtered = classes_filtered
 
-        # Distance sort if reference lat/lon provided
-        if input.lat is not None and input.lon is not None and category_filtered:
-            def _dist(a: Dict[str, Any]) -> float:
-                lat = a.get("latitude")
-                lon = a.get("longitude")
-                if lat is None or lon is None:
-                    return float("inf")
-                return self._haversine_km(input.lat, input.lon, float(lat), float(lon))
-
-            category_filtered.sort(key=_dist)
-
-        # Filter by indoor_outdoor if specified
-        if input.indoor_outdoor:
-            io_filtered = [
-                a for a in category_filtered
-                if (a.get("indoor_outdoor") or "").lower() == input.indoor_outdoor.lower()
-            ]
-            category_filtered = io_filtered
-
-        # Filter by family_suitability if specified
-        if input.family_suitability:
-            fs_values = [v.strip().lower() for v in input.family_suitability.split(",")]
-            expanded_fs = set(fs_values)
-            if "high" in fs_values:
-                expanded_fs.update(["medium", "family_friendly"])
-            fs_filtered = [
-                a for a in category_filtered
-                if (a.get("family_suitability") or "").lower() in expanded_fs
-            ]
-            category_filtered = fs_filtered
-
-        # Filter by is_free if specified
-        if input.is_free is not None:
-            category_filtered = [
-                a for a in category_filtered if a.get("is_free") is input.is_free
-            ]
-
-        # Limit results
+        # Limit results.
         limited = category_filtered[:input.limit]
 
-        # Convert to output format
+        # Convert to output format.
         results = [self._attraction_to_result(a) for a in limited]
 
         output = AttractionSearchOutput(
@@ -724,6 +673,9 @@ class AttractionsTool(BaseTool):
                 "dataset_last_updated": dataset.get("last_updated"),
                 "provider_id": dataset.get("provider_id"),
                 "searched_district": searched_district,
+                "districts": districts,
+                "exclude_category": input.exclude_category,
+                "retrieval": "exact",
             }
         )
 
@@ -743,8 +695,6 @@ class AttractionsTool(BaseTool):
             address=a.get("address"),
             latitude=a.get("latitude"),
             longitude=a.get("longitude"),
-            family_suitability=a.get("family_suitability"),
-            indoor_outdoor=a.get("indoor_outdoor"),
             source=a.get("source"),
             source_url=a.get("source_url"),
             last_updated=a.get("last_updated"),
@@ -1075,22 +1025,18 @@ class AttractionComparisonTool(BaseTool):
 # ---------------------------------------------------------------------- #
 # Convenience functions
 # ---------------------------------------------------------------------- #
-def search_attractions(city: str, category: str = "", language: str = "zh-TW", limit: int = 20,
-                       district: Optional[str] = None,
-                       indoor_outdoor: Optional[str] = None, family_suitability: Optional[str] = None,
-                       lat: Optional[float] = None, lon: Optional[float] = None,
-                       is_free: Optional[bool] = None, attraction_classes: Optional[List[int]] = None,
-                       query: Optional[str] = None, suitable_for: Optional[List[str]] = None,
-                       activity_types: Optional[List[str]] = None, features: Optional[List[str]] = None,
-                       rainy_day_suitable: Optional[str] = None):
+def search_attractions(city: str = "臺北市", category: str = "", language: str = "zh-TW",
+                       limit: int = 8, district: Optional[str] = None,
+                       districts: Optional[List[str]] = None,
+                       exclude_category: Optional[List[str]] = None,
+                       attraction_classes: Optional[List[int]] = None,
+                       query: Optional[str] = None):
     """Convenience function for direct attraction search."""
     tool = AttractionsTool()
     return tool(AttractionSearchInput(
-        city=city, district=district, category=category, language=language, limit=limit,
-        indoor_outdoor=indoor_outdoor, family_suitability=family_suitability,
-        lat=lat, lon=lon, is_free=is_free, attraction_classes=attraction_classes,
-        query=query, suitable_for=suitable_for, activity_types=activity_types,
-        features=features, rainy_day_suitable=rainy_day_suitable,
+        city=city, district=district, districts=districts, category=category,
+        exclude_category=exclude_category, language=language, limit=limit,
+        attraction_classes=attraction_classes, query=query,
     ))
 
 

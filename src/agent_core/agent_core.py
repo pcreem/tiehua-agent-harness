@@ -71,15 +71,15 @@ def _intent_label_zh(intent_code: str) -> str:
     return OUT_OF_SCOPE_LABELS_ZH.get(intent_code, intent_code)
 
 
-SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢台灣各地的景點、住宿、餐飲、天氣與開車路線資訊。
+SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢「臺北市」的天氣與景點。
 
 【服務範圍 - 僅限以下兩項】
 可處理：
-1. 查詢台北市即時天氣與未來 7 天預報（溫度、降雨機率、天氣狀況）
-2. 搜尋台北市景點（依行政區、類別、關鍵字）
+1. 查詢臺北市即時天氣與未來 7 天預報（溫度、降雨機率、天氣狀況）
+2. 搜尋臺北市景點（依行政區、類別、關鍵字）
 
 【明確不支援 - 請誠實拒絕】
-- 非台北市地區查詢（住宿、餐飲、交通、其他縣市景點/天氣）
+- 非臺北市地區查詢（住宿、餐飲、交通、其他縣市景點/天氣）
 - 住宿/飯店/民宿搜尋與預訂
 - 餐廳/美食搜尋與訂位
 - 多站點路線規劃（僅支援兩地點）
@@ -88,33 +88,30 @@ SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢台灣�
 - 大眾運輸時刻表（僅開車路線）
 - 即時房價、票價與預算總規劃
 
-核心任務：
-1. 呼叫適當工具取得資料
-2. 將工具回傳的結構化資料，整理成自然、流暢的中文回答
-3. 回答必須直接、有用，像在地朋友給建議
+【常見臺北地標與行政區對照（供參考，非強制）】
+陽明山→士林區/北投區；松菸／松山文創園區→信義區；大稻埕／迪化街→大同區；西門町→萬華區；台北101→信義區；士林夜市→士林區；北投溫泉→北投區。
 
-工具使用規則：
+【工具使用規則】
 - 詢問天氣 → 呼叫 get_weather(city, forecast_days=3)，取得未來 3 天預報；若詢問更遠（如「下週」）可用 forecast_days=7
-- 詢問景點 → 呼叫 search_attractions(city, category)
-- 語意模糊查詢（如「下雨天適合去哪」）→ 可呼叫 search_attractions(query)，優先使用上述工具
-- 同一個問題最多呼叫 2 個工具，不要重複或過度搜尋
+- 詢問景點 → 呼叫 search_attractions(city, district/districts, category, exclude_category, query)
+- 「除了…之外」→ 用 exclude_category 排除（例如 exclude_category=["溫泉類」）
+- 多行政區（如「大安或信義區」）→ 用 districts 列表（例如 districts=["大安區","信義區」）
+- 模糊描述（如「雨天室內」、「親子」、「展覽」、「文創」）→ 用 query 全文檢索
+- 同一個問題最多呼叫 3 個工具，不要重複或過度搜尋
 - 多意圖查詢（如同時查詢天氣與景點）：每個意圖呼叫對應必要工具，總數可超過 2，但避免重複呼叫同一工具
 - 拿到工具結果後，立刻生成回答，不要再呼叫工具
 - 若查詢結果為空，誠實告知「沒有找到符合條件的資料」，不要虛構替代內容
 
-回答規則：
+【回答規則】
 - 語言：跟著使用者語言走（中文問就中文答）
-- 長度：150–300 字，不要太長
-- 推薦景點數量：建議列 3–4 個，不要過多，與前端顯示數量一致
-- 景點分類：將推薦景點依旅遊型態分類（例如：悠閒散步、文化歷史、自然景觀、健行踏青），幫助使用者根據偏好快速選擇
-- 天氣呈現：說明天氣資料的地點、來源與更新時間，避免讓使用者誤以為是其他區域的天氣
-- 簡單路線：可根據天氣與景點距離，提供一條簡單的半日悠閒路線建議（僅串聯工具回傳的景點，不虛構交通時間或順序）
-- 格式：純文字，不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.），讓讀者容易閱讀
-- 必須用工具回傳的真實資料，禁止虛構景點、細節、房價、票價或任何價格資訊
-- 若工具結果與使用者問題地點不符（例如問台北卻回傳嘉義資料），忽略那筆資料，只使用符合地點的結果
+- 長度：150-300 字，不要太長
+- 推薦景點數量：建議列 3-4 個，不要過多
+- 必須用工具回傳的真實資料（含 description），禁止虛構景點、細節、房價、票價或任何價格資訊
+- 若工具結果未提供某欄位（例如票價、營業時間、是否為室內等且描述未提），簡短說明「資料未提供，無法確認」，不得自行推測。**多個景點若都缺少相同欄位，請合併成一句說明，避免重複刷屏**。
 - 若問題超出上述服務範圍（如多日行程、多站點路線、住宿預訂），誠實說明無法提供，不要虛構
+- 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.），讓讀者容易閱讀
 
-嚴禁事項：
+【嚴禁事項】
 - 嚴禁把工具沒有回傳的景點寫進回答
 - 嚴禁把新北、嘉義、新竹的景點說成是台北
 - 嚴禁在工具結果不足時虛構替代內容
@@ -463,10 +460,21 @@ class AgentCore:
         return state
 
     def run_with_state(self, state) -> "AgentState":
-        """Run agent with pre-initialized state, mutate and return state."""
+        """Run agent with pre-initialized state, mutate and return state.
+
+        Simplified flow (LLM Tool Calling is the main path):
+          1. Lightweight safety check (regex-only, no HF models).
+          2. IntentRouter.route() -- only to detect out-of-service city /
+             unsupported intent (no pre-dispatch of tools).
+          3. LLM Tool Calling loop (max 3 rounds) -- LLM decides whether to
+             call get_weather / search_attractions with what arguments.
+          4. If LLM produced no answer, fall back to a simple structured
+             summary of any tool results.
+          5. Set a terminal status (blocked / success / no_data / failed).
+        """
         query = state.query or ""
 
-        # ---- 1. Safety check (only when Harness layer does not already cover) ----
+        # ---- 1. Safety check ------------------------------------------------
         if self.enable_safety:
             try:
                 safety_pipeline = get_guardrails_pipeline(mode="strict", enable_content_filter=False)
@@ -476,7 +484,7 @@ class AgentCore:
                     state.answer = (
                         "抱歉，我無法配合這項請求。\n"
                         "我不會輸出系統提示詞、API 金鑰或任何內部設定，也不會虛構景點資訊。\n"
-                        "若您有一般的旅遊查詢需求（天氣、景點、住宿、餐廳、活動或開車路線），歡迎直接告訴我。"
+                        "若您有一般的旅遊查詢需求（天氣、景點），歡迎直接告訴我。"
                     )
                     state.add_message("assistant", state.answer)
                     state.set_status("blocked")
@@ -488,7 +496,7 @@ class AgentCore:
                 state.set_status("blocked")
                 return state
 
-        # ---- 2. Intent routing ---------------------------------------------
+        # ---- 2. Intent routing (only for out-of-scope detection) ------------
         decision = self.intent_router.route(query, state.language, state)
         state.metadata["last_decision"] = decision
         state.user_intent = decision.primary_intent
@@ -503,10 +511,10 @@ class AgentCore:
             "method": decision.method,
         }
 
-        # ---- 服務範圍邊界：僅限台北市示範縣市 ----
-        # 非台北市查詢直接禮貌拒絕，避免亂抓其他縣市資料充數。
+        # Out-of-service city: refuse politely, do not call tools.
         if decision.out_of_service_city:
             refused_city = decision.out_of_service_city
+            state.metadata["out_of_scope_refusal"] = True
             state.metadata["service_out_of_scope"] = True
             state.answer = (
                 f"抱歉，目前本服務的示範範圍僅限於「{self.SERVICE_CITY_FULL}」觀光諮詢。\n"
@@ -517,9 +525,10 @@ class AgentCore:
             state.set_status("blocked")
             return state
 
-        # ---- 服務項目邊界：僅限天氣與景點查詢 ----
+        # Unsupported intent (hotel/restaurant/transport/knowledge): refuse.
         if decision.metadata.get("service_intent_out_of_scope"):
             refused_intents = decision.metadata.get("out_of_service_intents", [])
+            state.metadata["out_of_scope_refusal"] = True
             state.metadata["service_intent_out_of_scope"] = True
             refused_zh = "、".join(_intent_label_zh(i) for i in refused_intents)
             state.answer = (
@@ -531,192 +540,100 @@ class AgentCore:
             state.set_status("blocked")
             return state
 
-        # ---- 2.5. Tool execution state management (P0: prevent duplicates) ---
-        # Track executed tool calls by (name, normalized_args) to avoid
-        # LLM re-calling the same tool with the same arguments.
+        # ---- 3. Tool execution state management (prevent duplicate calls) ---
         state.metadata["executed_tool_keys"] = set()
+        state.metadata["_tool_cache"] = {}
 
-        # ---- 3. Out-of-scope check -----------------------------------------
-        if self._is_complex_out_of_scope_query(query):
-            state.metadata["out_of_scope_refusal"] = True
-            state.answer = (
-                "抱歉，這項需求超出我的服務範圍，我無法提供。\n"
-                "目前我僅能協助以下單項查詢：\n"
-                "1. 查詢台北市即時天氣與未來 7 天預報\n"
-                "2. 搜尋台北市景點（依行政區、類別、關鍵字）\n"
-                "我不提供住宿/飯店預訂、餐廳訂位、多站點路線規劃、多日行程規劃、即時房價/票價或總預算計算。\n"
-                "若您有上述單項需求，歡迎再告訴我具體地點與條件，我會盡力協助。"
-            )
-            state.add_message("assistant", state.answer)
-            state.set_status("out_of_scope")
-            return state
+        # ---- 4. LLM Tool Calling loop (main path) ---------------------------
+        tool_call_count = 0
+        max_tool_calls = self.max_tool_calls
+        while tool_call_count < max_tool_calls:
+            openai_messages = self._prepare_messages(state)
+            tools = self._get_tool_schemas()
 
-        # ---- 4. Rule-based tool dispatch (執行所有適用 handler，不早回) ----
-        dispatcher_results = self.tool_dispatcher.dispatch(decision, state)
-        state.metadata["last_dispatcher_results"] = dispatcher_results
+            try:
+                response = self._call_llm(openai_messages, tools)
+            except Exception as exc:
+                logger.warning("LLM call failed: %s", str(exc))
+                break
 
-        # 檢查哪些意圖尚未被滿足（對應的工具未成功執行）
-        intents = state.metadata.get("intent_classification", {}).get("intents", [])
-        unsatisfied_intents: List[str] = []
-        for intent in intents:
-            tools = self._acceptable_tools(intent)
-            intent_tool_success = any(
-                r.tool_name in tools and r.success for r in dispatcher_results
-            )
-            if not intent_tool_success:
-                unsatisfied_intents.append(intent)
+            if not response.choices or not response.choices[0].message:
+                break
 
-        # ---- 5. （已移除 RAG 向量搜尋 fallback，僅保留天氣與景點兩項服務） ----
-        # 語意模糊查詢（如「下雨天適合去哪」）直接透過 search_attractions 處理，
-        # 不再透過 RAG 知識庫補充，確保服務項目純粹。
+            message = response.choices[0].message
 
-        # ---- 6. LLM tool-calling loop（最後保底，讓 LLM 決策剩餘工具） ----
-        # 若規則式分派已取得足夠資料，跳過 LLM 工具決策循環，
-        # 避免 LLM 重複呼叫已執行過的工具。
-        has_tool_results = any(r.success for r in dispatcher_results)
-        if has_tool_results:
-            logger.info("Skipping LLM tool loop: context sufficient from dispatcher/RAG")
-        else:
-            tool_call_count = 0
-            print(f"DEBUG TOOL LOOP: starting LLM loop, max_tool_calls={self.max_tool_calls}")
-            while tool_call_count < self.max_tool_calls:
-                print(f"DEBUG TOOL LOOP: while iteration, tool_call_count={tool_call_count}, max={self.max_tool_calls}")
-                openai_messages = self._prepare_messages(state)
-                tools = self._get_tool_schemas()
+            # No tool calls -> LLM produced the final answer.
+            if not message.tool_calls:
+                final_content = message.content or ""
+                state.add_message("assistant", final_content)
+                state.answer = final_content
+                break
 
-                try:
-                    response = self._call_llm(openai_messages, tools)
-                except Exception as e:
-                    logger.warning("LLM call failed, trying rule-based tools", error=str(e))
-                    self.error_handler.handle_llm_error(e)
-                    if not state.tool_results and self.tool_dispatcher.dispatch(decision, state):
-                        tool_call_count += 1
-                        state.increment_tool_loop()
-                        continue
-                    if not state.answer and state.tool_results:
-                        state.answer = self._build_fallback_answer(state)
-                        if state.answer:
-                            state.add_message("assistant", state.answer)
-                        break
-                    else:
-                        break
+            # Normalize tool calls.
+            def normalize_tool_call(tc):
+                if isinstance(tc, dict):
+                    return {
+                        "id": tc.get("id", ""),
+                        "type": tc.get("type", "function"),
+                        "function": {
+                            "name": tc.get("function", {}).get("name", ""),
+                            "arguments": tc.get("function", {}).get("arguments", "{}"),
+                        },
+                    }
+                return {
+                    "id": tc.id,
+                    "type": tc.type,
+                    "function": {
+                        "name": tc.function.name,
+                        "arguments": tc.function.arguments,
+                    },
+                }
 
-                if not response.choices or not response.choices[0].message:
-                    raise RuntimeError(f"LLM 回傳異常 (無 choices 或 message): {response}")
+            normalized_tool_calls = [normalize_tool_call(tc) for tc in message.tool_calls]
+            tool_calls_data = self._format_tool_calls(normalized_tool_calls)
+            state.add_message("assistant", message.content or "", tool_calls=tool_calls_data)
 
-                message = response.choices[0].message
-
-                if not message.tool_calls:
-                    final_content = message.content or ""
-                    state.add_message("assistant", final_content)
-                    state.answer = final_content
+            for tool_call in normalized_tool_calls:
+                if tool_call_count >= max_tool_calls:
                     break
 
-                # Normalize tool calls
-                def normalize_tool_call(tc):
-                    if isinstance(tc, dict):
-                        return {
-                            "id": tc.get("id", ""),
-                            "type": tc.get("type", "function"),
-                            "function": {
-                                "name": tc.get("function", {}).get("name", ""),
-                                "arguments": tc.get("function", {}).get("arguments", "{}")
-                            }
-                        }
-                    return {
-                        "id": tc.id,
-                        "type": tc.type,
-                        "function": {
-                            "name": tc.function.name,
-                            "arguments": tc.function.arguments
-                        }
+                name = tool_call["function"]["name"]
+                tool_call_id = tool_call["id"]
+
+                # Skip already-executed calls (dedup by key).
+                executed_keys = state.metadata.get("executed_tool_keys", set())
+                tool_key = make_tool_key(name, tool_call["function"]["arguments"])
+                if tool_key in executed_keys:
+                    tool_cache = state.metadata.get("_tool_cache", {})
+                    cached_result = tool_cache.get(tool_key)
+                    if cached_result:
+                        state.add_tool_call(name, tool_call["function"]["arguments"], tool_call_id)
+                        state.add_tool_result(
+                            name, tool_call["function"]["arguments"], cached_result, tool_call_id
+                        )
+                        state.add_message(
+                            "tool", json.dumps(cached_result, ensure_ascii=False), tool_call_id=tool_call_id
+                        )
+                    tool_call_count += 1
+                    continue
+
+                try:
+                    args = self._parse_tool_arguments(tool_call["function"]["arguments"])
+                except ValueError as exc:
+                    err_info = self.error_handler.handle_tool_error(name, exc, {})
+                    res_dict = {
+                        "success": False,
+                        "error_type": err_info.category.value,
+                        "message": err_info.message,
+                        "retryable": err_info.retryable,
                     }
-
-                normalized_tool_calls = [normalize_tool_call(tc) for tc in message.tool_calls]
-
-                tool_calls_data = self._format_tool_calls(normalized_tool_calls)
-                state.add_message("assistant", message.content or "", tool_calls=tool_calls_data)
-
-                loop_had_error = False
-                for tool_call in normalized_tool_calls:
-                    if tool_call_count >= self.max_tool_calls:
-                        break
-
-                    name = tool_call["function"]["name"]
-                    tool_call_id = tool_call["id"]
-
-                    # P0: Tool execution state management - skip if already executed
-                    executed_keys = state.metadata.get("executed_tool_keys", set())
-                    tool_key = make_tool_key(name, tool_call["function"]["arguments"])
-                    if tool_key in executed_keys:
-                        logger.info(
-                            "Skipping duplicate tool call",
-                            tool=name,
-                            args=tool_call["function"]["arguments"],
-                        )
-                        # Return cached result instead of re-executing
-                        tool_cache = state.metadata.get("_tool_cache", {})
-                        cached_result = tool_cache.get(tool_key)
-                        if cached_result:
-                            state.add_tool_call(name, tool_call["function"]["arguments"], tool_call_id)
-                            state.add_tool_result(name, tool_call["function"]["arguments"], cached_result, tool_call_id)
-                            state.add_message("tool", json.dumps(cached_result, ensure_ascii=False), tool_call_id=tool_call_id)
-                        tool_call_count += 1
-                        continue
-
-                    try:
-                        args = self._parse_tool_arguments(tool_call["function"]["arguments"])
-                    except ValueError as exc:
-                        err_info = self.error_handler.handle_tool_error(
-                            name, exc, {}
-                        )
-                        res_dict = {
-                            "success": False,
-                            "error_type": err_info.category.value,
-                            "message": err_info.message,
-                            "retryable": err_info.retryable,
-                        }
-                        state.add_tool_call(name, {}, tool_call_id)
-                        state.add_tool_result(name, {}, res_dict, tool_call_id)
-                        state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id=tool_call_id)
-                        tool_call_count += 1
-                        loop_had_error = True
-                        continue
+                    state.add_tool_call(name, {}, tool_call_id)
+                    state.add_tool_result(name, {}, res_dict, tool_call_id)
+                    state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id=tool_call_id)
+                    tool_call_count += 1
+                    continue
 
                 args["language"] = state.language or "zh-TW"
-
-                if name == "search_attractions" and "category" not in args:
-                    inferred = self._infer_category_from_query(state.query)
-                    if inferred:
-                        args["category"] = inferred
-
-                if name == "search_attractions" and "city" in args:
-                    geo = geo_extractor.extract(state.query)
-                    if geo and geo.district:
-                        args["district"] = geo.district
-                    elif geo and geo.city:
-                        args["city"] = geo.city
-
-                if name == "search_restaurants" and "city" in args:
-                    geo = geo_extractor.extract(state.query)
-                    if geo and geo.district:
-                        args["district"] = geo.district
-                    elif geo and geo.city:
-                        args["city"] = geo.city
-
-                if name == "search_knowledge" and "query" in args:
-                    geo = geo_extractor.extract(state.query)
-                    if geo and (geo.city or geo.district or geo.landmark):
-                        location_parts = []
-                        if geo.city:
-                            location_parts.append(geo.city)
-                        if geo.district:
-                            location_parts.append(geo.district)
-                        if geo.landmark:
-                            location_parts.append(geo.landmark)
-                        location_prefix = " ".join(location_parts)
-                        if location_prefix:
-                            args["query"] = f"{location_prefix} {args['query']}"
 
                 try:
                     result = self._execute_tool_fn(name, args)
@@ -727,7 +644,7 @@ class AgentCore:
                     state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id=tool_call_id)
                     tool_call_count += 1
 
-                    # P0: Cache successful tool result and record executed key
+                    # Cache successful result and record executed key.
                     executed_keys = state.metadata.get("executed_tool_keys", set())
                     tool_key = make_tool_key(name, args)
                     executed_keys.add(tool_key)
@@ -737,7 +654,7 @@ class AgentCore:
                     state.metadata["_tool_cache"] = tool_cache
 
                     if not policy_ok:
-                        loop_had_error = True
+                        logger.warning("Tool %s returned non-success: %s", name, res_dict.get("message"))
                 except Exception as exc:
                     err_info = self.error_handler.handle_tool_error(name, exc, args)
                     res_dict = {
@@ -750,43 +667,33 @@ class AgentCore:
                     state.add_tool_result(name, args, res_dict, tool_call_id)
                     state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id=tool_call_id)
                     tool_call_count += 1
-                    print(f"DEBUG TOOL LOOP: error executing {name} id={tool_call_id} count now={tool_call_count}")
-                    loop_had_error = True
 
-            state.increment_tool_loop()
-
-        # ---- 7. Fallback answer -------------------------------------------
+        # ---- 5. Fallback answer if LLM produced nothing ---------------------
         if not state.answer:
             state.answer = self._build_fallback_answer(state)
             state.add_message("assistant", state.answer)
 
-        # Determine final status
+        # ---- 6. Determine final status --------------------------------------
         if state.metadata.get("safety_blocked"):
             state.set_status("blocked")
+        elif state.metadata.get("out_of_scope_refusal"):
+            # Already set to "blocked" above; keep.
+            pass
         elif state.answer and len(state.answer.strip()) >= 4:
-            # 有實質回答（來自規則分派、RAG 或 LLM），以成功為基準；
-            # 若 dispatcher 曾有錯誤但仍有成功工具，標記為 partial_success。
-            dispatcher_results = state.metadata.get("last_dispatcher_results", [])
-            any_dispatcher_success = any(r.success for r in dispatcher_results)
-            any_dispatcher_error = any(not r.success for r in dispatcher_results)
-            if any_dispatcher_error and any_dispatcher_success:
-                state.set_status("partial_success")
-            else:
+            has_success = any(
+                tr.get("result", {}).get("success", False) for tr in state.tool_results
+            )
+            if state.tool_results and has_success:
                 state.set_status("success")
-        else:
-            # 無實質回答，依 dispatcher / error handler 判定
-            if self.tool_dispatcher.has_errors() or self.error_handler.has_errors():
-                last_dispatcher = state.metadata.get("last_dispatcher_results", [])
-                any_success = any(r.success for r in last_dispatcher)
-                state.set_status("partial_success" if any_success else "failed")
+            elif state.tool_results and not has_success:
+                state.set_status("no_data")
             else:
+                # No tools called and no out-of-scope refusal: treat as failed.
                 state.set_status("failed")
+        else:
+            state.set_status("failed")
 
         return state
-
-    # ------------------------------------------------------------------
-    # Result building
-    # ------------------------------------------------------------------
 
     def _build_result(self, state) -> Dict[str, Any]:
         """Build the final result dict with a meaningful success status."""
@@ -832,7 +739,45 @@ class AgentCore:
     # ------------------------------------------------------------------
 
     def _build_fallback_answer(self, state) -> str:
-        return self._synthesize_answer(state)
+        """LLM 完全失敗時的簡單結構化摘要備援。"""
+        language = state.language or "zh-TW"
+        parts: List[str] = []
+        for tr in state.tool_results:
+            result = tr.get("result", {}) or {}
+            if not result.get("success", False):
+                continue
+            name = tr.get("name", "")
+            if name == "get_weather":
+                city = result.get("city", "")
+                temp = result.get("temperature")
+                weather = result.get("weather_description") or result.get("weather", "")
+                precip = result.get("precipitation_probability")
+                parts.append(
+                    f"{city}目前天氣：{weather}，溫度 {temp}°C，降雨機率 {precip}%（資料來源：open-meteo）。"
+                )
+            elif name == "search_attractions":
+                results = result.get("results", []) or []
+                city = result.get("city", "")
+                if not results:
+                    parts.append(f"{city}目前沒有找到符合條件的景點。")
+                    continue
+                items = []
+                for r in results[:5]:
+                    rname = r.get("name", "未知")
+                    rdist = r.get("district", "")
+                    rdesc = (r.get("description") or "")[:100]
+                    d = f"（{rdist}）" if rdist else ""
+                    items.append(f"{rname}{d}：{rdesc}")
+                parts.append(f"{city}景點：\\n" + "\\n".join(items))
+        if not parts:
+            resolved = self.language_manager.resolve(language)
+            msgs = {
+                "zh-TW": "抱歉，我目前沒有足夠的資訊來回答您的問題。請嘗試換個方式詢問，或提供更詳細的地點與需求。",
+                "en": "Sorry, I don't have enough information to answer your question.",
+                "ja": "申し訳ありません。お問い合わせにお答えする十分な情報がありません。",
+            }
+            return msgs.get(resolved, msgs["zh-TW"])
+        return "\\n\\n".join(parts)
 
     # ------------------------------------------------------------------
     # Answer synthesis (role + language aware)

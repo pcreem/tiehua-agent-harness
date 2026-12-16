@@ -535,7 +535,10 @@ def _create_retry_decision_node(retry_policy: RetryPolicy):
             has_successful_data = any(
                 e.get("result") is not None
                 and e["result"].get("success", False)
-                and e["result"].get("data", {}).get("results")
+                and (
+                    e["result"].get("results")
+                    or e["result"].get("data", {}).get("results")
+                )
                 for e in agent_state.tool_results
             )
             if not has_successful_data:

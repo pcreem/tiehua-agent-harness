@@ -11,17 +11,17 @@
 目前支援台北市兩項旅遊功能：
 
 - **Weather**：即時天氣與未來 7 天預報（Open-Meteo）。
-- **Attractions**：依行政區、分類與語意條件搜尋景點（交通部觀光署開放資料，377 筆）。
+- **Attractions**：依行政區、分類與語意條件搜尋景點（交通部觀光署開放資料，377 筆）。支援多行政區、類別排除（例如「除了溫泉之外」）、關鍵字全文檢索（FTS5），並完整回傳景點描述。
 
 核心工程能力：
 
 - **Agent Orchestration**：LangGraph 管理 Agent 執行流程。
-- **Safety Guardrails**：輸入／輸出安全檢查與 Prompt Injection 防護。
-- **Multi-stage Retrieval**：SQLite、語意對應與 FTS5 搜尋景點。
-- **Evidence Builder**：建立欄位級證據，避免 LLM 編造資料。
+- **Safety Guardrails**：輸入／輸出安全檢查與 Prompt Injection 防護（純本地 Regex，無外部模型依賴）。
+- **Multi-stage Retrieval**：SQLite FTS5 全文檢索景點（名稱／介紹／標籤／分類）。
 - **Deterministic Evaluation**：以明確規則驗證執行結果（PASS / UNKNOWN / FAIL）。
 - **Structured Error Recovery**：支援有限次重試、Fallback 與人工介入。
 - **State Integrity**：確保終端狀態與重試流程正確。
+- **Out-of-scope Refusal**：非台北市、住宿、餐飲、多站點路線、多日行程等超出服務範圍的查詢會誠實拒答，並記為 `blocked`（正確行為，非失敗）。
 
 ## 2. Architecture
 
@@ -29,23 +29,21 @@
 
 **Harness Layer** —— 語言與意圖辨識、輸入／輸出安全檢查、Agent 執行控制、結果評估與錯誤分類、Retry / Fallback / Human Review。
 
-**Agent Core Layer** —— 意圖路由與工具分派、多階段資料庫檢索、Evidence Builder、答案生成與執行狀態判定。
+**Agent Core Layer** —— LLM Tool Calling 主導（決策呼叫 get_weather / search_attractions 與參數），意圖路由僅用於偵測服務範圍邊界，不再規則式預先派工。
 
 ```text
 User Query
     ↓
 Harness
     ├── Safety Check
-    ├── Agent Execution
+    ├── Agent Execution   ← LLM Tool Calling 決定呼叫工具與參數
     ├── Evaluation
     └── Retry / Fallback
              ↓
-         Agent Core
-             ├── Tool Dispatch
-             ├── Database Retrieval
-             ├── Evidence Builder
-             └── Answer Synthesis
+        (get_weather / search_attractions 直呼，資料直給 LLM 生成回答)
 ```
+
+詳細架構見 [docs/architecture.md](docs/architecture.md)，執行流程見 [docs/execution-flow.md](docs/execution-flow.md)。
 
 詳細架構見 [docs/architecture.md](docs/architecture.md)，執行流程見 [docs/execution-flow.md](docs/execution-flow.md)。
 
@@ -58,7 +56,7 @@ Harness
 | LLM | Kilo API |
 | Database | SQLite |
 | Weather | Open-Meteo |
-| Safety | ChromaDB, sentence-transformers |
+| Safety | 本地 Regex / PII（無外部模型依賴） |
 | Deployment | Docker |
 | Observability | OpenTelemetry |
 
@@ -86,10 +84,11 @@ python -m pytest tests/test_real_api_integration.py -v
 
 ## 5. Data Sources & Limitations
 
-- 景點資料：交通部觀光署開放資料，共 **377 筆**，涵蓋台北市 12 個行政區。
+- 景點資料：交通部觀光署開放資料，共 **377 筆**，涵蓋台北市 12 個行政區。每筆皆有完整 `description`（景點介紹），由工具直接回傳給 LLM 生成回答。
 - 天氣資料：Open-Meteo。
 - 服務範圍僅限 **台北市**。
 - 不支援飯店預訂、餐廳訂位、路線規劃及多日行程。
+- 執行狀態包含 `passed`（正常回答）、`blocked`（誠實拒答超出範圍查詢，非失敗）、`no_data`（查無資料且誠實告知）、`failed`（真正失敗）。
 
 觀光資料來源：https://data.gov.tw/dataset/7777
 

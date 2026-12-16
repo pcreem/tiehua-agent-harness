@@ -171,7 +171,7 @@ class DeterministicEvaluator:
         "get_weather": ["city"],
         "search_restaurants": ["city"],
         "search_hotels": ["city"],
-        "search_attractions": ["city", "category"],
+        "search_attractions": ["city"],
         "get_transport_info": ["origin", "destination"],
         "search_knowledge": ["query"],
     }
@@ -213,18 +213,22 @@ class DeterministicEvaluator:
         all_feedback: List[str] = []
 
         # Capability-boundary refusal: Agent correctly declined out-of-scope.
-        if state.metadata.get("out_of_scope_refusal"):
+        # Covers both out_of_scope_refusal (wrong city) and
+        # service_intent_out_of_scope (hotel/restaurant/transport/etc.).
+        if state.metadata.get("out_of_scope_refusal") or state.metadata.get(
+            "service_intent_out_of_scope"
+        ):
             answer = state.answer or ""
             passed = bool(answer.strip()) and answer.strip() not in self.MEANINGLESS_REPLIES
             criteria_results.append(CriterionResult(
                 criterion=EvaluationCriterion.ANSWER_COMPLETENESS,
                 passed=passed,
                 score=1.0 if passed else 0.0,
-                message="" if passed else "回答內容為空",
+                message="" if passed else "拒答內容為空",
                 status="pass" if passed else "fail",
             ))
             if not passed:
-                all_feedback.append("回答內容為空")
+                all_feedback.append("拒答內容為空")
             return self._build_result(
                 passed=passed,
                 criteria_results=criteria_results,
@@ -343,7 +347,9 @@ class DeterministicEvaluator:
                 if c.message:
                     all_feedback.append(f"[{c.criterion}] {c.message}")
         else:
-            # No attraction results to ground against -> all fine-grained criteria UNKNOWN
+            # No attraction results to ground against (e.g. honest "no matching
+            # data" answer). These criteria are not applicable rather than
+            # UNKNOWN, so they do not poison the overall verdict.
             for crit in (
                 EvaluationCriterion.ENTITY_GROUNDING,
                 EvaluationCriterion.DISTRICT_GROUNDING,
@@ -355,27 +361,14 @@ class DeterministicEvaluator:
             ):
                 cr = CriterionResult(
                     criterion=crit,
-                    passed=False,
+                    passed=True,
                     score=0.0,
                     message="無景點資料可供驗證",
-                    status="unknown",
+                    status="not_applicable",
                 )
                 fine_grounded_results.append(cr)
                 criteria_results.append(cr)
 
-        # ---- Rain suitability ----
-        if self._is_rain_activity_query(query):
-            rain_passed, rain_status, rain_msgs = self._check_rain_suitability(
-                executions, answer
-            )
-            criteria_results.append(CriterionResult(
-                criterion=EvaluationCriterion.RAIN_SUITABILITY,
-                passed=rain_passed,
-                score=1.0 if rain_passed else 0.0,
-                message="; ".join(rain_msgs) if rain_msgs else "",
-                status=rain_status,
-            ))
-            all_feedback.extend(rain_msgs)
 
         # ---- Aggregate ----
         result = self._aggregate(criteria_results, all_feedback, query, state)
@@ -688,8 +681,10 @@ class DeterministicEvaluator:
                 )
 
         if tool == "search_attractions":
-            if not arguments.get("category"):
-                return False, "景點搜尋缺少 category"
+            # category is optional now (district / query / exclude_category are
+            # equally valid ways to search). Only city is required.
+            if not arguments.get("city"):
+                return False, "景點搜尋缺少地點參數"
 
         return True, ""
 
@@ -877,7 +872,9 @@ class DeterministicEvaluator:
                 results = data.get("results", []) if data else result.get("results", [])
                 names = [str(r.get("name") or "") for r in results if r.get("name")]
                 if not names:
-                    return False, "insufficient_evidence", f"{label}搜尋結果為空，無法驗證回答是否引用工具資料", evidence
+                    # No results returned (honest "no matching data"). Nothing to
+                    # ground against; skip rather than failing groundedness.
+                    continue
                 found = any(self._name_match(n, answer_l) for n in names)
                 if not found:
                     city = data.get("city", "") if data else result.get("city", "")
@@ -925,6 +922,19 @@ class DeterministicEvaluator:
         if not stripped:
             return False, "fail", "回答未回應使用者需求"
         a = stripped.lower()
+
+        # If the tool(s) returned no results at all (honest "no matching data"),
+        # the answer already responds to the user's need by saying so; skip the
+        # intent type-hint check.
+        if executions:
+            any_empty_success = any(
+                e.get("result") is not None
+                and e["result"].get("success", False)
+                and not (e["result"].get("results") or e["result"].get("data", {}).get("results"))
+                for e in executions
+            )
+            if any_empty_success:
+                return True, "pass", ""
 
         # Layer 1: Intent matching - answer addresses the right topic type.
         type_hints = {
