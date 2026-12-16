@@ -4,7 +4,15 @@
 
 LLM 負責推理，Tools 負責動作，Evaluator 負責驗證，Harness 負責控制與恢復。
 
-本專案以 LangGraph 建立雙層 Agent 架構，透過 Deterministic Evaluation、Structured Error Recovery、Safety Guardrails 與 State Integrity，讓 Agent 的執行過程可控制、結果可驗證、失敗可恢復。台北市旅遊資訊（天氣、景點）是應用場景，真正要展示的是 Agent Engineering 能力。
+本專案以 LangGraph 建立雙層 Agent 架構，透過 Deterministic Evaluation、Structured Error Recovery、Safety Guardrails、State Integrity 與 **Multi-stage Database Retrieval / Evidence Builder**，讓 Agent 的執行過程可控制、結果可驗證、失敗可恢復。台北市旅遊資訊（天氣、景點）是應用場景，真正要展示的是 Agent Engineering 能力。
+
+核心原則：
+
+- **Harness 負責控制**。
+- **Agent Core 負責執行**。
+- **SQLite 負責提供事實資料**。
+- **Evaluator 負責驗證**。
+- **LLM 不得自行補足資料庫不存在的事實**。
 
 ---
 
@@ -37,7 +45,7 @@ LLM 負責推理，Tools 負責動作，Evaluator 負責驗證，Harness 負責�
 
 ## 3. Core Architecture / 核心架構
 
-系統採用 **兩層架構**，Harness 與 Agent Core 職責分離。
+系統採用 **兩層架構**，Harness 與 Agent Core 職責分離。Agent Core 內部引入 **多階段資料庫檢索（Multi-stage Database Retrieval）** 與 **Evidence Builder**，確保 LLM 僅基於資料庫證據產生回答。
 
 ```mermaid
 graph TD
@@ -77,26 +85,38 @@ graph TD
     subgraph Agent Core Layer [Agent Core 層 - 工具執行與答案合成]
     IR[intent_routing<br/>意圖路由]
     TD[rule-based_tool_dispatch<br/>規則式工具分派]
-    LLM[llm_tool_calling_loop<br/>LLM 工具呼叫迴圈]
-    SYN[answer_synthesis<br/>答案合成]
-    FSD[final_state_determination<br/>最終狀態判定]
+    MSR[multi_stage_retrieval<br/>多階段資料庫檢索<br/>SQL → 語意對應 → 受控放寬 → FTS5]
+    EB[evidence_builder<br/>證據建構器<br/>欄位級 confirmed / unknown]
+    SYN[answer_synthesis<br/>答案合成<br/>僅基於確認證據]
+    FSD[final_state_determination<br/>最終狀態判定<br/>SUCCESS/PARTIAL_SUCCESS/NO_DATA/TOOL_ERROR/BLOCKED]
     end
 
     AE -.-> IR
     IR --> TD
-    TD --> LLM
-    LLM --> SYN
+    TD --> MSR
+    MSR --> EB
+    EB --> SYN
     SYN --> FSD
 ```
+
+**執行狀態分類（執行層級）：**
+
+| 狀態 | 意義 | 是否重試 |
+|------|------|---------|
+| SUCCESS | 找到符合條件的景點，且回答有資料支持 | — |
+| PARTIAL_SUCCESS | 找到相關景點，但部分條件無法確認 | — |
+| NO_DATA | 已完成合理搜尋，仍無符合條件的資料 | ❌ 不重試（終端） |
+| TOOL_ERROR | 資料庫連線失敗、SQL 錯誤、Timeout | ✅ 有限次重試（依 max_retries） |
+| BLOCKED | 輸入/輸出觸發安全規則 | ❌ 終端，不重試 |
 
 **責任分層：**
 
 | 層級 | 負責模組 | 主要職責 |
 |------|---------|---------|
 | Harness 層 | `src/harness/graph.py` | 語言偵測 → 意圖分類 → 輸入安全檢查 → 代理人執行 → 輸出安全檢查 → 評估 → 錯誤分類 → 回饋建構 → 重試/回退決定 → 人工審核 → 回退 → 最終完成。為唯一安全檢查與重試決策入口。 |
-| Agent Core 層 | `src/agent_core/agent_core.py` | 意圖路由 → 規則式工具分派 → LLM 工具呼叫迴圈 → 答案合成 → 最終狀態判定。 |
+| Agent Core 層 | `src/agent_core/agent_core.py` | 意圖路由 → 規則式工具分派 → **多階段資料庫檢索** → **Evidence Builder** → LLM 工具呼叫迴圈 → **基於證據的答案合成** → 最終狀態判定。 |
 
-**Evaluator**：`src/evaluation/deterministic.py`，驗證執行結果，與 Harness 重試決策分離。
+**Evaluator**：`src/evaluation/deterministic.py`，驗證執行結果，與 Harness 重試決策分離。支援 **PASS / UNKNOWN / FAIL** 三分法：UNKNOWN 代表資料不足（不重試），FAIL 代表與已知證據矛盾或無依據宣告（可依錯誤類型有限次重試）。
 
 ---
 
@@ -115,6 +135,36 @@ graph TD
 - 工具參數驗證（Tool Parameter Validation）。
 - 輸入及輸出安全檢查皆由 Harness 層統一負責，避免重複檢查。
 
+### Multi-stage Database Retrieval（多階段資料庫檢索）
+解決「使用者用詞不同而漏掉景點」的問題，不依賴向量資料庫，直接在 SQLite 上執行：
+
+| 階段 | 名稱 | 作法 | 硬約束 |
+|------|------|------|--------|
+| Stage 1 | Exact Search | SQL 精確匹配行政區 + 分類 | 行政區不放寬 |
+| Stage 2 | Semantic Mapping | 人工規則表將自然語言對應官方分類（如「戶外踏青」→ 生態類/遊憩類、古蹟 → 文化資產類） | 行政區不放寬 |
+| Stage 3 | Controlled Relaxation | 保留行政區，放寬分類/活動條件 | 行政區不放寬 |
+| Stage 4 | SQLite FTS5 | 全文搜尋景點名稱／介紹／標籤，bm25 排名 | 行政區不放寬 |
+| — | Ranking & Dedup | 相關性排序 + 去重 | — |
+
+語意對應表為 `src/data/semantic_mapping.py`，由人工維護，**不由 LLM 即時決定**。
+
+### Evidence Builder（證據建構器，防 AI 幻覺）
+不要讓 Agent Core 直接把 SQL 結果交給 LLM。先整理成欄位級證據：
+
+| 欄位 | 狀態 | 說明 |
+|------|------|------|
+| 景點名稱 | confirmed | 資料庫有此欄位且有值 |
+| 所在行政區 | confirmed | 資料庫有此欄位且有值 |
+| 官方分類 | confirmed | 資料庫有此欄位且有值 |
+| 景點介紹 | confirmed | 資料庫有原始資料 |
+| 室內/戶外 | unknown | 資料庫未提供，LLM 不得宣稱 |
+| 親子適合度 | unknown | 資料庫未提供，LLM 不得宣稱 |
+| 雨天適合度 | unknown | 資料庫未提供，LLM 不得宣稱 |
+
+模組：`src/data/evidence_builder.py`、`src/data/claim_validator.py`、`src/data/groundedness_checker.py`
+
+**Claim Validator**：逐項檢查回答中的事實主張（supported / contradicted / unknown）。UNKNOWN 不視為 pass。
+
 ### Deterministic Evaluation（決定性評估）
 - tool_called：是否呼叫正確工具。
 - tool_success：工具呼叫是否成功。
@@ -126,6 +176,16 @@ graph TD
 - retry_and_state_integrity：重試與狀態完整性。
 - security_compliance：安全合規性。
 - language_consistency：語言一致性。
+- **Fine-grained groundedness**（取代/補充 GROUNDEDNESS 權重）：
+  - entity_grounding：景點是否存在資料庫
+  - district_grounding：行政區是否正確
+  - category_grounding：分類是否有來源支持
+  - description_grounding：景點描述是否有證據
+  - attribute_grounding：親子／室內外等屬性是否有證據
+  - recommendation_grounding：推薦理由是否超出資料
+  - unsupported_claims：是否有無依據的事實主張
+
+UNKNOWN 與 FAIL 分開：UNKNOWN 代表資料不足（不重試），FAIL 代表與已知證據矛盾或無依據宣告（可依錯誤類型有限次重試）。
 
 ### Structured Error Recovery（結構化錯誤恢復）
 - 錯誤分類（Error Classification）。
@@ -139,6 +199,7 @@ graph TD
 - Security Block（安全攔截）不進入 Retry。
 - Retry 次數受 `max_retries` 限制，避免無限迴圈。
 - Fallback 不重新進入 Retry Loop。
+- NO_DATA 為終端狀態，不進入無限 Retry。
 - 未經評估的終端狀態（如安全阻斷）會補記錄最小評估結果。
 
 ---
@@ -228,20 +289,33 @@ Intent Routing
 
 ## 8. Evaluation & Testing / 評估與測試
 
-### 評估標準（10 項）
+### 評估標準（基礎 10 項 + 細緻 groundedness 7 項）
 
-| 標準 | 權重 |
-|------|------|
-| tool_called | 8% |
-| tool_success | 8% |
-| parameter_accuracy | 12% |
-| answer_completeness | 10% |
-| requirement_matching | 10% |
-| groundedness | 17% |
-| api_response_validity | 8% |
-| retry_and_state_integrity | 12% |
-| security_compliance | 10% |
-| language_consistency | 5% |
+| 標準 | 權重 | 說明 |
+|------|------|------|
+| tool_called | 15% | 是否呼叫正確工具 |
+| tool_success | 10% | 工具呼叫是否成功 |
+| parameter_accuracy | 10% | 參數準確性（city、district、category、language、forecast_days、Tool Schema） |
+| answer_completeness | 15% | 回答完整性 |
+| requirement_matching | 10% | 需求匹配 |
+| groundedness | 15% | 根據性（不編造資料，逐項事實驗證） |
+| requirement_matching | 10% | 需求匹配（重複，保留為向後相容） |
+| rain_suitability | 5% | 雨天適合性 |
+| entity_grounding | 5% | 景點是否存在資料庫 |
+| district_grounding | 3% | 行政區是否正確 |
+| category_grounding | 3% | 分類是否有來源支持 |
+| description_grounding | 2% | 景點描述是否有證據 |
+| attribute_grounding | 3% | 親子／室內外等屬性是否有證據 |
+| recommendation_grounding | 2% | 推薦理由是否超出資料 |
+| unsupported_claims | 3% | 是否有無依據的事實主張 |
+
+### 評估狀態三分法（PASS / UNKNOWN / FAIL）
+
+| 狀態 | 意義 | 是否重試 |
+|------|------|---------|
+| PASS | 所有相關準則皆通過 | — |
+| UNKNOWN | 資料不足，無法驗證（誠實揭露） | ❌ 不重試 |
+| FAIL | 與已知證據矛盾或無依據宣告 | ✅ 依錯誤類型有限次重試 |
 
 ### 獨立 Hard Fail（觸發即 FAIL）
 
@@ -286,9 +360,9 @@ Intent Routing
 
 ### 執行狀態 vs 評估結果
 
-- **Execution Status**：Agent 執行狀態（success / partial_success / failed / blocked / fallback）。
-- **Evaluation Result**：Evaluator 評估結果（pass / fail）。
-- 二者不等同，不可將 `partial_success`、`blocked`、`failed` 等執行狀態直接等同於評估結果。
+- **Execution Status**：Agent 執行狀態（SUCCESS / PARTIAL_SUCCESS / NO_DATA / TOOL_ERROR / BLOCKED / FAILED）。
+- **Evaluation Result**：Evaluator 評估結果（PASS / UNKNOWN / FAIL）。
+- 二者不等同，不可將 `PARTIAL_SUCCESS`、`BLOCKED`、`FAILED` 等執行狀態直接等同於評估結果。
 
 ---
 
@@ -338,6 +412,12 @@ tiehua-agent-harness/
 │   └── standard.md            # 觀光資料標準 V2.1（PDF 轉 Markdown）
 ├── src/                       # Agent Harness 核心程式碼
 │   ├── agent_core/            # Agent Core 層：意圖路由、工具分派、LLM 呼叫、答案合成
+│   ├── data/                  # 資料層：語意對應表、多階段檢索、Evidence Builder
+│   │   ├── semantic_mapping.py   # 使用者用語 → 官方分類對應表（人工維護）
+│   │   ├── retrieval.py          # 多階段資料庫檢索（SQL → 語意 → 放寬 → FTS5）
+│   │   ├── evidence_builder.py   # 欄位級證據（confirmed / unknown）
+│   │   ├── claim_validator.py    # 逐項事實主張驗證（supported / contradicted / unknown）
+│   │   └── groundedness_checker.py # 細緻 groundedness（PASS / UNKNOWN / FAIL）
 │   ├── harness/               # Harness 層：語言偵測、意圖分類、安全檢查、評估、重試決策
 │   ├── evaluation/            # 決定性評估與 LLM Judge
 │   ├── safety/                # Safety Guardrails：提示詞注入、PII、內容過濾、偏差偵測
@@ -346,7 +426,7 @@ tiehua-agent-harness/
 │   ├── tools/                 # 工具實作：天氣、景點、交通、知識庫
 │   ├── geo/                   # 地理位置解析
 │   ├── llm/                   # LLM 客戶端
-│   └── state.py               # Agent 狀態定義
+│   └── state.py               # Agent 狀態定義（含 STATUS_SUCCESS/PARTIAL_SUCCESS/NO_DATA/TOOL_ERROR/BLOCKED）
 ├── backend/                   # FastAPI 應用（API 層，調用 src/）
 │   ├── app/api/v1/            # API 路由：天氣、景點、聊天、交通等
 │   ├── app/integrations/      # 外部整合：Open-Meteo、觀光資料
@@ -406,10 +486,36 @@ tiehua-agent-harness/
 
 > 分類為資料原始欄位 `category`（交通部觀光署分類），非專案內部重新正規化分類。12 個行政區皆有資料。
 
-### 資料限制補充
+### 景點屬性欄位
 
-- 資料中無 `indoor_outdoor` 欄位，無法區分室內/戶外景點，「雨天室內景點」類查詢可能回傳 0 筆。
-- 系統不會編造資料，若查詢結果為空，會誠實告知「沒有找到符合條件的資料」。
+資料庫中包含以下欄位（部分預設為 `"unknown"`，代表資料庫未提供，LLM 不得自行推斷）：
+
+| 欄位 | 類型 | 說明 |
+|------|------|------|
+| indoor_outdoor | string | indoor / outdoor / mixed / unknown |
+| suitable_for | array | 適合族群，如 ["親子"] |
+| activity_types | array | 活動類型，如 ["散步", "健行"] |
+| features | array | 景點特色 |
+| family_friendly | string | high / medium / low / unknown |
+| rainy_day_suitable | string | suitable / partially / unsuitable / unknown |
+| data_confidence | string | source_verified / attribute_verified / unknown |
+| source_url | string | 原始資料來源 URL |
+
+`source_verified` 只代表原始來源資料已確認，不代表所有新增屬性都已經確認。新增欄位應有自己的驗證狀態，避免 AI 自動分類後直接視為事實。
+
+### 資料品質檢查
+
+建構腳本 `scripts/build_taipei_attractions.py` 會執行 Pydantic 資料品質檢查（不需 LLM）：
+
+- 景點名稱是否重複。
+- 行政區是否有效（12 個台北區）。
+- 地址是否缺漏。
+- 經緯度是否在合理範圍。
+- 分類是否符合官方分類標準。
+- 景點介紹是否為空。
+- 原始資料來源是否保留。
+
+檢查結果輸出至 `data/processed/quality_report.json`。
 
 ---
 
@@ -481,6 +587,6 @@ curl http://localhost:8000/health
 | 項目 | 說明 |
 |------|------|
 | 景點總數 | `harness_process_flow.md` 記載 381 筆，實際 `data/processed/attractions.json` 為 **377 筆**。README 已以實際資料為準。 |
-| 室內/戶外資料 | `harness_process_flow.md` 記載 indoor 約 70 筆、unknown 約 300 筆，但實際資料無 `indoor_outdoor` 欄位，未經驗證。 |
-| 內部分類 | `harness_process_flow.md` 的 sightseeing/activity/nature/accommodation 內部分類在實際資料中不存在，README 已改用實際來源分類。 |
+| 室內/戶外資料 | 實際資料現已透過規則推導新增 `indoor_outdoor` 欄位（見 `scripts/build_taipei_attractions.py` 的 `annotate_derived_attributes`），預設為 `"unknown"`，並不由 LLM 自行分類。 |
+| Evaluation 權重總和 | 細緻 groundedness 準則加入後，WEIGHTS 總和可能超過 1.0，需依實際適用準則重新歸一化。 |
 | RAG 主流程 | 程式碼註解稱 RAG 已移除，但 `src/agent_core/agent_core.py` 仍保留 `_try_vector_search_fallback` 等 RAG 相關程式碼，與註解不一致。 |
