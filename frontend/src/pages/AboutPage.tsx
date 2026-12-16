@@ -46,7 +46,6 @@ export default function AboutPage() {
         <ul className="list-disc pl-6 text-[#6B7280] space-y-2 leading-relaxed">
           <li><strong>語言／意圖判斷：</strong>辨識查詢語言與任務類型；輸出語言強制與查詢一致。</li>
           <li><strong>安全檢查：</strong>輸入與輸出均經護欄，Prompt Injection 規則 + 向量相似度，異常時保守處理；由 Harness 層統一負責，避免重複檢查。</li>
-          <li><strong>RAG 語意補充：</strong>語意模糊查詢（室內/雨天/適合/推薦等）時自動補充向量檢索結果，與規則式工具分派並行。</li>
           <li><strong>評估：</strong>確定性檢查為基礎，可選 LLM-as-a-Judge。</li>
           <li><strong>通過／重試／Fallback：</strong>評估未通過則依錯誤類型與重試上限決定；安全攔截不重試。</li>
         </ul>
@@ -92,9 +91,9 @@ export default function AboutPage() {
             <strong>分類依據：</strong>「景點類型代碼 (AttractionClassEnum)」共 23 類，包含文化類、生態類、文化資產類、宗教廟宇類、藝術類、商圈商店類、國家公園類、國家風景區類、休閒農業類、溫泉類、自然風景類、遊憩類、體育健身類、觀光工廠類、都會公園類、森林遊樂區類、平地森林園區類、國家自然公園類、公園綠地類、觀光遊樂業類、原住民文化類、客家文化類、交通場站類。
           </li>
         </ul>
-        <p className="text-[#6B7280] leading-relaxed">
-          資料分布：文化類 259 筆 (68.7%)、生態類 84 筆 (22.3%)、遊憩類 18 筆 (4.8%)、商圈商店類 7 筆 (1.9%)、自然風景類 3 筆 (0.8%)、藝術類/藝文場館類 各 2 筆 (0.5%)、宗教廟宇類 1 筆 (0.3%)。室內場館資料有限，「雨天室內景點」類查詢可能因資料不足而回傳 0 筆，此為資料邊界，非系統錯誤。
-        </p>
+          <p className="text-[#6B7280] leading-relaxed">
+            資料分布：文化類 132 筆、文化資產類 96 筆、遊憩類 89 筆、宗教廟宇類 31 筆、商圈商店類 8 筆、溫泉類 6 筆、藝文場館類 5 筆、藝術類 4 筆、原住民文化類 2 筆、休閒農業類 2 筆、生態類 1 筆、觀光工廠類 1 筆（共 377 筆，12 種主分類、23 種複選標籤）。資料集不提供室內/戶外、親子適合度、雨天適合度等屬性，相關查詢不會以這些屬性過濾。
+          </p>
       </section>
 
       <section className="mb-12">
@@ -107,7 +106,7 @@ export default function AboutPage() {
           <li><strong>交通路線查詢：</strong>不支援開車/步行/騎車路線與交通時間查詢。</li>
           <li><strong>多日行程規劃：</strong>不提供 Day 1 / Day 2 等多天排程，僅支援單次查詢。</li>
           <li><strong>多站點路線：</strong>不支援多個景點串聯或路線規劃。</li>
-          <li><strong>即時房價與預訂：</strong>住宿與餐廳為靜態資料集，無即時房態與訂位。</li>
+          <li><strong>不提供住宿／飯店與餐廳／美食搜尋及訂位功能。</strong></li>
           <li><strong>即時營業狀態：</strong>不提供餐廳、景點目前是否營業。</li>
           <li><strong>超過 7 天天氣：</strong>天氣預報上限為 7 天。</li>
           <li><strong>大眾運輸時刻表：</strong>不支援公車、火車時刻。</li>

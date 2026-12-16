@@ -25,6 +25,8 @@ export default function ChatPage() {
   const [conversationId, setConversationId] = useState<string | undefined>(undefined);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const chatContentRef = useRef<HTMLDivElement | null>(null);
+  const shouldAutoScrollRef = useRef(true);
   const initialQueryHandled = useRef(false);
   const [agentStage, setAgentStage] = useState<string | null>(null);
   const [safetyBlocked, setSafetyBlocked] = useState<{ violations: any[]; answer: string } | null>(null);
@@ -54,7 +56,7 @@ export default function ChatPage() {
 
   // 評估結果與最終狀態（完成後保留顯示）
   const [evaluationResult, setEvaluationResult] = useState<{
-    status: "passed" | "failed" | "fallback" | null;
+    status: "passed" | "failed" | "fallback" | "blocked" | "no_data" | null;
     score: number | null;
     items: Array<{ name: string; passed: boolean; score: number | null; reason: string }>;
   } | null>(null);
@@ -123,8 +125,8 @@ export default function ChatPage() {
         setEvaluationResult({
           status: (ev.status || "failed") as "passed" | "failed" | "fallback",
           score: ev.score ?? null,
-          items: Array.isArray(ev.items)
-            ? ev.items.map((it: any) => ({
+          items: Array.isArray(ev.items || ev.criteria_results)
+            ? (ev.items || ev.criteria_results).map((it: any) => ({
                 name: it.name || it.criterion || "",
                 passed: Boolean(it.passed),
                 score: it.score ?? null,
@@ -186,27 +188,27 @@ export default function ChatPage() {
         setCurrentNode(node || null);
       }
     },
-    onToolStart: (name) => {
+    onToolStart: (name: string, args?: any) => {
       setToolExecutions((prev) => {
         const exists = prev.find((t) => t.name === name);
         if (exists) return prev;
-        return [...prev, { name, args: {}, success: false, result: null }];
+        return [...prev, { name, args: args || {}, success: false, result: null }];
       });
     },
     onToolEnd: (name, result) => {
       const success = result?.success !== false;
       setToolExecutions((prev) =>
         prev.map((t) =>
-          t.name === name ? { ...t, success, result } : t
+          t.name === name ? { ...t, success, result: result?.result ?? result } : t
         )
       );
     },
     onEvaluation: (data) => {
       setEvaluationResult({
-        status: (data.status || "failed") as "passed" | "failed" | "fallback",
+        status: (data.status || "failed") as "passed" | "failed" | "fallback" | "blocked" | "no_data",
         score: data.score ?? null,
-        items: Array.isArray(data.items)
-          ? data.items.map((it: any) => ({
+        items: Array.isArray(data.items || data.criteria_results)
+          ? (data.items || data.criteria_results || []).map((it: any) => ({
               name: it.name || it.criterion || "",
               passed: Boolean(it.passed),
               score: it.score ?? null,
@@ -238,6 +240,16 @@ export default function ChatPage() {
           kind: "fallback",
           message: t(language, "chat_fallback_msg"),
         });
+      } else if (status === "blocked") {
+        setNotice({
+          kind: "fallback",
+          message: t(language, "chat_scope_msg"),
+        });
+      } else if (status === "no_data") {
+        setNotice({
+          kind: "empty",
+          message: t(language, "chat_no_data_msg"),
+        });
       } else if (!answer || !answer.trim()) {
         setNotice({
           kind: "empty",
@@ -268,20 +280,17 @@ export default function ChatPage() {
       handleSendQuery(initialQuery);
       window.history.replaceState(null, "", window.location.pathname);
     }
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [initialQuery]);
-
-  // 訊息更新後自動捲動到底部
+  // 訊息更新後自動捲動到底部（僅當使用者停留在底部附近時）
   useEffect(() => {
-    const container = scrollRef.current;
-    if (!container) return;
-    const chatContainer = container.querySelector("main > div:first-child");
-    if (chatContainer) {
-      chatContainer.scrollTo({
-        top: chatContainer.scrollHeight,
-        behavior: "smooth",
-      });
-    }
+    const container = chatContentRef.current;
+
+    if (!container || !shouldAutoScrollRef.current) return;
+
+    container.scrollTo({
+      top: container.scrollHeight,
+      behavior: "auto",
+    });
   }, [messages, safetyBlocked]);
 
   // 工具結果副作用：在 render 之後更新 info
@@ -360,24 +369,37 @@ export default function ChatPage() {
           <div className="flex items-center gap-2 mb-2">
             <MapPin className="w-4 h-4 text-[#0ea5e9]" />
             <span className="text-sm font-semibold text-[#27332F]">景點推薦</span>
+            {rd.metadata?.relaxed_query && (
+              <span className="text-xs text-[#92400e] bg-[#FEF3C7] px-2 py-0.5 rounded">模糊匹配（該區全部景點）</span>
+            )}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {rd.results.slice(0, requestedAttractionCount).map((a: Attraction) => (
-            <div
-              key={a.id}
-              className="p-2 bg-white rounded border border-[#DCE3DD] cursor-pointer hover:bg-[#E9F0E9] transition-colors"
-            >
-              <div className="flex items-center gap-2">
-                {a.images?.[0]?.url && (
-                  <img src={a.images[0].url} alt={a.name} className="w-12 h-12 rounded object-cover" />
-                )}
-                <div>
-                  <div className="text-sm font-bold text-[#27332F] truncate max-w-[120px]">{a.name}</div>
-                  {a.district && <div className="text-xs text-[#6B7280]">{a.district}</div>}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {rd.results.slice(0, requestedAttractionCount).map((a: Attraction) => {
+            const desc = (a.description || "").slice(0, 120);
+            return (
+              <div
+                key={a.id}
+                className="p-3 bg-white rounded border border-[#DCE3DD] cursor-pointer hover:bg-[#E9F0E9] transition-colors"
+              >
+                <div className="flex items-start gap-2 mb-2">
+                  {a.images?.[0]?.url && (
+                    <img src={a.images[0].url} alt={a.name} className="w-10 h-10 rounded object-cover flex-shrink-0" />
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-[#27332F] truncate">{a.name}</div>
+                    {a.district && <div className="text-xs text-[#6B7280]">{a.district}</div>}
+                    {a.category && <div className="text-[10px] text-[#0ea5e9] font-medium mt-0.5">{a.category}</div>}
+                  </div>
                 </div>
+                {desc && (
+                  <div className="text-[11px] text-[#4B5563] line-clamp-2">{desc}…</div>
+                )}
+                {a.phones?.[0] && (
+                  <div className="text-[10px] text-[#6B7280] mt-1">{a.phones[0]}</div>
+                )}
               </div>
-            </div>
-          ))}
+            );
+          })}
           </div>
         </div>
       );
@@ -492,14 +514,27 @@ export default function ChatPage() {
         return toolExecutions.length > 0 ? (
           <div className="mt-2 pt-2 border-t border-[#DCE3DD]">
             <span className="text-[#6B7280] text-[10px] block mb-1">工具呼叫：</span>
-            {toolExecutions.map((t, i) => (
-              <div key={i} className="flex justify-between items-center p-1 bg-[#F7F8F5] rounded">
-                <span className="text-[10px] font-medium text-[#1E40AF] truncate">{t.name}</span>
-                <span className={`text-[10px] font-medium ${t.success ? "text-[#166534]" : "text-[#dc2626]"}`}>
-                  {t.success ? "成功" : "失敗"}
-                </span>
-              </div>
-            ))}
+            {toolExecutions.map((t, i) => {
+              const argsPreview = t.args && typeof t.args === "object"
+                ? Object.entries(t.args)
+                    .filter(([k]) => k !== "language")
+                    .map(([k, v]) => `${k}=${String(v)}`)
+                    .join(", ")
+                : "";
+              return (
+                <div key={i} className="flex justify-between items-center p-1 bg-[#F7F8F5] rounded">
+                  <span className="text-[10px] font-medium text-[#1E40AF] truncate">{t.name}</span>
+                  <div className="flex items-center gap-2">
+                    {argsPreview && (
+                      <span className="text-[9px] text-[#6B7280] truncate max-w-[140px]">{argsPreview}</span>
+                    )}
+                    <span className={`text-[10px] font-medium ${t.success ? "text-[#166534]" : "text-[#dc2626]"}`}>
+                      {t.success ? "成功" : "失敗"}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         ) : null;
       case "evaluation":
@@ -507,7 +542,7 @@ export default function ChatPage() {
           <div className="mt-2 pt-2 border-t border-[#DCE3DD]">
             <div className="flex justify-between items-center mb-2">
               <span className="text-[#6B7280] text-[10px]">最終狀態</span>
-              <span className={`font-medium text-[10px] ${evaluationResult.status === "passed" ? "text-[#166534]" : evaluationResult.status === "fallback" ? "text-[#92400e]" : "text-[#dc2626]"}`}>
+              <span className={`font-medium text-[10px] ${evaluationResult.status === "passed" ? "text-[#166534]" : evaluationResult.status === "fallback" ? "text-[#92400e]" : evaluationResult.status === "blocked" || evaluationResult.status === "no_data" ? "text-[#6B7280]" : "text-[#dc2626]"}`}>
                 {evaluationResult.status}
               </span>
             </div>
@@ -715,7 +750,7 @@ export default function ChatPage() {
   };
 
     return (
-    <div className="flex flex-col flex-1 min-h-0 h-full overflow-hidden">
+    <div className="flex flex-col flex-1 min-h-0 h-full w-full overflow-hidden">
       {/* AI 執行狀態橫幅 */}
       {agentStage && (
         <div className="px-4 sm:px-6 lg:px-8 pt-2">
@@ -727,14 +762,17 @@ export default function ChatPage() {
       )}
 
       {/* 三欄版面：左側流程監控 | 中間聊天區 | 右側即時資訊 */}
-      <div className="flex-1 flex min-h-0 overflow-hidden" ref={scrollRef}>
+      <div
+        className="flex flex-1 min-h-0 min-w-0 overflow-hidden relative"
+        ref={scrollRef}
+      >
         {/* 左側：執行流程監控（垂直佈局，完成後保留顯示） */}
-        <aside className="w-80 h-full flex-shrink-0 hidden lg:flex flex-col overflow-y-auto overscroll-contain border-r border-[#DCE3DD] bg-[#F7F8F5]">
+        <aside className="w-80 h-full min-h-0 flex-shrink-0 hidden lg:flex flex-col overflow-hidden border-r border-[#DCE3DD] bg-[#F7F8F5]">
           <div className="p-4 border-b border-[#DCE3DD] shrink-0">
             <h3 className="font-semibold text-[#27332F] text-sm">{t(language, "flow_panel_title")}</h3>
             <p className="text-xs text-[#6B7280] mt-1">{t(language, "flow_panel_desc")}</p>
           </div>
-          <div className="flex-1 min-h-0 p-3 space-y-4">
+          <div className="flex-1 min-h-0 p-3 space-y-4 overflow-y-auto overflow-x-hidden overscroll-y-contain">
             {/* 節點時間軸（垂直） */}
             <div className="space-y-2">
               <div className="flex items-center gap-2 mb-1">
@@ -833,7 +871,16 @@ export default function ChatPage() {
         {/* 中間：聊天訊息區域 */}
         <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
           {/* 聊天訊息：獨立捲動 */}
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 lg:p-8 scroll-smooth">
+          <div
+            ref={chatContentRef}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+
+              shouldAutoScrollRef.current =
+                el.scrollHeight - el.scrollTop - el.clientHeight < 100;
+            }}
+            className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-y-auto p-4 sm:p-6 lg:p-8"
+          >
             {messages.length === 0 && !isStreaming && !safetyBlocked && (
               <div className="flex flex-col items-center justify-center h-full text-[#6B7280]">
                 <MapPin className="w-12 h-12 mb-4 opacity-50" />
@@ -979,11 +1026,11 @@ export default function ChatPage() {
         </main>
 
         {/* 右側：即時資訊 */}
-        <aside className="w-80 h-full flex-shrink-0 hidden lg:flex flex-col overflow-y-auto overscroll-contain border-l border-[#DCE3DD] bg-[#F7F8F5]">
+        <aside className="w-80 h-full min-h-0 flex-shrink-0 hidden lg:flex flex-col overflow-hidden border-l border-[#DCE3DD] bg-[#F7F8F5]">
           <div className="p-4 border-b border-[#DCE3DD] shrink-0">
             <h3 className="font-semibold text-[#27332F] text-sm">{t(language, "chat_info_title")}</h3>
           </div>
-          <div className="flex-1 min-h-0 p-4 space-y-4">
+          <div className="flex-1 min-h-0 p-4 space-y-4 overflow-y-auto overflow-x-hidden overscroll-y-contain">
             {info.weather && (
               <div className="p-3 bg-[#FEF3C7] rounded-xl border border-[#FDE047]">
                 <div className="flex items-center gap-2 mb-2">

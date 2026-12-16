@@ -768,7 +768,7 @@ class AgentCore:
                     rdesc = (r.get("description") or "")[:100]
                     d = f"（{rdist}）" if rdist else ""
                     items.append(f"{rname}{d}：{rdesc}")
-                parts.append(f"{city}景點：\\n" + "\\n".join(items))
+                parts.append(f"{city}景點：\n" + "\n".join(items))
         if not parts:
             resolved = self.language_manager.resolve(language)
             msgs = {
@@ -777,7 +777,7 @@ class AgentCore:
                 "ja": "申し訳ありません。お問い合わせにお答えする十分な情報がありません。",
             }
             return msgs.get(resolved, msgs["zh-TW"])
-        return "\\n\\n".join(parts)
+        return "\n\n".join(parts)
 
     # ------------------------------------------------------------------
     # Answer synthesis (role + language aware)

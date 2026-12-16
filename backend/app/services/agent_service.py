@@ -154,7 +154,7 @@ class AgentService:
             average_tool_calls=round(sum(tool_counts) / len(tool_counts), 1) if tool_counts else 0.0,
             retry_rate=round(retried / total * 100, 1),
             fallback_rate=round(fallback / total * 100, 1),
-            error_rate=round((failed + blocked) / total * 100, 1),
+            error_rate=round(failed / total * 100, 1),
             tool_usage=tool_usage,
             status_distribution=status_dist,
             intent_distribution={},

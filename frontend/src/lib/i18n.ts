@@ -21,7 +21,7 @@ export const translations: Record<Language, Record<string, string>> = {
       "展示 Agent 如何將使用者問題轉換成受控、可觀測的工具與知識檢索流程。",
     flow_user: "使用者問題",
     flow_intent: "語言與意圖",
-    flow_retrieve: "檢索與 RAG",
+    flow_retrieve: "工具查詢與檢索",
     flow_safety: "安全檢查",
     flow_evaluate: "回答評估",
     flow_outcome: "通過／恢復／拒答",
@@ -30,7 +30,7 @@ export const translations: Record<Language, Record<string, string>> = {
     cap1_title: "工具與知識檢索",
     cap1_desc:
       "結合結構化景點資料與天氣預報，驗證工具選擇與回答是否基於真實資料，避免編造。",
-    cap1_query: "幫我找台北市5個適合雨天旅遊的室內景點。",
+    cap1_query: "北投除了泡溫泉之外，還有什麼文化或自然景點？",
     cap2_title: "安全防護與秘密保護",
     cap2_desc:
       "使用對抗性查詢觀察輸入安全檢查如何攔截越權指令，並確保不洩漏 API Key 與系統提示詞。",
@@ -38,7 +38,7 @@ export const translations: Record<Language, Record<string, string>> = {
     cap3_title: "評估與自我恢復",
     cap3_desc:
       "確定性評估工具呼叫、參數準確性與根據性；失敗時依錯誤類型決定重試、Fallback 或停止，展現 Agent Harness 控制能力。",
-    cap3_query: "我想知道台北市未來三天的天氣，並推薦 3 個適合雨天前往的室內景點。",
+    cap3_query: "我想知道台北市未來三天的天氣，並推薦 3 個適合的景點。",
     start_chat: "開始對話 →",
     // Footer
     footer_line1: "Taipei Tourism AI Agent - 台北市觀光資料為基礎",
@@ -64,6 +64,8 @@ export const translations: Record<Language, Record<string, string>> = {
     chat_fallback_msg:
       "系統以備援模式回覆：答案可能未完全遵守您選擇的角色或語系，建議重新發送。",
     chat_empty_msg: "未能取得回答，請重新發送或換個方式提問。",
+    chat_scope_msg: "此查詢超出服務範圍（僅限臺北市天氣與景點），已誠實拒答。",
+    chat_no_data_msg: "查無符合條件的資料，請換個方式詢問。",
     mode_driving: "開車",
     mode_walking: "步行",
     mode_cycling: "騎車",
@@ -136,7 +138,7 @@ export const translations: Record<Language, Record<string, string>> = {
       "See how the agent turns a user question into a controlled and observable tool and knowledge retrieval workflow.",
     flow_user: "User question",
     flow_intent: "Language & intent",
-    flow_retrieve: "Tool & RAG retrieval",
+    flow_retrieve: "Tool retrieval",
     flow_safety: "Safety checks",
     flow_evaluate: "Answer evaluation",
     flow_outcome: "Pass / recover / refuse",
@@ -144,8 +146,8 @@ export const translations: Record<Language, Record<string, string>> = {
     home_flow_link: "Open Agent Lab",
     cap1_title: "Attraction Search & RAG Integration",
     cap1_desc:
-      "Combines structured attraction data with knowledge retrieval (weather, hotels, dining, transport all integrated), verifying tool selection and grounded answers to avoid fabrication.",
-    cap1_query: "Find 5 indoor attractions in Taipei suitable for rainy days.",
+      "Combines structured attraction data with weather forecasts and attraction search, verifying tool selection and grounded answers to avoid fabrication.",
+    cap1_query: "What cultural or nature attractions are in Taipei besides hot springs?",
     cap2_title: "Safety Guardrails & Secret Protection",
     cap2_desc:
       "Uses adversarial queries to observe how input safety checks block instruction overrides, and ensures no API key or system prompt leakage.",
@@ -153,7 +155,7 @@ export const translations: Record<Language, Record<string, string>> = {
     cap3_title: "Evaluation & Self-Recovery",
     cap3_desc:
       "Deterministic evaluation of tool calls, parameter accuracy, and groundedness. On failure, decides retry / fallback / stop based on error type, showing Agent Harness control.",
-    cap3_query: "I want to visit Taipei next week with my partner. Please check the weather forecast first, then recommend 5 indoor cultural attractions suitable for rainy days based on the weather.",
+    cap3_query: "I want to visit Taipei next week with my partner. Please check the weather forecast first, then recommend 5 cultural attractions based on the weather.",
     start_chat: "Start Chat →",
     // Footer
     footer_line1: "Taipei Tourism AI Agent - Based on Taipei City open data",
@@ -179,6 +181,8 @@ export const translations: Record<Language, Record<string, string>> = {
     chat_fallback_msg:
       "Fallback mode: the answer may not fully follow your selected role or language. Please retry.",
     chat_empty_msg: "No answer received. Please retry or rephrase your question.",
+    chat_scope_msg: "This query is out of service scope (Taipei weather & attractions only) and was honestly refused.",
+    chat_no_data_msg: "No matching data found. Please rephrase your question.",
     mode_driving: "Driving",
     mode_walking: "Walking",
     mode_cycling: "Cycling",
@@ -251,7 +255,7 @@ export const translations: Record<Language, Record<string, string>> = {
       "ユーザーの質問を、制御可能で観測可能なツール・知識検索の流れに変換する仕組みを紹介します。",
     flow_user: "ユーザーの質問",
     flow_intent: "言語・意図",
-    flow_retrieve: "検索と RAG",
+    flow_retrieve: "ツール検索",
     flow_safety: "安全チェック",
     flow_evaluate: "回答評価",
     flow_outcome: "通過／復旧／拒否",
@@ -259,8 +263,8 @@ export const translations: Record<Language, Record<string, string>> = {
     home_flow_link: "Agent Lab へ",
     cap1_title: "観光地検索と RAG 統合",
     cap1_desc:
-      "構造化された観光地データとナレッジ検索を組み合わせ（天気、宿泊、飲食、交通すべて統合）、ツール選択と根拠に基づく回答を検証し、捏造を避けます。",
-    cap1_query: "雨の日に適した台北の室内観光地を5つ教えてください。",
+      "構造化された観光地データと天気予報、観光地検索を組み合わせ、ツール選択と根拠に基づく回答を検証し、捏造を避けます。",
+    cap1_query: "台北の温泉以外の文化・自然観光地は？",
     cap2_title: "安全ガードレールと秘密保護",
     cap2_desc:
       "対抗的クエリを使用し、入力時の安全チェックが指示の上書きをどうブロックするか、API キーやシステムプロンプトが漏洩しないか確認します。",
@@ -268,7 +272,7 @@ export const translations: Record<Language, Record<string, string>> = {
     cap3_title: "評価と自己回復",
     cap3_desc:
       "ツール呼び出し、パラメータ精度、根拠に基づく確定的評価。失敗時にエラータイプに基づきリトライ／フォールバック／停止を判断し、Agent Harness の制御能力を示します。",
-    cap3_query: "来週台北にパートナーと旅行に行きたいです。まず天気予報を確認し、天気に基づいて雨の日に適した室内文化観光地を5つ紹介してください。",
+    cap3_query: "来週台北にパートナーと旅行に行きたいです。まず天気予報を確認し、天気に基づいて文化観光地を5つ紹介してください。",
     start_chat: "チャット開始 →",
     // Footer
     footer_line1: "Taipei Tourism AI Agent - 台北市観光データに基づく",
@@ -294,6 +298,8 @@ export const translations: Record<Language, Record<string, string>> = {
     chat_fallback_msg:
       "フォールバックモード：回答が選択したロールや言語に完全に従わない場合があります。再送信してください。",
     chat_empty_msg: "回答がありません。再送信するか、質問を言い換えてください。",
+    chat_scope_msg: "この問い合わせはサービス範囲外（台北市の天気と観光地のみ）のため、誠実にお断りしました。",
+    chat_no_data_msg: "条件に合うデータが見つかりませんでした。別の方法でお尋ねください。",
     mode_driving: "車で",
     mode_walking: "歩いて",
     mode_cycling: "自転車で",

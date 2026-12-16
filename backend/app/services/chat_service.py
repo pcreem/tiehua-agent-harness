@@ -86,7 +86,8 @@ class ChatService:
         self.conversation_repo.add_message(conversation_id, "assistant", answer)
 
         # Persist agent run
-        eval_status = "passed" if status == "passed" else "failed"
+        # blocked（誠實拒答 / 服務範圍外）視為正確行為，評估記為 passed
+        eval_status = "passed" if status in ("passed", "blocked") else "failed"
         from app.models.agent_run import AgentRun
         run = AgentRun(
             id=run_id,
@@ -543,9 +544,13 @@ class ChatService:
         if not items and isinstance(evaluation_raw, dict):
             items = evaluation_raw.get("items", []) or []
         eval_items = [EvaluationItem(**it) for it in items] if items else []
+        # Evaluation.status 由 evaluation 回傳的 status 決定；若 evaluation_raw 為 None，
+        # 則以 run status 判斷（blocked = 誠實拒答 = passed）
+        eval_raw_status = evaluation_raw.get("status") if isinstance(evaluation_raw, dict) else None
+        eval_db_status = "passed" if (eval_raw_status == "passed" or status in ("passed", "blocked")) else "failed"
         db.add(Evaluation(
             run_id=run_id,
-            status="passed" if status == "passed" else "failed",
+            status=eval_db_status,
             score=score,
             result=json.dumps([it.model_dump() for it in eval_items], ensure_ascii=False) if eval_items else None,
             retry_recommended=retry_recommended,

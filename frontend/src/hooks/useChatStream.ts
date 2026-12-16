@@ -22,9 +22,9 @@ export interface SSEEvent {
 export interface UseChatStreamOptions {
   onMessage?: (message: ChatMessage) => void;
   onStatus?: (stage: string) => void;
-  onToolStart?: (toolName: string) => void;
+  onToolStart?: (toolName: string, args?: any) => void;
   onToolEnd?: (toolName: string, result: any) => void;
-  onEvaluation?: (data: { status: string; score?: number; items?: Array<{ name?: string; criterion?: string; passed?: boolean; score?: number; reason?: string; message?: string }> }) => void;
+  onEvaluation?: (data: { status: string; score?: number; items?: Array<{ name?: string; criterion?: string; passed?: boolean; score?: number; reason?: string; message?: string }>; criteria_results?: Array<{ name?: string; criterion?: string; passed?: boolean; score?: number; reason?: string; message?: string }> }) => void;
   onNodeStart?: (node: string, attempt?: number) => void;
   onNodeComplete?: (node: string, attempt?: number, data?: any) => void;
   onRetryDecision?: (decision: string, attempt?: number, node?: string, data?: any) => void;
@@ -166,7 +166,7 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
               options.onStatus?.(event.data.stage || "running");
               break;
             case "tool_start":
-              options.onToolStart?.(event.data.name);
+              options.onToolStart?.(event.data.name, event.data.arguments);
               break;
             case "tool_end":
               options.onToolEnd?.(event.data.name, event.data.result);

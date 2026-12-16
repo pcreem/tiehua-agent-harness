@@ -124,6 +124,9 @@ export default function AgentLabPage() {
       case "passed": return "bg-[#DCFCE7] text-[#16a34a]";
       case "failed": return "bg-[#FEE2E2] text-[#dc2626]";
       case "fallback": return "bg-[#FEF3C7] text-[#d97706]";
+      case "blocked": return "bg-[#F3F4F6] text-[#6B7280]";
+      case "no_data": return "bg-[#F3F4F6] text-[#6B7280]";
+      case "out_of_scope": return "bg-[#F3F4F6] text-[#6B7280]";
       case "running": return "bg-[#DBEAFE] text-[#1e40af]";
       default: return "bg-[#E9F0E9] text-[#27332F]";
     }
@@ -132,13 +135,12 @@ export default function AgentLabPage() {
   // 評估項目通過條件說明
   const evalCriterionDesc = (name: string) => {
     const descMap: Record<string, string> = {
-      tool_called: "必要工具是否已呼叫（例如天氣、景點、住宿等查詢工具）。未呼叫必要工具會失敗。",
-      tool_success: "工具執行是否成功（工具回傳 success=true）。工具執行失敗會失敗。",
-      parameter_accuracy: "工具傳入的參數是否準確（城市名稱、價格範圍等必須與使用者查詢一致）。",
+      tool_called: "必要工具是否已呼叫（天氣或景點查詢工具）。",
+      tool_success: "工具執行是否成功（工具回傳 success=true）。",
+      parameter_accuracy: "工具傳入的參數是否準確（城市名稱、行政區、類別等必須與使用者查詢一致）。",
       answer_completeness: "回答是否完整（內容不為空、不是簡短無實質的回覆）。",
       groundedness: "回答內容是否基於工具回傳的真實資料，未編造資訊。",
-      requirement_matching: "回答是否滿足使用者的具體需求（如室內、雨天、情侶、2-3小時、文化歷史或休閒散步等條件）。",
-      rain_suitability: "若查詢涉及雨天，景點推薦是否適合室內參觀，未建議戶外景點。",
+      requirement_matching: "回答是否滿足使用者的具體需求。",
     };
     return descMap[name] || "";
   };
@@ -165,9 +167,10 @@ export default function AgentLabPage() {
 
     const securityBlock =
       safetyInput || safetyOutput
-        ? (parsePayload(safetyInput)?.blocked ||
-            parsePayload(safetyOutput)?.blocked ||
-            false)
+        ? (Array.isArray(parsePayload(safetyInput)?.safety_violations) &&
+            parsePayload(safetyInput).safety_violations.length > 0) ||
+          (Array.isArray(parsePayload(safetyOutput)?.safety_violations) &&
+            parsePayload(safetyOutput).safety_violations.length > 0)
         : run.status === "blocked";
 
     return {
@@ -570,7 +573,7 @@ export default function AgentLabPage() {
                       <div className="space-y-1">
                         {recovery.traceNodes.map((n: any, i: number) => (
                           <div key={i} className="flex items-start gap-2 p-1.5 rounded border border-[#DCE3DD] bg-[#F7F8F5] text-[10px]">
-                            <span className="w-8 text-[#6B7280] font-mono">{n.node}</span>
+                            <span className="w-auto min-w-[120px] text-[#6B7280] font-mono">{n.node}</span>
                             <span className="text-[#0ea5e9]">{n.type}</span>
                             <span className="ml-auto text-[#6B7280]">{new Date(n.timestamp).toLocaleString()}</span>
                           </div>
