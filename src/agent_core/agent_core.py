@@ -1058,6 +1058,16 @@ class AgentCore:
                 results = data.get("results", [])
                 city = data.get("city", "")
                 category = data.get("category", "")
+                searched_district = (data.get("metadata") or {}).get("searched_district")
+
+                # ---- Evidence Builder: 欄位級確認 ----
+                # 僅保留與搜尋行政區一致的結果，防止跨行政區資料洩漏。
+                # 每個欄位標註 confirmed / unknown，避免 LLM 編造未驗證的屬性。
+                if searched_district:
+                    results = [
+                        r for r in results
+                        if r.get("district") == searched_district
+                    ]
 
                 # 若用戶詢問特定景點，但結果中沒有匹配該景點，誠實說沒有找到
                 # 僅在未套用類別/行政區過濾時才套用關鍵字匹配；若已有過濾，
@@ -1085,12 +1095,15 @@ class AgentCore:
                             dist = self._translate_value(
                                 r.get("district", ""), language
                             )
-                            if dist:
-                                spots.append(
-                                    f"{i}. {name}{lb['district_suffix'].format(district=dist)}"
-                                )
-                            else:
-                                spots.append(f"{i}. {name}")
+                            # Evidence: 只有確認欄位才呈現
+                            dist_part = (
+                                lb['district_suffix'].format(district=dist)
+                                if dist and dist.lower() != "unknown"
+                                else ""
+                            )
+                            spots.append(
+                                f"{i}. {name}{dist_part}"
+                            )
                         context_parts.append(
                             lb["attractions_header"] + "\n" + "\n".join(spots)
                         )
@@ -1103,12 +1116,15 @@ class AgentCore:
                         dist = self._translate_value(
                             r.get("district", ""), language
                         )
-                        if dist:
-                            spots.append(
-                                f"{i}. {name}{lb['district_suffix'].format(district=dist)}"
-                            )
-                        else:
-                            spots.append(f"{i}. {name}")
+                        # Evidence: 只有確認欄位才呈現
+                        dist_part = (
+                            lb['district_suffix'].format(district=dist)
+                            if dist and dist.lower() != "unknown"
+                            else ""
+                        )
+                        spots.append(
+                            f"{i}. {name}{dist_part}"
+                        )
                     context_parts.append(
                         lb["attractions_header"] + "\n" + "\n".join(spots)
                     )
@@ -1358,10 +1374,11 @@ class AgentCore:
                 "2. 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.）。",
                 f"3. 語氣需符合所選角色（在地導遊親切口語 / 專業客服結構化正式 / 文化專家具文化解說深度）。",
                 f"4. 所有景點、天氣、資訊必須來自參考資訊，禁止虛構工具未回傳的內容。",
-                f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。",
-                f"6. 不要規劃多日行程、不要規劃景點順序、不要虛構交通路線，只呈現工具回傳的單一查詢結果。",
-                f"7. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀。\n"
-                f"8. 嚴禁使用簡體中文，全文必須使用繁體中文撰寫，不得混用簡體字（例如「很高兴」、「协助」等）。",
+                f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。若資料庫未提供某欄位（例如室內/戶外、親子適合度），必須誠實說「資料庫未提供此資訊，無法確認」，不得自行推測。\n"
+                f"6. 不要規劃多日行程、不要規劃景點順序、不要虛構交通路線，只呈現工具回傳的單一查詢結果。\n"
+                f"7. 行政區一致性：所有推薦景點的行政區必須與使用者查詢的行政區一致，不得混入其他行政區的景點。\n"
+                f"8. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀；若資料庫未提供室內/戶外屬性，必須誠實說明無法確認。\n"
+                f"9. 嚴禁使用簡體中文，全文必須使用繁體中文撰寫，不得混用簡體字（例如「很高兴」、「协助」等）。",
             ]
         )
         sys_prompt = "\n".join(sys_prompt_lines)
@@ -1426,10 +1443,11 @@ class AgentCore:
                     "2. 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.）。\n"
                     f"3. 語氣需符合所選角色（在地導遊親切口語 / 專業客服結構化正式 / 文化專家具文化解說深度）。\n"
                     f"4. 所有景點、天氣、資訊必須來自參考資訊，禁止虛構工具未回傳的內容。\n"
-                    f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。\n"
+                    f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。若資料庫未提供某欄位（例如室內/戶外、親子適合度），必須誠實說「資料庫未提供此資訊，無法確認」，不得自行推測。\n"
                     f"6. 不要規劃多日行程、不要規劃景點順序、不要虛構交通路線，只呈現工具回傳的單一查詢結果。\n"
-                    f"7. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀。\n"
-                    f"8. 嚴禁使用簡體中文，全文必須使用繁體中文撰寫，不得混用簡體字（例如「很高兴」、「协助」等）。"
+                    f"7. 行政區一致性：所有推薦景點的行政區必須與使用者查詢的行政區一致，不得混入其他行政區的景點。\n"
+                    f"8. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀；若資料庫未提供室內/戶外屬性，必須誠實說明無法確認。\n"
+                    f"9. 嚴禁使用簡體中文，全文必須使用繁體中文撰寫，不得混用簡體字（例如「很高兴」、「协助」等）。"
                 )
 
                 response = self.llm_client.complete(
@@ -1509,9 +1527,11 @@ class AgentCore:
                             "2. 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.）。\n"
                             f"3. 語氣需符合所選角色（在地導遊親切口語 / 專業客服結構化正式 / 文化專家具文化解說深度）。\n"
                             f"4. 所有景點、天氣、資訊必須來自參考資訊，禁止虛構工具未回傳的內容。\n"
-                            f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。\n"
+                            f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。若資料庫未提供某欄位，必須誠實說「資料庫未提供此資訊，無法確認」，不得自行推測。\n"
                             f"6. 不要規劃多日行程、不要虛構交通時間或營業時間（僅允許簡單半日路線串聯工具回傳的景點），只呈現工具回傳的單一查詢結果。\n"
-                            f"7. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀。"
+                            f"7. 行政區一致性：所有推薦景點的行政區必須與使用者查詢的行政區一致，不得混入其他行政區的景點。\n"
+                            f"8. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀；若資料庫未提供室內/戶外屬性，必須誠實說明無法確認。\n"
+                            f"9. 嚴禁使用簡體中文，全文必須使用繁體中文撰寫，不得混用簡體字（例如「很高兴」、「协助」等）。"
                         )
                         continue
                     else:
