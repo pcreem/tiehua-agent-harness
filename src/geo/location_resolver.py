@@ -1103,6 +1103,12 @@ class LocationResolver:
         landmark_candidates: List[Tuple[GeoContext, int, str]] = []
         for landmark_name, entries in self.LANDMARK_DETAILS.items():
             if landmark_name in q:
+                # Skip if query contains the full district name (landmark_name+"區"),
+                # to avoid short landmark names (e.g. "大安", "信義") falsely matching
+                # as substrings of longer district names (e.g. "大安區", "信義區")
+                # and stealing priority from the district-only match.
+                if landmark_name + "區" in q:
+                    continue
                 for entry in entries:
                     norm_city = self.CITY_NORMALIZATION.get(entry.city, entry.city)
                     candidates.append((
@@ -1124,6 +1130,9 @@ class LocationResolver:
             if landmark_name in q:
                 # Skip if already covered by LANDMARK_DETAILS
                 if any(c[2] == landmark_name for c in landmark_candidates):
+                    continue
+                # Skip if query contains the full district name (landmark_name+"區")
+                if landmark_name + "區" in q:
                     continue
                 for entry in entries:
                     norm_city = self.CITY_NORMALIZATION.get(entry.city, entry.city)

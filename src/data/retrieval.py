@@ -135,9 +135,14 @@ def parse_query(query: str, language: str = "zh-TW", limit: int = 20) -> Attract
     aq.indoor_outdoor = None
 
     # ---- Audience ----
+    # Derived from query keywords; added as FTS5 keywords, NOT as a hard filter,
+    # because most records don't have suitable_for populated.
     for aud, kws in _AUDIENCE_KEYWORDS.items():
         if any(k in q for k in kws):
-            aq.audience.append(aud)
+            expanded_keywords.add(aud)
+    # NOTE: aq.audience is NOT set here as a hard filter. It can only be set
+    # via explicit tool parameter in multi_stage_search().
+    aq.audience = []
 
     # ---- Activity types ----
     for act, kws in _ACTIVITY_KEYWORDS.items():
@@ -145,8 +150,13 @@ def parse_query(query: str, language: str = "zh-TW", limit: int = 20) -> Attract
             aq.activity_types.append(act)
 
     # ---- Rainy day intent ----
+    # Derived from query keywords; added as FTS5 keyword, NOT as a hard filter,
+    # because most records don't have rainy_day_suitable populated.
     if any(k in q for k in ["下雨", "雨天", "避雨", "雨"]):
-        aq.rainy_day = "suitable"
+        expanded_keywords.add("雨天")
+    # NOTE: aq.rainy_day is NOT set here as a hard filter. It can only be set
+    # via explicit tool parameter in multi_stage_search().
+    aq.rainy_day = None
 
     # ---- Keywords: mapping keywords + free nouns ----
     aq.keywords = sorted(expanded_keywords)
