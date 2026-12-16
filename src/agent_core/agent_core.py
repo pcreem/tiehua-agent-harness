@@ -1271,6 +1271,28 @@ class AgentCore:
         # Build simplified context for LLM synthesis (Context Builder pattern)
         synthesis_context = self._build_synthesis_context(state, context_parts, language)
 
+        # Classify which content types are present, so the response structure
+        # is driven by actual data rather than a fixed template.
+        weather_label = lb.get("weather", "天氣")
+        attractions_header = lb.get("attractions_header", "景點")
+        attractions_none = lb.get("attractions_none", "")
+        knowledge_header = lb.get("knowledge_header", "相關")
+        hotels_header = lb.get("hotels_header", "住宿")
+        restaurants_header = lb.get("restaurants_header", "餐廳")
+
+        has_weather = any(p.startswith(weather_label) or "天氣" in p[:8] for p in context_parts)
+        has_attractions_results = any(
+            p.startswith(attractions_header) for p in context_parts
+        )
+        has_attractions_none = any(
+            p.startswith(attractions_none.split("{")[0]) if attractions_none else False
+            for p in context_parts
+        )
+        has_knowledge = any(p.startswith(knowledge_header) for p in context_parts)
+        has_hotels = any(p.startswith(hotels_header) for p in context_parts)
+        has_restaurants = any(p.startswith(restaurants_header) for p in context_parts)
+        has_transport = any("開車" in p or "步行" in p or "騎車" in p for p in context_parts)
+
         # Use LLM to organize final response
         language_name = self.language_manager.name(language)
         role_name = state.metadata.get("role", self.default_role)
@@ -1300,23 +1322,67 @@ class AgentCore:
             "",
             "用戶提問：" + user_query,
             "",
-            "回覆結構（請依此順序撰寫）：",
-            f"1. 開頭：以 {language_name} 友善問候，簡要回應使用者的需求。",
-            f"2. 天氣摘要：若有天氣資訊，先以一句話簡要說明當地天氣與降雨機率。",
-            f"3. 景點推薦：列出參考資訊中的景點，每個景點包含名稱、地點、簡要說明。",
-            f"4. 建議行程：根據使用者需求（例如「雨天」、「情侶」、「兩三個小時」），給出簡短的參觀建議。",
-            f"5. 結尾：誠懇邀請使用者補充偏好（例如喜歡藝術、歷史、建築等），以便進一步推薦。",
-            "",
-            "回覆要求：",
-            f"1. 全文使用 {language_name} 回覆。",
-            "2. 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.）。",
-            f"3. 語氣需符合所選角色（在地導遊親切口語 / 專業客服結構化正式 / 文化專家具文化解說深度）。",
-            f"4. 所有景點、天氣、資訊必須來自參考資訊，禁止虛構工具未回傳的內容。",
-            f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。",
-            f"6. 不要規劃多日行程、不要規劃景點順序、不要虛構交通路線，只呈現工具回傳的單一查詢結果。",
-            f"7. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀。\n"
-            f"8. 嚴禁使用簡體中文，全文必須使用繁體中文撰寫，不得混用簡體字（例如「很高兴」、「协助」等）。",
+            "回覆結構（依實際可用資料動態調整，不要輸出空的區塊）：",
+            f"1. 開頭：以 {language_name} 友善問候，簡要回應使用者的需求。（必須包含）",
         ]
+
+        # 動態加入區塊：只有在有實際資料時才加入
+        block_counter = 2
+        if has_weather:
+            sys_prompt_lines.append(
+                f"{block_counter}. 天氣摘要：若有天氣資訊，先以一句話簡要說明當地天氣與降雨機率。"
+            )
+            block_counter += 1
+        if has_attractions_results:
+            sys_prompt_lines.append(
+                f"{block_counter}. 景點推薦：列出參考資訊中的景點，每個景點包含名稱、地點、簡要說明。"
+            )
+            block_counter += 1
+        if has_attractions_none:
+            sys_prompt_lines.append(
+                f"{block_counter}. 查無結果：誠實說明未找到符合條件的景點，並建議使用者調整條件（例如更換分類或行政區）。"
+            )
+            block_counter += 1
+        if has_knowledge:
+            sys_prompt_lines.append(
+                f"{block_counter}. 相關資訊：列出參考資訊中的相關知識內容。"
+            )
+            block_counter += 1
+        if has_transport:
+            sys_prompt_lines.append(
+                f"{block_counter}. 交通資訊：簡要說明兩地點間的交通方式、距離與時間。"
+            )
+            block_counter += 1
+        if has_hotels:
+            sys_prompt_lines.append(
+                f"{block_counter}. 住宿推薦：列出參考資訊中的住宿選項。"
+            )
+            block_counter += 1
+        if has_restaurants:
+            sys_prompt_lines.append(
+                f"{block_counter}. 餐廳推薦：列出參考資訊中的餐廳選項。"
+            )
+            block_counter += 1
+
+        # 結尾區塊（必須包含）
+        sys_prompt_lines.append(
+            f"{block_counter}. 結尾：若有資料，誠懇邀請使用者補充偏好以便進一步推薦；若無資料，誠實說明並建議調整查詢條件。"
+        )
+
+        sys_prompt_lines.extend(
+            [
+                "",
+                "回覆要求：",
+                f"1. 全文使用 {language_name} 回覆。",
+                "2. 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.）。",
+                f"3. 語氣需符合所選角色（在地導遊親切口語 / 專業客服結構化正式 / 文化專家具文化解說深度）。",
+                f"4. 所有景點、天氣、資訊必須來自參考資訊，禁止虛構工具未回傳的內容。",
+                f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。",
+                f"6. 不要規劃多日行程、不要規劃景點順序、不要虛構交通路線，只呈現工具回傳的單一查詢結果。",
+                f"7. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀。\n"
+                f"8. 嚴禁使用簡體中文，全文必須使用繁體中文撰寫，不得混用簡體字（例如「很高兴」、「协助」等）。",
+            ]
+        )
         sys_prompt = "\n".join(sys_prompt_lines)
 
         # LLM 最終答案合成（參考 api_sample.py 成功模式：單一 user 訊息、不設 max_tokens）
@@ -1328,15 +1394,37 @@ class AgentCore:
                 structure_items = [
                     ("開頭", f"以 {language_name} 友善問候，簡要回應使用者的需求。"),
                 ]
-                if _wants("weather"):
+                if has_weather:
                     structure_items.append(
                         ("天氣摘要", "若有天氣資訊，先以一句話簡要說明當地天氣與降雨機率，並註明資料地點、來源與更新時間。")
                     )
-                structure_items.extend([
-                    ("景點推薦", "列出參考資訊中的景點，每個景點包含名稱、地點、簡要說明，並依旅遊型態分類（例如：悠閒散步、文化歷史、自然景觀、健行踏青）。"),
-                    ("建議行程", "根據使用者需求與天氣，提供一條簡單的半日悠閒路線建議（僅串聯工具回傳的景點，不虛構交通時間或順序）。"),
-                    ("結尾", "誠懇邀請使用者補充偏好（例如喜歡藝術、歷史、建築等），以便進一步推薦。"),
-                ])
+                if has_attractions_results:
+                    structure_items.append(
+                        ("景點推薦", "列出參考資訊中的景點，每個景點包含名稱、地點、簡要說明，並依旅遊型態分類（例如：悠閒散步、文化歷史、自然景觀、健行踏青）。")
+                    )
+                if has_attractions_none:
+                    structure_items.append(
+                        ("查無結果", "誠實說明未找到符合條件的景點，並建議使用者調整條件（例如更換分類或行政區）。")
+                    )
+                if has_knowledge:
+                    structure_items.append(
+                        ("相關資訊", "列出參考資訊中的相關知識內容。")
+                    )
+                if has_transport:
+                    structure_items.append(
+                        ("交通資訊", "簡要說明兩地點間的交通方式、距離與時間。")
+                    )
+                if has_hotels:
+                    structure_items.append(
+                        ("住宿推薦", "列出參考資訊中的住宿選項。")
+                    )
+                if has_restaurants:
+                    structure_items.append(
+                        ("餐廳推薦", "列出參考資訊中的餐廳選項。")
+                    )
+                structure_items.append(
+                    ("結尾", "若有資料，誠懇邀請使用者補充偏好以便進一步推薦；若無資料，誠實說明並建議調整查詢條件。")
+                )
                 structure_text = "".join(
                     f"{i}. {title}: {desc}\n" for i, (title, desc) in enumerate(structure_items, 1)
                 )
@@ -1390,15 +1478,37 @@ class AgentCore:
                         retry_structure_items = [
                             ("開頭", f"以 {language_name} 友善問候，簡要回應使用者的需求。"),
                         ]
-                        if _wants("weather"):
+                        if has_weather:
                             retry_structure_items.append(
                                 ("天氣摘要", "若有天氣資訊，先以一句話簡要說明當地天氣與降雨機率，並註明資料地點、來源與更新時間。")
                             )
-                        retry_structure_items.extend([
-                            ("景點推薦", "列出參考資訊中的景點，每個景點包含名稱、地點、簡要說明。"),
-                            ("建議行程", "根據使用者需求（例如「雨天」、「情侶」、「兩三個小時」），給出簡短的參觀建議。"),
-                            ("結尾", "誠懇邀請使用者補充偏好（例如喜歡藝術、歷史、建築等），以便進一步推薦。"),
-                        ])
+                        if has_attractions_results:
+                            retry_structure_items.append(
+                                ("景點推薦", "列出參考資訊中的景點，每個景點包含名稱、地點、簡要說明。")
+                            )
+                        if has_attractions_none:
+                            retry_structure_items.append(
+                                ("查無結果", "誠實說明未找到符合條件的景點，並建議使用者調整條件。")
+                            )
+                        if has_knowledge:
+                            retry_structure_items.append(
+                                ("相關資訊", "列出參考資訊中的相關知識內容。")
+                            )
+                        if has_transport:
+                            retry_structure_items.append(
+                                ("交通資訊", "簡要說明兩地點間的交通方式、距離與時間。")
+                            )
+                        if has_hotels:
+                            retry_structure_items.append(
+                                ("住宿推薦", "列出參考資訊中的住宿選項。")
+                            )
+                        if has_restaurants:
+                            retry_structure_items.append(
+                                ("餐廳推薦", "列出參考資訊中的餐廳選項。")
+                            )
+                        retry_structure_items.append(
+                            ("結尾", "若有資料，誠懇邀請使用者補充偏好以便進一步推薦；若無資料，誠實說明並建議調整查詢條件。")
+                        )
                         retry_structure_text = "".join(
                             f"{i}. {title}: {desc}\n" for i, (title, desc) in enumerate(retry_structure_items, 1)
                         )
@@ -1535,7 +1645,7 @@ class AgentCore:
             sections.append("天氣資訊：" + " | ".join(weather_lines))
 
         if attraction_lines:
-            sections.append("推薦室內景點：\n" + "\n".join(attraction_lines))
+            sections.append("景點推薦：\n" + "\n".join(attraction_lines))
 
         if other_lines:
             sections.append("補充資訊：\n" + "\n".join(other_lines))
