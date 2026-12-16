@@ -52,6 +52,20 @@ class AgentState:
     status: str = "running"  # running, passed, failed, fallback, rejected, review_pending
     metadata: Dict[str, Any] = field(default_factory=dict)
 
+    # Execution status constants (taxonomy per product requirements).
+    # SUCCESS        - 找到符合條件的景點，且回答有資料支持
+    # PARTIAL_SUCCESS- 找到相關景點，但部分條件無法確認
+    # NO_DATA        - 已完成合理搜尋，仍沒有符合條件的資料（不應進入無限 Retry）
+    # TOOL_ERROR     - 資料庫連線失敗、SQL 錯誤或 Timeout（可依錯誤類型進行有限次 Retry）
+    # BLOCKED        - 安全攔截（維持終端狀態，不進入 Retry）
+    STATUS_SUCCESS = "success"
+    STATUS_PARTIAL_SUCCESS = "partial_success"
+    STATUS_NO_DATA = "no_data"
+    STATUS_TOOL_ERROR = "tool_error"
+    STATUS_BLOCKED = "blocked"
+    STATUS_FAILED = "failed"
+    STATUS_RUNNING = "running"
+
     # Safety fields
     safety_violations: List[Dict[str, Any]] = field(default_factory=list)
 

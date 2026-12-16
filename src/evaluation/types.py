@@ -10,6 +10,7 @@ class EvaluatorStatus(str, Enum):
     FAIL = "fail"
     ERROR = "error"
     INSUFFICIENT_EVIDENCE = "insufficient_evidence"
+    UNKNOWN = "unknown"
 
 
 class EvaluationCriterion(str, Enum):
@@ -25,6 +26,14 @@ class EvaluationCriterion(str, Enum):
     PARAMETER_ACCURACY = "parameter_accuracy"
     ANSWER_COMPLETENESS = "answer_completeness"
     REQUIREMENT_MATCHING = "requirement_matching"
+    # Fine-grained groundedness criteria (replaces/augments GROUNDEDNESS)
+    ENTITY_GROUNDING = "entity_grounding"
+    DISTRICT_GROUNDING = "district_grounding"
+    CATEGORY_GROUNDING = "category_grounding"
+    DESCRIPTION_GROUNDING = "description_grounding"
+    ATTRIBUTE_GROUNDING = "attribute_grounding"
+    RECOMMENDATION_GROUNDING = "recommendation_grounding"
+    UNSUPPORTED_CLAIMS = "unsupported_claims"
 
 
 # Criteria whose clear failure forces an overall FAIL (fail-fast), when applicable.
@@ -32,6 +41,11 @@ CRITICAL_CRITERIA = {
     EvaluationCriterion.TOOL_CALLED,
     EvaluationCriterion.TOOL_SUCCESS,
     EvaluationCriterion.GROUNDEDNESS,
+    EvaluationCriterion.ENTITY_GROUNDING,
+    EvaluationCriterion.DISTRICT_GROUNDING,
+    EvaluationCriterion.CATEGORY_GROUNDING,
+    EvaluationCriterion.ATTRIBUTE_GROUNDING,
+    EvaluationCriterion.UNSUPPORTED_CLAIMS,
     EvaluationCriterion.ANSWER_NOT_EMPTY,
     EvaluationCriterion.ANSWER_COMPLETENESS,
 }
@@ -39,6 +53,7 @@ CRITICAL_CRITERIA = {
 # Criteria that should never trigger an unconditional retry on failure.
 NON_RETRYABLE_STATUSES = {
     EvaluatorStatus.INSUFFICIENT_EVIDENCE,
+    EvaluatorStatus.UNKNOWN,
 }
 
 

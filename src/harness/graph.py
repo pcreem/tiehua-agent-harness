@@ -48,9 +48,12 @@ from src.safety import get_guardrails_pipeline
 logger = logging.getLogger(__name__)
 
 # Statuses that, once set, must never be overwritten by downstream nodes.
-TERMINAL_STATUSES = frozenset({"passed", "failed", "fallback", "blocked", "review_rejected"})
+TERMINAL_STATUSES = frozenset({"passed", "failed", "fallback", "blocked", "review_rejected", "no_data"})
 # Safety-block statuses: distinct from ordinary failures, never retryable.
 SAFETY_BLOCK_STATUSES = frozenset({"blocked"})
+# NO_DATA is terminal: reasonable search completed with no matching data,
+# must not enter an infinite retry loop.
+NO_RETRY_TERMINAL_STATUSES = frozenset({"no_data"})
 
 
 # ---------------------------------------------------------------------------
@@ -525,6 +528,20 @@ def _create_retry_decision_node(retry_policy: RetryPolicy):
             agent_state.set_status("passed")
             logger.info("Evaluation passed - stopping")
             return _update_state_with_decision(state, RetryDecision.STOP)
+
+        # NO_DATA: evaluation UNKNOWN/insufficient with no successful tool data
+        # -> terminal, never retry (reasonable search completed, no matching data).
+        if evaluation and evaluation.get("status") in ("unknown", "insufficient_evidence"):
+            has_successful_data = any(
+                e.get("result") is not None
+                and e["result"].get("success", False)
+                and e["result"].get("data", {}).get("results")
+                for e in state.tool_results
+            )
+            if not has_successful_data:
+                agent_state.set_status("no_data")
+                logger.info("NO_DATA: reasonable search completed, no matching data - terminal")
+                return _update_state_with_decision(state, RetryDecision.STOP)
 
         decision = retry_policy.decide(agent_state, errors)
 
