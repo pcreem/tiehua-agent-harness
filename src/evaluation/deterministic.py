@@ -224,6 +224,7 @@ class DeterministicEvaluator:
                 feedback=all_feedback,
                 score=1.0 if passed else 0.0,
                 metadata={"evaluator": self.name, "out_of_scope_refusal": True},
+                retry=False,  # out-of-scope refusal is non-retryable
             )
 
         answer = state.answer or ""
@@ -307,17 +308,18 @@ class DeterministicEvaluator:
         """
         executions: List[Dict[str, Any]] = []
         for call in state.tool_calls:
-            cid = call["call_id"]
+            cid = call.get("call_id")
             result: Optional[Dict[str, Any]] = None
             for tr in state.tool_results:
-                if tr["call_id"] == cid and tr["name"] == call["name"]:
-                    result = tr["result"]
+                if tr.get("call_id") == cid and tr.get("name") == call.get("name"):
+                    result = tr.get("result")
                     break
             executions.append({
                 "call_id": cid,
-                "tool_name": call["name"],
+                "tool_name": call.get("name"),
                 "arguments": call.get("arguments") or {},
                 "result": result,
+                "pairing_status": "matched" if result is not None else "missing_result",
             })
         return executions
 
@@ -415,8 +417,6 @@ class DeterministicEvaluator:
         tool_executions: Dict[str, List[Dict[str, Any]]] = {}
         for tool in required_tools:
             exs = [e for e in executions if e["tool_name"] == tool]
-            for sub_key, sub_info in self.TOOL_SUBSTITUTES.get(tool, {}).items() if isinstance(self.TOOL_SUBSTITUTES.get(tool), dict) else []:
-                pass
             # Handle both old tuple format and new dict format
             substitutes = self.TOOL_SUBSTITUTES.get(tool, [])
             if isinstance(substitutes, dict):
@@ -477,8 +477,19 @@ class DeterministicEvaluator:
                 e for e in all_executions
                 if not (e["result"] is not None and bool(e["result"].get("success", False)))
             ]
-            tool_success_passed = len(successful_executions) > 0
-            tool_success_score = len(successful_executions) / total_executions
+            # TOOL_SUCCESS: every required tool must have at least one success.
+            # A single successful tool must not mask failures in others.
+            tool_success_passed = all(
+                any(e["result"] is not None and bool(e["result"].get("success", False))
+                    for e in tool_executions[t])
+                for t in required_tools
+            )
+            tools_with_success = sum(
+                1 for t in required_tools
+                if any(e["result"] is not None and bool(e["result"].get("success", False))
+                       for e in tool_executions[t])
+            )
+            tool_success_score = tools_with_success / len(required_tools)
             failed_tools = sorted({
                 e["call"]["name"] if "call" in e else e["tool_name"]
                 for e in failed_executions
@@ -1136,9 +1147,11 @@ class DeterministicEvaluator:
         feedback: List[str],
         score: float,
         metadata: dict,
+        retry: Optional[bool] = None,
     ) -> EvaluationResult:
         status = EvaluatorStatus.PASS if passed else EvaluatorStatus.FAIL
-        retry = False if passed else True
+        if retry is None:
+            retry = not passed
         return EvaluationResult(
             status=status,
             score=score,
