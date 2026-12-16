@@ -350,19 +350,34 @@ class IntentRouter:
 
         # ---- 服務項目邊界：僅限天氣與景點查詢 ----
         # 僅允許 weather 與 attraction 意圖，其他（hotel/restaurant/transport/knowledge）
-        # 若全部意圖皆非允許，則標記為 out_of_service_intent，交由 AgentCore 回覆禮貌拒絕。
-        # 若仍有允許意圖保留，則僅忽略不支援的意圖，繼續執行合法的 weather/attraction。
+        # 若查詢中包含任何不支援的意圖，即使同時也有 weather/attraction 關鍵字，
+        # 也必須直接攔截為 out_of_scope，避免誤進 Agent Core 撈取無關景點充數。
         ALLOWED_INTENTS = {IntentType.WEATHER, IntentType.ATTRACTION}
+        NON_ALLOWED_INTENTS = {
+            IntentType.HOTEL, IntentType.RESTAURANT, IntentType.TRANSPORT,
+        }
         filtered_intents = [i for i in decision.intents if i in ALLOWED_INTENTS]
-        if not filtered_intents and decision.intents:
-            # 全部意圖皆不支援，攔截查詢
+        has_non_allowed = any(i in NON_ALLOWED_INTENTS for i in decision.intents)
+
+        if has_non_allowed:
+            # 只要出現飯店/餐廳/交通/活動等不支援意圖，直接攔截，
+            # 不管是否同時也有景點/天氣關鍵字。
+            decision.metadata["service_intent_out_of_scope"] = True
+            decision.metadata["out_of_service_intents"] = [
+                i for i in decision.intents if i in NON_ALLOWED_INTENTS
+            ]
+            decision.intents = []
+            decision.primary_intent = IntentType.UNKNOWN
+            decision.confidence = 0.0
+        elif not filtered_intents and decision.intents:
+            # 全部意圖皆不支援（且無非允許意圖，理論上不會走到這裡，但保留防禦）
             decision.metadata["service_intent_out_of_scope"] = True
             decision.metadata["out_of_service_intents"] = list(decision.intents)
             decision.intents = []
             decision.primary_intent = IntentType.UNKNOWN
             decision.confidence = 0.0
         elif filtered_intents != decision.intents:
-            # 部分意圖不支援，僅記錄並忽略，不攔截合法的 weather/attraction
+            # 部分意圖不支援（但僅是 non-allowed 已在上面攔截，這裡應該不會執行）
             decision.metadata["out_of_service_intents_filtered"] = [
                 i for i in decision.intents if i not in ALLOWED_INTENTS
             ]

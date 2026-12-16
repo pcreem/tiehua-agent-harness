@@ -55,6 +55,22 @@ from src.llm.client import create_llm_client as create_kilo_llm_client
 
 logger = get_logger(__name__)
 
+# OUT_OF_SCOPE intent code -> 自然中文標籤，避免英文程式變數外露給使用者
+OUT_OF_SCOPE_LABELS_ZH = {
+    "hotel": "住宿/飯店預訂",
+    "restaurant": "餐廳/美食訂位",
+    "transport": "大眾運輸時刻表與路線導航",
+    "event": "活動/節慶資訊",
+    "accommodation": "住宿/飯店預訂",
+    "knowledge": "知識庫查詢",
+}
+
+
+def _intent_label_zh(intent_code: str) -> str:
+    """將英文意圖代碼轉為自然中文標籤。"""
+    return OUT_OF_SCOPE_LABELS_ZH.get(intent_code, intent_code)
+
+
 SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢台灣各地的景點、住宿、餐飲、天氣與開車路線資訊。
 
 【服務範圍 - 僅限以下兩項】
@@ -505,9 +521,10 @@ class AgentCore:
         if decision.metadata.get("service_intent_out_of_scope"):
             refused_intents = decision.metadata.get("out_of_service_intents", [])
             state.metadata["service_intent_out_of_scope"] = True
+            refused_zh = "、".join(_intent_label_zh(i) for i in refused_intents)
             state.answer = (
                 f"抱歉，目前本服務僅提供「天氣查詢」與「景點推薦」兩項服務。\n"
-                f"您詢問的「{', '.join(refused_intents)}」尚未納入服務項目，無法提供相關資訊。\n"
+                f"您詢問的「{refused_zh}」尚未納入服務項目，無法提供相關資訊。\n"
                 f"若您有關於{self.SERVICE_CITY_FULL}的天氣或景點需求，歡迎直接告訴我，我很樂意協助。"
             )
             state.add_message("assistant", state.answer)
@@ -552,14 +569,11 @@ class AgentCore:
         # ---- 5. （已移除 RAG 向量搜尋 fallback，僅保留天氣與景點兩項服務） ----
         # 語意模糊查詢（如「下雨天適合去哪」）直接透過 search_attractions 處理，
         # 不再透過 RAG 知識庫補充，確保服務項目純粹。
-        state.metadata["rag_supplemented"] = False
 
         # ---- 6. LLM tool-calling loop（最後保底，讓 LLM 決策剩餘工具） ----
-        # 若規則式分派 + RAG 已取得足夠資料，跳過 LLM 工具決策循環，
+        # 若規則式分派已取得足夠資料，跳過 LLM 工具決策循環，
         # 避免 LLM 重複呼叫已執行過的工具。
-        has_tool_results = any(r.success for r in dispatcher_results) or state.metadata.get(
-            "rag_supplemented", False
-        )
+        has_tool_results = any(r.success for r in dispatcher_results)
         if has_tool_results:
             logger.info("Skipping LLM tool loop: context sufficient from dispatcher/RAG")
         else:
@@ -816,88 +830,6 @@ class AgentCore:
     # ------------------------------------------------------------------
     # Backward-compatible helpers (kept for tests)
     # ------------------------------------------------------------------
-
-    def _try_vector_search_fallback(self, state) -> bool:
-        query = state.query or ""
-        if not query.strip():
-            return False
-
-        # 避免重複呼叫 search_knowledge
-        if state.has_called_tool("search_knowledge"):
-            return False
-
-        q_lower = query.lower()
-
-        # 語意模糊查詢關鍵字：即使規則式分派已有結果，也補充 RAG
-        semantic_indicators = [
-            "室內", "室内", "indoor", "戶外", "户外", "outdoor",
-            "下雨", "雨天", "雨", "rain", "rainy",
-            "適合", "suitable", "推薦", "recommend",
-            "文化", "culture", "歷史", "history",
-            "親子", "family", "兒童", "kids",
-            "放鬆", "relax", "躺平", "chill",
-        ]
-        is_semantic_query = any(k in q_lower for k in semantic_indicators)
-
-        # 如果已有工具結果，只有語意模糊查詢才補充 RAG
-        if state.tool_results and not is_semantic_query:
-            return False
-
-        # 檢查是否為旅遊相關查詢（無工具結果時的保底）
-        if not state.tool_results:
-            travel_keywords = (
-                WEATHER_KEYWORDS + ATTRACTION_KEYWORDS + ACCOMMODATION_KEYWORDS +
-                FOOD_KEYWORDS + EVENT_KEYWORDS + TRANSPORT_KEYWORDS +
-                ["台灣", "台北", "新北", "桃園", "台中", "台南", "高雄", "宜蘭",
-                 "花蓮", "台東", "澎湖", "金門", "馬祖", "基隆", "新竹", "苗栗",
-                 "彰化", "南投", "雲林", "嘉義", "屏東", "連江", "景點", "天氣",
-                 "住宿", "餐廳", "活動", "交通", "旅遊", "旅行"]
-            )
-            if not any(k in q_lower for k in travel_keywords):
-                return False
-
-        # 使用決策階段已解析的城市，避免重新解析導致不一致
-        intent_classification = state.metadata.get("intent_classification", {})
-        decision_city = intent_classification.get("city")
-        if not decision_city:
-            # 沒有明確城市時，不應該回傳其他縣市資料充數；寧可返回 0 筆
-            return False
-
-        # 標準化城市名稱（向量資料庫使用「臺南市」等完整名稱）
-        from src.tools.attractions import CITY_NAME_MAP
-        city_std = CITY_NAME_MAP.get(decision_city, decision_city)
-        language = state.language or "zh-TW"
-
-        try:
-            result = self._execute_tool_fn("search_knowledge", {
-                "query": query,
-                "city": city_std,
-                "language": language,
-                "limit": 5,
-            })
-            res_dict = self._normalize_tool_result(result)
-
-            state.add_tool_call("search_knowledge", {"query": query, "city": city_std, "language": language, "limit": 5}, "vector_fallback")
-            state.add_tool_result("search_knowledge", {"query": query, "city": city_std, "language": language, "limit": 5}, res_dict, "vector_fallback")
-            state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id="vector_fallback")
-
-            if res_dict and res_dict.get("success"):
-                results = res_dict.get("results", [])
-                # 強制城市過濾：只保留與決策城市一致的結果，寧可 0 筆也不可回傳其他縣市
-                city_filtered = [
-                    r for r in results
-                    if (r.get("city") or "").replace("臺", "台") == city_std.replace("臺", "台")
-                ]
-                if city_filtered:
-                    # 更新結果為經過過濾後的資料
-                    res_dict["results"] = city_filtered
-                    res_dict["count"] = len(city_filtered)
-                    state.metadata["rag_supplemented"] = True
-                    return True
-        except Exception as exc:
-            logger.warning("vector_search_fallback_failed", extra={"query": query, "error": str(exc)})
-
-        return False
 
     def _build_fallback_answer(self, state) -> str:
         return self._synthesize_answer(state)
@@ -1374,11 +1306,12 @@ class AgentCore:
                 "2. 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.）。",
                 f"3. 語氣需符合所選角色（在地導遊親切口語 / 專業客服結構化正式 / 文化專家具文化解說深度）。",
                 f"4. 所有景點、天氣、資訊必須來自參考資訊，禁止虛構工具未回傳的內容。",
-                f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。若資料庫未提供某欄位（例如室內/戶外、親子適合度），必須誠實說「資料庫未提供此資訊，無法確認」，不得自行推測。\n"
+                f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。若資料庫未提供某欄位（例如室內/戶外、親子適合度），必須誠實說「資料庫未提供此資訊，無法確認」，不得自行推測。**多個景點若都缺少相同欄位，請合併成一句說明，避免重複刷屏**。",
                 f"6. 不要規劃多日行程、不要規劃景點順序、不要虛構交通路線，只呈現工具回傳的單一查詢結果。\n"
                 f"7. 行政區一致性：所有推薦景點的行政區必須與使用者查詢的行政區一致，不得混入其他行政區的景點。\n"
                 f"8. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀；若資料庫未提供室內/戶外屬性，必須誠實說明無法確認。\n"
-                f"9. 嚴禁使用簡體中文，全文必須使用繁體中文撰寫，不得混用簡體字（例如「很高兴」、「协助」等）。",
+                f"9. 結尾誘導必須嚴格收斂在系統支援的功能（查詢台北市行政區景點、查詢未來 7 天天氣）。**不要誘導使用者補充飯店早餐、公車班次等系統無法處理的條件**。\n"
+                f"10. 嚴禁使用簡體中文，全文必須使用繁體中文撰寫，不得混用簡體字（例如「很高兴」、「协助」等）。",
             ]
         )
         sys_prompt = "\n".join(sys_prompt_lines)
@@ -1443,11 +1376,12 @@ class AgentCore:
                     "2. 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.）。\n"
                     f"3. 語氣需符合所選角色（在地導遊親切口語 / 專業客服結構化正式 / 文化專家具文化解說深度）。\n"
                     f"4. 所有景點、天氣、資訊必須來自參考資訊，禁止虛構工具未回傳的內容。\n"
-                    f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。若資料庫未提供某欄位（例如室內/戶外、親子適合度），必須誠實說「資料庫未提供此資訊，無法確認」，不得自行推測。\n"
+                    f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。若資料庫未提供某欄位（例如室內/戶外、親子適合度），必須誠實說「資料庫未提供此資訊，無法確認」，不得自行推測。**多個景點若都缺少相同欄位，請合併成一句說明，避免重複刷屏**。\n"
                     f"6. 不要規劃多日行程、不要規劃景點順序、不要虛構交通路線，只呈現工具回傳的單一查詢結果。\n"
                     f"7. 行政區一致性：所有推薦景點的行政區必須與使用者查詢的行政區一致，不得混入其他行政區的景點。\n"
                     f"8. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀；若資料庫未提供室內/戶外屬性，必須誠實說明無法確認。\n"
-                    f"9. 嚴禁使用簡體中文，全文必須使用繁體中文撰寫，不得混用簡體字（例如「很高兴」、「协助」等）。"
+                    f"9. 結尾誘導必須嚴格收斂在系統支援的功能（查詢台北市行政區景點、查詢未來 7 天天氣）。**不要誘導使用者補充飯店早餐、公車班次等系統無法處理的條件**。\n"
+                    f"10. 嚴禁使用簡體中文，全文必須使用繁體中文撰寫，不得混用簡體字（例如「很高兴」、「协助」等）。"
                 )
 
                 response = self.llm_client.complete(
@@ -1527,11 +1461,12 @@ class AgentCore:
                             "2. 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.）。\n"
                             f"3. 語氣需符合所選角色（在地導遊親切口語 / 專業客服結構化正式 / 文化專家具文化解說深度）。\n"
                             f"4. 所有景點、天氣、資訊必須來自參考資訊，禁止虛構工具未回傳的內容。\n"
-                            f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。若資料庫未提供某欄位，必須誠實說「資料庫未提供此資訊，無法確認」，不得自行推測。\n"
+                            f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。若資料庫未提供某欄位，必須誠實說「資料庫未提供此資訊，無法確認」，不得自行推測。**多個景點若都缺少相同欄位，請合併成一句說明，避免重複刷屏**。\n"
                             f"6. 不要規劃多日行程、不要虛構交通時間或營業時間（僅允許簡單半日路線串聯工具回傳的景點），只呈現工具回傳的單一查詢結果。\n"
                             f"7. 行政區一致性：所有推薦景點的行政區必須與使用者查詢的行政區一致，不得混入其他行政區的景點。\n"
                             f"8. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀；若資料庫未提供室內/戶外屬性，必須誠實說明無法確認。\n"
-                            f"9. 嚴禁使用簡體中文，全文必須使用繁體中文撰寫，不得混用簡體字（例如「很高兴」、「协助」等）。"
+                            f"9. 結尾誘導必須嚴格收斂在系統支援的功能（查詢台北市行政區景點、查詢未來 7 天天氣）。**不要誘導使用者補充飯店早餐、公車班次等系統無法處理的條件**。\n"
+                            f"10. 嚴禁使用簡體中文，全文必須使用繁體中文撰寫，不得混用簡體字（例如「很高兴」、「协助」等）。"
                         )
                         continue
                     else:
@@ -1744,8 +1679,6 @@ class AgentCore:
     def _call_llm(self, messages, tools, temperature=None, max_tokens=None):
         from src.observability import trace_llm_call, get_logger
         from src.llm.types import LLMMessage, LLMTool, ModelExhaustedError
-
-        logger = get_logger(__name__)
 
         llm_messages = []
         for msg in messages:
