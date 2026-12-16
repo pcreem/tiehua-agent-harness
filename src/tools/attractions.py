@@ -353,6 +353,8 @@ dataset_manager = AttractionDatasetManager()
 # ---------------------------------------------------------------------- #
 # Input / output schemas
 # ---------------------------------------------------------------------- #
+from src.data.retrieval import multi_stage_search, parse_query
+
 class AttractionSearchInput(BaseModel):
     """Input schema for attraction search tool."""
     city: str = Field(..., description="City name (e.g., Taitung, Taipei, 台東, 台北)")
@@ -366,6 +368,12 @@ class AttractionSearchInput(BaseModel):
     lat: Optional[float] = Field(None, description="Reference latitude for distance sorting")
     lon: Optional[float] = Field(None, description="Reference longitude for distance sorting")
     is_free: Optional[bool] = Field(None, description="Filter by free admission")
+    # New: free-text query triggers multi-stage retrieval (exact -> semantic -> relaxation -> FTS5).
+    query: Optional[str] = Field(None, description="Free-text natural-language query for multi-stage retrieval")
+    suitable_for: Optional[List[str]] = Field(None, description="Filter by suitable audience: 親子, 長輩, 情侶, 獨行")
+    activity_types: Optional[List[str]] = Field(None, description="Filter by activity types: 散步, 健行, 賞景, 野餐, 露營, 購物, 泡湯")
+    features: Optional[List[str]] = Field(None, description="Filter by features (free-text match)")
+    rainy_day_suitable: Optional[str] = Field(None, description="Filter by rainy-day suitability: suitable, partially, unsuitable")
 
     @field_validator("lat")
     @classmethod
@@ -412,6 +420,13 @@ class AttractionResult(BaseModel):
     social_media: Optional[List[Dict[str, Any]]] = None
     attraction_classes: Optional[List[int]] = None
     distance_km: Optional[float] = None
+    # New attribute fields (evidence-graded: unknown when not verified).
+    suitable_for: List[str] = Field(default_factory=list)
+    activity_types: List[str] = Field(default_factory=list)
+    features: List[str] = Field(default_factory=list)
+    family_friendly: Optional[str] = None
+    rainy_day_suitable: Optional[str] = None
+    data_confidence: Optional[str] = None
 
     def keys(self):
         """Backward-compatible dict-style .keys() for tests."""
@@ -544,6 +559,86 @@ class AttractionsTool(BaseTool):
         # Filter by city
         city_filtered = [a for a in attractions if self._matches_city(a, search_city)]
 
+        # Multi-stage retrieval path: triggered when a free-text query is provided.
+        # Stages: exact search -> semantic mapping -> controlled relaxation -> FTS5.
+        # Hard constraints (district) are never relaxed; results are deduped & ranked.
+        if input.query:
+            category_filter = input.category if input.category else None
+            ms_results = multi_stage_search(
+                city_filtered,
+                query=input.query,
+                district=input.district,
+                category=category_filter,
+                indoor_outdoor=input.indoor_outdoor,
+                limit=input.limit,
+                language=input.language,
+            )
+
+            # Post-filters not covered by multi-stage parsing.
+            if input.suitable_for:
+                aud = set(input.suitable_for)
+                ms_results = [
+                    a for a in ms_results
+                    if aud.intersection(set(a.get("suitable_for", []) or []))
+                ]
+            if input.activity_types:
+                acts = set(input.activity_types)
+                ms_results = [
+                    a for a in ms_results
+                    if acts.intersection(set(a.get("activity_types", []) or []))
+                ]
+            if input.features:
+                feats = set(input.features)
+                ms_results = [
+                    a for a in ms_results
+                    if feats.intersection(set(a.get("features", []) or []))
+                ]
+            if input.rainy_day_suitable:
+                ms_results = [
+                    a for a in ms_results
+                    if (a.get("rainy_day_suitable") or "").lower() == input.rainy_day_suitable.lower()
+                ]
+            if input.is_free is not None:
+                ms_results = [
+                    a for a in ms_results if a.get("is_free") is input.is_free
+                ]
+
+            # Distance sort if reference lat/lon provided
+            if input.lat is not None and input.lon is not None and ms_results:
+                def _dist_ms(a: Dict[str, Any]) -> float:
+                    lat = a.get("latitude")
+                    lon = a.get("longitude")
+                    if lat is None or lon is None:
+                        return float("inf")
+                    return self._haversine_km(input.lat, input.lon, float(lat), float(lon))
+
+                ms_results.sort(key=_dist_ms)
+
+            limited = ms_results[:input.limit]
+            searched_district = input.district
+
+            # Convert to output format
+            results = [self._attraction_to_result(a) for a in limited]
+
+            output = AttractionSearchOutput(
+                city=search_city,
+                category=category_filter,
+                count=len(results),
+                results=results,
+                language=language,
+                metadata={
+                    "dataset_total": len(attractions),
+                    "dataset_source": dataset.get("source", "交通部觀光署開放資料"),
+                    "dataset_url": dataset.get("url", "https://admin.taiwan.net.tw/"),
+                    "dataset_last_updated": dataset.get("last_updated"),
+                    "provider_id": dataset.get("provider_id"),
+                    "searched_district": searched_district,
+                    "retrieval": "multi_stage",
+                }
+            )
+            return ToolResult.ok(output)
+
+        # --- Legacy exact-filter path (no free-text query) ---
         # District filter: explicit district required; no match -> empty result.
         district = input.district
         searched_district = None
@@ -665,6 +760,12 @@ class AttractionsTool(BaseTool):
             social_media=a.get("social_media"),
             attraction_classes=a.get("attraction_classes"),
             distance_km=a.get("_distance_km"),
+            suitable_for=a.get("suitable_for", []),
+            activity_types=a.get("activity_types", []),
+            features=a.get("features", []),
+            family_friendly=a.get("family_friendly"),
+            rainy_day_suitable=a.get("rainy_day_suitable"),
+            data_confidence=a.get("data_confidence"),
         )
 
 
@@ -975,15 +1076,21 @@ class AttractionComparisonTool(BaseTool):
 # Convenience functions
 # ---------------------------------------------------------------------- #
 def search_attractions(city: str, category: str = "", language: str = "zh-TW", limit: int = 20,
+                       district: Optional[str] = None,
                        indoor_outdoor: Optional[str] = None, family_suitability: Optional[str] = None,
                        lat: Optional[float] = None, lon: Optional[float] = None,
-                       is_free: Optional[bool] = None, attraction_classes: Optional[List[int]] = None):
+                       is_free: Optional[bool] = None, attraction_classes: Optional[List[int]] = None,
+                       query: Optional[str] = None, suitable_for: Optional[List[str]] = None,
+                       activity_types: Optional[List[str]] = None, features: Optional[List[str]] = None,
+                       rainy_day_suitable: Optional[str] = None):
     """Convenience function for direct attraction search."""
     tool = AttractionsTool()
     return tool(AttractionSearchInput(
-        city=city, category=category, language=language, limit=limit,
+        city=city, district=district, category=category, language=language, limit=limit,
         indoor_outdoor=indoor_outdoor, family_suitability=family_suitability,
         lat=lat, lon=lon, is_free=is_free, attraction_classes=attraction_classes,
+        query=query, suitable_for=suitable_for, activity_types=activity_types,
+        features=features, rainy_day_suitable=rainy_day_suitable,
     ))
 
 
