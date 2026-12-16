@@ -104,8 +104,8 @@ SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢「臺�
 
 【回答規則】
 - 語言：跟著使用者語言走（中文問就中文答）
-- 長度：150-300 字，不要太長
-- 推薦景點數量：建議列 3-4 個，不要過多。如果空間不夠，寧可減少景點數量（例如只列 3 個），也不要把景點介紹斷尾。
+- 長度：150-250 字，不要超過 250 字
+- 推薦景點數量：建議列 2-3 個，不要超過 3 個。
 - 必須用工具回傳的真實資料（含 description），禁止虛構景點、細節、房價、票價或任何價格資訊
 - **禁止逐字複製貼上 description 全文**：請根據工具回傳的 description 進行自然摘要，每個景點用 2～3 句話提煉出最大特色（必須完全忠於原文事實，不可腦補），確保句子完整不中斷。
 - 輸出景點名稱時，請將底線 _ 替換為空格或連接號。
@@ -256,7 +256,7 @@ class AgentCore:
         base_url: str = "https://ai-gateway.kilo.ai/api/v1",
         max_tool_calls: int = 4,
         temperature: float = 0.3,
-        max_tokens: int = 2048,
+        max_tokens: int = 4096,
         llm_client=None,
         fallback_models: Optional[List[str]] = None,
         prompt_manager=None,
