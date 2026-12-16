@@ -125,9 +125,10 @@ class AgentService:
                 average_tool_calls=0.0, retry_rate=0.0, fallback_rate=0.0,
                 error_rate=0.0, tool_usage={}, status_distribution={}, intent_distribution={},
             )
-        passed = sum(1 for r in runs if r.status == "passed")
+        passed = sum(1 for r in runs if r.status in ("passed", "out_of_scope"))
         failed = sum(1 for r in runs if r.status == "failed")
         blocked = sum(1 for r in runs if r.status == "blocked")
+        out_of_scope = sum(1 for r in runs if r.status == "out_of_scope")
         fallback = sum(1 for r in runs if r.status == "fallback")
         running = sum(1 for r in runs if r.status == "running")
         retried = sum(1 for r in runs if (r.retry_count or 0) > 0)

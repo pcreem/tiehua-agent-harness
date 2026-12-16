@@ -522,7 +522,7 @@ class AgentCore:
                 f"若您有關於{self.SERVICE_CITY_FULL}的天氣或景點需求，歡迎直接告訴我，我很樂意協助。"
             )
             state.add_message("assistant", state.answer)
-            state.set_status("blocked")
+            state.set_status("out_of_scope")
             return state
 
         # Unsupported intent (hotel/restaurant/transport/knowledge): refuse.
@@ -537,7 +537,7 @@ class AgentCore:
                 f"若您有關於{self.SERVICE_CITY_FULL}的天氣或景點需求，歡迎直接告訴我，我很樂意協助。"
             )
             state.add_message("assistant", state.answer)
-            state.set_status("blocked")
+            state.set_status("out_of_scope")
             return state
 
         # ---- 3. Tool execution state management (prevent duplicate calls) ---

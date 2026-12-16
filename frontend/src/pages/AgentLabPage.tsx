@@ -126,10 +126,23 @@ export default function AgentLabPage() {
       case "fallback": return "bg-[#FEF3C7] text-[#d97706]";
       case "blocked": return "bg-[#F3F4F6] text-[#6B7280]";
       case "no_data": return "bg-[#F3F4F6] text-[#6B7280]";
-      case "out_of_scope": return "bg-[#F3F4F6] text-[#6B7280]";
+      case "out_of_scope": return "bg-[#E3F2FD] text-[#1e40af]";
       case "running": return "bg-[#DBEAFE] text-[#1e40af]";
       default: return "bg-[#E9F0E9] text-[#27332F]";
     }
+  };
+
+  // 評估項目中文標籤（英文 key + 說明）
+  const evalCriterionLabel = (name: string) => {
+    const labelMap: Record<string, string> = {
+      tool_called: "必要工具呼叫 (tool_called)",
+      tool_success: "工具執行成功 (tool_success)",
+      parameter_accuracy: "查詢參數正確 (parameter_accuracy)",
+      answer_completeness: "回答完整性 (answer_completeness)",
+      groundedness: "回答資料根據性 (groundedness)",
+      requirement_matching: "回應切題度 (requirement_matching)",
+    };
+    return labelMap[name] || name;
   };
 
   // 評估項目通過條件說明
@@ -230,7 +243,7 @@ export default function AgentLabPage() {
         <div className="text-xs text-[#6B7280] mt-3">
           統計來自此環境 SQLite `agent_runs` 歷史紀錄，可能包含開發操作；不等同固定測試集品質分數。<br />
           • 總執行次數：所有 Agent Run 筆數。<br />
-          • 成功率：`status = "passed"` 筆數 &#247; 總次數 &#215; 100%。<br />
+          • 成功率：`status = "passed"` 或 `status = "out_of_scope"` 筆數 &#247; 總次數 &#215; 100%。<br />
           • 重試率：`retry_count &gt; 0` 筆數 &#247; 總次數 &#215; 100%。<br />
           • 平均耗時：有 `duration_ms` 執行的平均值（毫秒）。
         </div>
@@ -266,21 +279,34 @@ export default function AgentLabPage() {
                       <th className="text-left pb-1 text-[#6B7280]">耗時</th>
                       <th className="text-left pb-1 text-[#6B7280]">工具</th>
                       <th className="text-left pb-1 text-[#6B7280]">重試</th>
+                      <th className="text-left pb-1 text-[#6B7280]">評估分數</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#DCE3DD]">
                     {runs.length === 0 ? (
                       <tr><td colSpan={5} className="p-3 text-center text-[#6B7280]">{runsError || "尚無執行紀錄"}</td></tr>
                     ) : (
-                      runs.map((run) => (
-                        <tr key={run.run_id} onClick={() => setSelectedRun(run)} className="hover:bg-[#E9F0E9] cursor-pointer group">
-                          <td className="p-1 truncate max-w-[160px]">{run.query}</td>
-                          <td className="p-1"><span className={`px-2 py-0.5 rounded text-xs font-medium ${statusColor(run.status)}`}>{run.status}</span></td>
-                          <td className="p-1">{run.duration_ms} ms</td>
-                          <td className="p-1">{run.tool_calls?.length || 0}</td>
-                          <td className="p-1">{run.retry_count || 0}</td>
-                        </tr>
-                      ))
+                      runs.map((run) => {
+                        const isSelected = selectedRun?.run_id === run.run_id;
+                        return (
+                          <tr
+                            key={run.run_id}
+                            onClick={() => setSelectedRun(run)}
+                            className={`cursor-pointer group transition-colors ${isSelected ? "bg-[#E0F2FE]" : "hover:bg-[#E9F0E9]"}`}
+                          >
+                            <td className="p-1 truncate max-w-[160px]">{run.query}</td>
+                            <td className="p-1"><span className={`px-2 py-0.5 rounded text-xs font-medium ${statusColor(run.status)}`}>{run.status}</span></td>
+                            <td className="p-1">{run.duration_ms} ms</td>
+                            <td className="p-1">{run.tool_calls?.length || 0}</td>
+                            <td className="p-1">{run.retry_count || 0}</td>
+                            <td className="p-1">
+                              <span className={`text-[10px] font-medium ${isSelected ? "text-[#1e40af]" : "text-[#6B7280]"}`}>
+                                {run.evaluation_score ?? run.score ?? "—"}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -413,7 +439,7 @@ export default function AgentLabPage() {
                     <div key={idx} className="p-2 rounded-xl border border-[#DCE3DD] flex items-center justify-between">
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 mb-0.5">
-                          <div className="font-medium text-[#27332F] text-sm">{item.name}</div>
+                          <div className="font-medium text-[#27332F] text-sm">{evalCriterionLabel(item.name)}</div>
                           {item.passed ? (
                             <span className="text-[10px] bg-[#DCFCE7] text-[#166534] px-1.5 py-0.5 rounded">通過</span>
                           ) : (
@@ -422,8 +448,12 @@ export default function AgentLabPage() {
                         </div>
                         {item.reason && (
                           <div className="mt-0.5 flex items-center gap-1">
-                            <span className="text-[9px] text-[#dc2626] font-medium">失敗原因：</span>
-                            <span className="text-[9px] text-[#7f1d1d] truncate">{item.reason}</span>
+                            <span className={`text-[9px] font-medium ${item.passed ? "text-[#166534]" : "text-[#dc2626]"}`}>
+                              {item.passed ? "說明：" : "失敗原因："}
+                            </span>
+                            <span className={`text-[9px] truncate ${item.passed ? "text-[#4B5563]" : "text-[#7f1d1d]"}`}>
+                              {item.reason}
+                            </span>
                           </div>
                         )}
                         {evalCriterionDesc(item.name) && (

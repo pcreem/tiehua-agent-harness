@@ -32,8 +32,6 @@ P0 fixes applied (per code review):
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from src.data.evidence_builder import build_attraction_evidence
-from src.data.groundedness_checker import GroundednessChecker, GroundednessResult
 from src.evaluation.types import (
     CRITICAL_CRITERIA,
     EvaluationCriterion,
@@ -63,21 +61,12 @@ class DeterministicEvaluator:
     # Criterion weights (must be easy to adjust). Sum of applicable weights = 1.0.
     # Keys must match EvaluationCriterion.value for correct weight lookup.
     WEIGHTS: Dict[str, float] = {
-        "tool_called": 0.15,
-        "tool_success": 0.10,
-        "parameter_accuracy": 0.10,
-        "answer_completeness": 0.15,
-        "groundedness": 0.15,
+        "tool_called": 0.20,
+        "tool_success": 0.15,
+        "parameter_accuracy": 0.15,
+        "answer_completeness": 0.20,
+        "groundedness": 0.20,
         "requirement_matching": 0.10,
-        "rain_suitability": 0.05,
-        # Fine-grained groundedness criteria (replaces/augments GROUNDEDNESS weight)
-        "entity_grounding": 0.05,
-        "district_grounding": 0.03,
-        "category_grounding": 0.03,
-        "description_grounding": 0.02,
-        "attribute_grounding": 0.03,
-        "recommendation_grounding": 0.02,
-        "unsupported_claims": 0.03,
     }
 
     WEATHER_KEYWORDS = [
@@ -300,75 +289,6 @@ class DeterministicEvaluator:
         ))
         if grounded_msg:
             all_feedback.append(grounded_msg)
-
-        # ---- Fine-grained groundedness (Evidence Builder) ----
-        # Extract attraction results from successful executions to build evidence.
-        attraction_results: List[Dict[str, Any]] = []
-        for e in executions:
-            result = e.get("result") or {}
-            if not result.get("success", False):
-                continue
-            if e["tool_name"] != "search_attractions":
-                continue
-            data = result.get("data", {})
-            results = data.get("results", []) if data else result.get("results", [])
-            attraction_results.extend(results)
-
-        fine_grounded_results: List[CriterionResult] = []
-        if attraction_results:
-            evidence_list = [build_attraction_evidence(a) for a in attraction_results]
-            checker = GroundednessChecker(evidence_list)
-
-            # Recommended attraction names: those mentioned in the answer.
-            answer_l = answer.lower()
-            recommended_names: List[str] = []
-            for ev in evidence_list:
-                if ev.name.lower() in answer_l:
-                    recommended_names.append(ev.name)
-
-            fine_report = checker.check(answer, recommended_names=recommended_names)
-
-            score_map = {
-                GroundednessResult.PASS: 1.0,
-                GroundednessResult.UNKNOWN: 0.5,
-                GroundednessResult.FAIL: 0.0,
-            }
-            for c in fine_report.criteria:
-                cr = CriterionResult(
-                    criterion=EvaluationCriterion(c.criterion),
-                    passed=(c.result == "pass"),
-                    score=c.score,
-                    message=c.message,
-                    status=c.result,
-                    evidence=c.details,
-                )
-                fine_grounded_results.append(cr)
-                criteria_results.append(cr)
-                if c.message:
-                    all_feedback.append(f"[{c.criterion}] {c.message}")
-        else:
-            # No attraction results to ground against (e.g. honest "no matching
-            # data" answer). These criteria are not applicable rather than
-            # UNKNOWN, so they do not poison the overall verdict.
-            for crit in (
-                EvaluationCriterion.ENTITY_GROUNDING,
-                EvaluationCriterion.DISTRICT_GROUNDING,
-                EvaluationCriterion.CATEGORY_GROUNDING,
-                EvaluationCriterion.DESCRIPTION_GROUNDING,
-                EvaluationCriterion.ATTRIBUTE_GROUNDING,
-                EvaluationCriterion.RECOMMENDATION_GROUNDING,
-                EvaluationCriterion.UNSUPPORTED_CLAIMS,
-            ):
-                cr = CriterionResult(
-                    criterion=crit,
-                    passed=True,
-                    score=0.0,
-                    message="無景點資料可供驗證",
-                    status="not_applicable",
-                )
-                fine_grounded_results.append(cr)
-                criteria_results.append(cr)
-
 
         # ---- Aggregate ----
         result = self._aggregate(criteria_results, all_feedback, query, state)

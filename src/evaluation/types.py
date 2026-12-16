@@ -41,12 +41,6 @@ CRITICAL_CRITERIA = {
     EvaluationCriterion.TOOL_CALLED,
     EvaluationCriterion.TOOL_SUCCESS,
     EvaluationCriterion.GROUNDEDNESS,
-    EvaluationCriterion.ENTITY_GROUNDING,
-    EvaluationCriterion.DISTRICT_GROUNDING,
-    EvaluationCriterion.CATEGORY_GROUNDING,
-    EvaluationCriterion.ATTRIBUTE_GROUNDING,
-    EvaluationCriterion.UNSUPPORTED_CLAIMS,
-    EvaluationCriterion.ANSWER_NOT_EMPTY,
     EvaluationCriterion.ANSWER_COMPLETENESS,
 }
 

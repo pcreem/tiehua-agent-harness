@@ -515,7 +515,8 @@ class ChatService:
             add("tool_completed", node_name=name, payload={"output": tr.get("result"), "success": tr.get("result", {}).get("success") if isinstance(tr.get("result"), dict) else None})
             db.add(ToolExecution(
                 run_id=run_id, tool_name=name,
-                input=str(tr.get("arguments")), output=str(tr.get("result")),
+                input=json.dumps(tr.get("arguments") or {}, ensure_ascii=False),
+                output=json.dumps(tr.get("result") or {}, ensure_ascii=False),
                 status="success" if (isinstance(tr.get("result"), dict) and tr.get("result", {}).get("success")) else "failed",
             ))
         add("run_completed", payload={"run_id": run_id, "status": status})
@@ -547,7 +548,7 @@ class ChatService:
         # Evaluation.status 由 evaluation 回傳的 status 決定；若 evaluation_raw 為 None，
         # 則以 run status 判斷（blocked = 誠實拒答 = passed）
         eval_raw_status = evaluation_raw.get("status") if isinstance(evaluation_raw, dict) else None
-        eval_db_status = "passed" if (eval_raw_status == "passed" or status in ("passed", "blocked")) else "failed"
+        eval_db_status = "passed" if (eval_raw_status in ("pass", "passed") or status in ("passed", "blocked")) else "failed"
         db.add(Evaluation(
             run_id=run_id,
             status=eval_db_status,
