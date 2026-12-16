@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { Activity, CheckCircle, RefreshCw, Clock } from "lucide-react";
 import { agentService } from "@/services/index";
 
@@ -39,24 +39,6 @@ export default function AgentLabPage() {
       setRunsError("無法載入執行紀錄，請確認後端服務正常。");
     }
   };
-
-  const loadRunDetail = useCallback(async (runId: string) => {
-    try {
-      const [tRes, tlRes, eRes] = await Promise.all([
-        agentService.getRunTraces(runId),
-        agentService.getRunTools(runId),
-        agentService.getRunEvaluation(runId),
-      ]);
-      setSelectedRun({
-        ...selectedRun,
-        traces: tRes.data || [],
-        tools: tlRes.data || [],
-        evaluation: eRes.data || null,
-      });
-    } catch (e) {
-      console.error(e);
-    }
-  }, []);
 
   const rerunSelected = async () => {
     if (!selectedRun?.run_id) return;
@@ -128,16 +110,30 @@ export default function AgentLabPage() {
   const isSelected = (runId: string) => selectedRun?.run_id === runId;
   const isExpanded = (runId: string) => expanded.has(runId);
 
-  const toggleRun = (run: any) => {
+  const toggleRun = async (run: any) => {
     if (isSelected(run.run_id)) {
       setSelectedRun(null);
       setExpanded(new Set());
     } else {
       setSelectedRun(run);
       if (!run.traces) {
-        loadRunDetail(run.run_id);
+        try {
+          const [tRes, tlRes, eRes] = await Promise.all([
+            agentService.getRunTraces(run.run_id),
+            agentService.getRunTools(run.run_id),
+            agentService.getRunEvaluation(run.run_id),
+          ]);
+          setSelectedRun((prev: any) => ({
+            ...prev,
+            traces: tRes.data || [],
+            tools: tlRes.data || [],
+            evaluation: eRes.data || null,
+          }));
+        } catch (e) {
+          console.error(e);
+        }
       }
-      setExpanded((prev) => new Set([...prev, run.run_id]));
+      setExpanded((prev: Set<string>) => new Set([...prev, run.run_id]));
     }
   };
 
