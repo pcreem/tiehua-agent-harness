@@ -6,12 +6,13 @@ export default function AgentLabPage() {
   const [metrics, setMetrics] = useState<any>(null);
   const [runs, setRuns] = useState<any[]>([]);
   const [selectedRun, setSelectedRun] = useState<any>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [runsError, setRunsError] = useState<string | null>(null);
   const [metricsError, setMetricsError] = useState<string | null>(null);
   const [copiedToolIds, setCopiedToolIds] = useState<Set<string>>(new Set());
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     fetchMetrics();
@@ -40,6 +41,51 @@ export default function AgentLabPage() {
     }
   };
 
+  const loadRunDetail = async (runId: string) => {
+    setDetailLoading(true);
+    setDetailError(null);
+    try {
+      const [tRes, tlRes, eRes] = await Promise.all([
+        agentService.getRunTraces(runId),
+        agentService.getRunTools(runId),
+        agentService.getRunEvaluation(runId),
+      ]);
+      if (selectedRun?.run_id !== runId) return;
+      setSelectedRun((prev: any) => ({
+        ...prev,
+        traces: tRes.data || [],
+        tools: tlRes.data || [],
+        evaluation: eRes.data || null,
+      }));
+    } catch (e) {
+      console.error(e);
+      if (selectedRun?.run_id === runId) {
+        setDetailError("無法載入詳細追蹤資料，請重新選取。");
+      }
+    } finally {
+      if (selectedRun?.run_id === runId) {
+        setDetailLoading(false);
+      }
+    }
+  };
+
+  const closeRun = () => {
+    setSelectedRun(null);
+    setDetailLoading(false);
+    setDetailError(null);
+  };
+
+  const toggleRun = async (run: any) => {
+    if (selectedRun?.run_id === run.run_id) {
+      closeRun();
+    } else {
+      setSelectedRun(run);
+      if (!run.traces) {
+        await loadRunDetail(run.run_id);
+      }
+    }
+  };
+
   const rerunSelected = async () => {
     if (!selectedRun?.run_id) return;
     setLoading(true);
@@ -48,8 +94,9 @@ export default function AgentLabPage() {
       const res = await agentService.retryRun(selectedRun.run_id);
       const full = await agentService.getRun(res.data.run_id);
       setSelectedRun(full.data);
+      setDetailLoading(false);
+      setDetailError(null);
       await Promise.all([fetchRuns(), fetchMetrics()]);
-      setExpanded(new Set());
     } catch (e) {
       console.error(e);
       setActionError("重新執行失敗，請確認後端服務正常後再試一次。");
@@ -108,34 +155,6 @@ export default function AgentLabPage() {
   };
 
   const isSelected = (runId: string) => selectedRun?.run_id === runId;
-  const isExpanded = (runId: string) => expanded.has(runId);
-
-  const toggleRun = async (run: any) => {
-    if (isSelected(run.run_id)) {
-      setSelectedRun(null);
-      setExpanded(new Set());
-    } else {
-      setSelectedRun(run);
-      if (!run.traces) {
-        try {
-          const [tRes, tlRes, eRes] = await Promise.all([
-            agentService.getRunTraces(run.run_id),
-            agentService.getRunTools(run.run_id),
-            agentService.getRunEvaluation(run.run_id),
-          ]);
-          setSelectedRun((prev: any) => ({
-            ...prev,
-            traces: tRes.data || [],
-            tools: tlRes.data || [],
-            evaluation: eRes.data || null,
-          }));
-        } catch (e) {
-          console.error(e);
-        }
-      }
-      setExpanded((prev: Set<string>) => new Set([...prev, run.run_id]));
-    }
-  };
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
@@ -207,7 +226,6 @@ export default function AgentLabPage() {
               ) : (
                 runs.map((run) => {
                   const sel = isSelected(run.run_id);
-                  const ex = isExpanded(run.run_id);
                   return (
                     <tr
                       key={run.run_id}
@@ -227,13 +245,13 @@ export default function AgentLabPage() {
                       <td className="p-1">
                         <button
                           onClick={(e) => { e.stopPropagation(); toggleRun(run); }}
-                          className={`text-[10px] px-1.5 py-0.5 rounded ${ex ? "bg-[#0ea5e9] text-white" : "text-[#6B7280] hover:text-[#27332F]"}`}
+                          className={`text-[10px] px-1.5 py-0.5 rounded ${sel ? "bg-[#0ea5e9] text-white" : "text-[#6B7280] hover:text-[#27332F]"}`}
                         >
-                          {ex ? "收起" : "詳情"}
+                          {sel ? "收起" : "詳情"}
                         </button>
                         {sel && (
                           <button
-                            onClick={(e) => { e.stopPropagation(); setSelectedRun(null); setExpanded(new Set()); }}
+                            onClick={(e) => { e.stopPropagation(); closeRun(); }}
                             className="text-[10px] px-1.5 py-0.5 rounded text-[#dc2626] hover:bg-[#FEE2E2]"
                           >
                             取消
@@ -250,139 +268,149 @@ export default function AgentLabPage() {
       </div>
 
       {/* 3. 詳細追蹤（展開後顯示） */}
-      {selectedRun && isExpanded(selectedRun.run_id) ? (
+      {selectedRun ? (
         <div className="mt-4 card">
           <div className="p-3 border-b border-[#DCE3DD] flex items-center justify-between">
             <h2 className="font-semibold text-[#27332F]">詳細追蹤：{selectedRun.query}</h2>
             <button
-              onClick={() => setSelectedRun(null)}
+              onClick={closeRun}
               className="text-xs text-[#6B7280] hover:text-[#dc2626] underline"
             >
               關閉詳情
             </button>
           </div>
           <div className="p-4 space-y-4">
-            {/* 評估細項 */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              <div className="lg:col-span-2">
-                <h3 className="font-semibold text-[#27332F] mb-2">回答評估細項</h3>
-                {selectedRun.evaluation ? (
-                  <div className="space-y-1">
-                    {(selectedRun.evaluation.result || []).map((item: any, idx: number) => (
-                      <div key={idx} className="p-2 rounded-xl border border-[#DCE3DD] flex items-center justify-between">
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 mb-0.5">
-                            <div className="font-medium text-[#27332F] text-sm">{evalCriterionLabel(item.name)}</div>
-                            {item.passed ? (
-                              <span className="text-[10px] bg-[#DCFCE7] text-[#166534] px-1.5 py-0.5 rounded">通過</span>
-                            ) : (
-                              <span className="text-[10px] bg-[#FEE2E2] text-[#dc2626] px-1.5 py-0.5 rounded">失敗</span>
-                            )}
+            {detailLoading && (
+              <div className="text-center py-4 text-[#6B7280] text-sm">載入詳細資料中…</div>
+            )}
+            {detailError && (
+              <div className="text-center py-4 text-[#dc2626] text-sm">{detailError}</div>
+            )}
+            {!detailLoading && !detailError && (
+              <div>
+                {/* 評估細項 */}
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                  <div className="lg:col-span-2">
+                    <h3 className="font-semibold text-[#27332F] mb-2">回答評估細項</h3>
+                    {selectedRun.evaluation ? (
+                      <div className="space-y-1">
+                        {(selectedRun.evaluation.result || []).map((item: any, idx: number) => (
+                          <div key={idx} className="p-2 rounded-xl border border-[#DCE3DD] flex items-center justify-between">
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center gap-2 mb-0.5">
+                                <div className="font-medium text-[#27332F] text-sm">{evalCriterionLabel(item.name)}</div>
+                                {item.passed ? (
+                                  <span className="text-[10px] bg-[#DCFCE7] text-[#166534] px-1.5 py-0.5 rounded">通過</span>
+                                ) : (
+                                  <span className="text-[10px] bg-[#FEE2E2] text-[#dc2626] px-1.5 py-0.5 rounded">失敗</span>
+                                )}
+                              </div>
+                              {item.reason && (
+                                <div className="mt-0.5 flex items-center gap-1">
+                                  <span className={`text-[9px] font-medium ${item.passed ? "text-[#166534]" : "text-[#dc2626]"}`}>
+                                    {item.passed ? "說明：" : "失敗原因："}
+                                  </span>
+                                  <span className={`text-[9px] truncate ${item.passed ? "text-[#4B5563]" : "text-[#7f1d1d]"}`}>
+                                    {item.reason}
+                                  </span>
+                                </div>
+                              )}
+                              {evalCriterionDesc(item.name) && (
+                                <div className="mt-0.5 flex items-center gap-1">
+                                  <span className="text-[9px] text-[#6B7280] font-medium">評估標準：</span>
+                                  <span className="text-[9px] text-[#4B5563] truncate">{evalCriterionDesc(item.name)}</span>
+                                </div>
+                              )}
+                            </div>
+                            <div className={`w-5 h-5 rounded-full flex items-center justify-center ${item.passed ? "bg-[#DCFCE7] text-[#16a34a]" : "bg-[#FEE2E2] text-[#dc2626]"}`}>
+                              {item.passed ? "✓" : "✗"}
+                            </div>
                           </div>
-                          {item.reason && (
-                            <div className="mt-0.5 flex items-center gap-1">
-                              <span className={`text-[9px] font-medium ${item.passed ? "text-[#166534]" : "text-[#dc2626]"}`}>
-                                {item.passed ? "說明：" : "失敗原因："}
-                              </span>
-                              <span className={`text-[9px] truncate ${item.passed ? "text-[#4B5563]" : "text-[#7f1d1d]"}`}>
-                                {item.reason}
-                              </span>
-                            </div>
-                          )}
-                          {evalCriterionDesc(item.name) && (
-                            <div className="mt-0.5 flex items-center gap-1">
-                              <span className="text-[9px] text-[#6B7280] font-medium">評估標準：</span>
-                              <span className="text-[9px] text-[#4B5563] truncate">{evalCriterionDesc(item.name)}</span>
-                            </div>
-                          )}
-                        </div>
-                        <div className={`w-5 h-5 rounded-full flex items-center justify-center ${item.passed ? "bg-[#DCFCE7] text-[#16a34a]" : "bg-[#FEE2E2] text-[#dc2626]"}`}>
-                          {item.passed ? "✓" : "✗"}
-                        </div>
+                        ))}
                       </div>
-                    ))}
+                    ) : (
+                      <div className="text-center py-4 text-[#6B7280] text-sm">無評估紀錄</div>
+                    )}
                   </div>
-                ) : (
-                  <div className="text-center py-4 text-[#6B7280] text-sm">無評估紀錄</div>
-                )}
-              </div>
 
-              <div className="lg:col-span-1">
-                <h3 className="font-semibold text-[#27332F] mb-2">錯誤恢復</h3>
-                <div className="space-y-3">
-                  <div className="grid grid-cols-2 gap-2 mb-3">
-                    <div className="p-2 rounded border-[#DCE3DD]">
-                      <div className="text-xs text-[#6B7280]">狀態</div>
-                      <div className={`text-sm font-medium ${statusColor(selectedRun.status)}`}>{selectedRun.status}</div>
-                    </div>
-                    <div className="p-2 rounded border-[#DCE3DD]">
-                      <div className="text-xs text-[#6B7280]">重試次數</div>
-                      <div className="text-sm font-medium text-[#6B7280]">{selectedRun.retry_count || 0}</div>
-                    </div>
-                    <div className="p-2 rounded border-[#DCE3DD]">
-                      <div className="text-xs text-[#6B7280]">安全攔截</div>
-                      <div className={`text-sm font-medium ${selectedRun.status === "blocked" ? "text-[#dc2626]" : "text-[#16a34a]"}`}>
-                        {selectedRun.status === "blocked" ? "是" : "否"}
+                  <div className="lg:col-span-1">
+                    <h3 className="font-semibold text-[#27332F] mb-2">錯誤恢復</h3>
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-2 gap-2 mb-3">
+                        <div className="p-2 rounded border-[#DCE3DD]">
+                          <div className="text-xs text-[#6B7280]">狀態</div>
+                          <div className={`text-sm font-medium ${statusColor(selectedRun.status)}`}>{selectedRun.status}</div>
+                        </div>
+                        <div className="p-2 rounded border-[#DCE3DD]">
+                          <div className="text-xs text-[#6B7280]">重試次數</div>
+                          <div className="text-sm font-medium text-[#6B7280]">{selectedRun.retry_count || 0}</div>
+                        </div>
+                        <div className="p-2 rounded border-[#DCE3DD]">
+                          <div className="text-xs text-[#6B7280]">安全攔截</div>
+                          <div className={`text-sm font-medium ${selectedRun.status === "blocked" ? "text-[#dc2626]" : "text-[#16a34a]"}`}>
+                            {selectedRun.status === "blocked" ? "是" : "否"}
+                          </div>
+                        </div>
+                        <div className="p-2 rounded border-[#DCE3DD]">
+                          <div className="text-xs text-[#6B7280]">評估分數</div>
+                          <div className="text-sm font-medium text-[#6B7280]">{selectedRun.evaluation_score ?? selectedRun.score ?? "-"}</div>
+                        </div>
                       </div>
-                    </div>
-                    <div className="p-2 rounded border-[#DCE3DD]">
-                      <div className="text-xs text-[#6B7280]">評估分數</div>
-                      <div className="text-sm font-medium text-[#6B7280]">{selectedRun.evaluation_score ?? selectedRun.score ?? "-"}</div>
                     </div>
                   </div>
                 </div>
-              </div>
-            </div>
 
-            {/* 工具資料 */}
-            <h3 className="font-semibold text-[#27332F] mb-2">工具資料</h3>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-[#DCE3DD]">
-                    <th className="text-left pb-1 text-[#6B7280]">工具</th>
-                    <th className="text-left pb-1 text-[#6B7280]">狀態</th>
-                    <th className="text-left pb-1 text-[#6B7280]">Input</th>
-                    <th className="text-left pb-1 text-[#6B7280]">Output</th>
-                    <th className="text-left pb-1 text-[#6B7280]">操作</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#DCE3DD]">
-                  {(selectedRun.tools || []).map((t: any) => (
-                    <tr key={t.id} className="group">
-                      <td className="p-1"><span className="text-xs font-mono text-[#6B7280]">{t.tool_name}</span></td>
-                      <td className="p-1"><span className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${t.status === "success" ? "bg-[#DCFCE7] text-[#16a34a]" : "bg-[#FEE2E2] text-[#dc2626]"}`}>{t.status}</span></td>
-                      <td className="p-1">
-                        <div className="bg-white p-1 rounded border border-[#DCE3DD] text-[9px] text-[#6B7280] break-all overflow-hidden whitespace-pre-wrap max-h-[120px] overflow-y-auto font-mono">{t.input || ""}</div>
-                      </td>
-                      <td className="p-1">
-                        <div className="bg-white p-1 rounded border border-[#DCE3DD] text-[9px] text-[#6B7280] break-all overflow-hidden whitespace-pre-wrap max-h-[120px] overflow-y-auto font-mono">{t.output || ""}</div>
-                      </td>
-                      <td className="p-1">
-                        <button
-                          onClick={() => handleCopy(t.id, JSON.stringify(t, null, 2))}
-                          className="text-[10px] text-[#0ea5e9] hover:underline flex items-center gap-0.5"
-                        >
-                          {copiedToolIds.has(t.id) ? "✓" : "📋"} 複製
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                  {(selectedRun.tools || []).length === 0 && (
-                    <tr><td colSpan={5} className="p-2 text-center text-[#6B7280] text-sm">無工具執行紀錄</td></tr>
+                {/* 工具資料 */}
+                <h3 className="font-semibold text-[#27332F] mb-2">工具資料</h3>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-[#DCE3DD]">
+                        <th className="text-left pb-1 text-[#6B7280]">工具</th>
+                        <th className="text-left pb-1 text-[#6B7280]">狀態</th>
+                        <th className="text-left pb-1 text-[#6B7280]">Input</th>
+                        <th className="text-left pb-1 text-[#6B7280]">Output</th>
+                        <th className="text-left pb-1 text-[#6B7280]">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#DCE3DD]">
+                      {(selectedRun.tools || []).map((t: any) => (
+                        <tr key={t.id} className="group">
+                          <td className="p-1"><span className="text-xs font-mono text-[#6B7280]">{t.tool_name}</span></td>
+                          <td className="p-1"><span className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${t.status === "success" ? "bg-[#DCFCE7] text-[#16a34a]" : "bg-[#FEE2E2] text-[#dc2626]"}`}>{t.status}</span></td>
+                          <td className="p-1">
+                            <div className="bg-white p-1 rounded border border-[#DCE3DD] text-[9px] text-[#6B7280] break-all overflow-hidden whitespace-pre-wrap max-h-[120px] overflow-y-auto font-mono">{t.input || ""}</div>
+                          </td>
+                          <td className="p-1">
+                            <div className="bg-white p-1 rounded border border-[#DCE3DD] text-[9px] text-[#6B7280] break-all overflow-hidden whitespace-pre-wrap max-h-[120px] overflow-y-auto font-mono">{t.output || ""}</div>
+                          </td>
+                          <td className="p-1">
+                            <button
+                              onClick={() => handleCopy(t.id, JSON.stringify(t, null, 2))}
+                              className="text-[10px] text-[#0ea5e9] hover:underline flex items-center gap-0.5"
+                            >
+                              {copiedToolIds.has(t.id) ? "✓" : "📋"} 複製
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                      {(selectedRun.tools || []).length === 0 && (
+                        <tr><td colSpan={5} className="p-2 text-center text-[#6B7280] text-sm">無工具執行紀錄</td></tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Trace 時間軸 */}
+                <h3 className="font-semibold text-[#27332F] mb-2 mt-6">Execution Trace 時間軸</h3>
+                <div className="space-y-1">
+                  {renderTraceItems(selectedRun.traces || [])}
+                  {(selectedRun.traces || []).length === 0 && (
+                    <div className="p-2 text-center text-[#6B7280] text-sm">無追蹤事件</div>
                   )}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Trace 時間軸 */}
-            <h3 className="font-semibold text-[#27332F] mb-2 mt-6">Execution Trace 時間軸</h3>
-            <div className="space-y-1">
-              {renderTraceItems(selectedRun.traces || [])}
-              {(selectedRun.traces || []).length === 0 && (
-                <div className="p-2 text-center text-[#6B7280] text-sm">無追蹤事件</div>
-              )}
-            </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       ) : null}
