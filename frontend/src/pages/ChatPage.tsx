@@ -375,7 +375,7 @@ export default function ChatPage() {
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {rd.results.slice(0, requestedAttractionCount).map((a: Attraction) => {
-            const desc = (a.description || "").slice(0, 120);
+            const desc = a.description || "";
             return (
               <div
                 key={a.id}
