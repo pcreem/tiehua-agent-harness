@@ -294,7 +294,9 @@ class ChatService:
                     elif prev_node == "evaluation":
                         node_payload["evaluation"] = _json_safe(getattr(cur_state, "evaluation", None)) if cur_state else None
                     elif prev_node == "error_classification":
-                        node_payload["errors"] = _json_safe(getattr(cur_state, "errors", [])) if cur_state else []
+                        # 錯誤分類結果儲存在 graph state（errors），而非 AgentState；
+                        # 從 AgentState 讀取會取得空列表，導致前端僅顯示「已分類」。
+                        node_payload["errors"] = _json_safe(step.get("errors", []))
                     elif prev_node == "feedback_builder":
                         node_payload["feedback"] = _json_safe(getattr(cur_state, "feedback", [])) if cur_state else []
                     logger.debug(
@@ -326,14 +328,35 @@ class ChatService:
                     retry_payload["feedback"] = str(retry_decision.feedback)
                 if hasattr(agent_state, "evaluation") and agent_state.evaluation:
                     ev = getattr(agent_state, "evaluation", None)
-                    if isinstance(ev, dict) and ev.get("criteria"):
-                        failed_criteria = [
-                            c.get("criterion", c.get("name", ""))
-                            for c in ev["criteria"]
-                            if not c.get("passed", False)
-                        ]
-                        if failed_criteria:
-                            retry_payload["reason"] = f"評估未通過：{', '.join(failed_criteria)}"
+                    if isinstance(ev, dict):
+                        # 優先使用 evaluation 的 feedback 訊息
+                        fb = ev.get("feedback") or []
+                        if fb:
+                            retry_payload["reason"] = "; ".join(str(x) for x in fb if x)
+                        elif ev.get("criteria"):
+                            failed_criteria = [
+                                c.get("criterion", c.get("name", ""))
+                                for c in ev["criteria"]
+                                if not c.get("passed", False)
+                            ]
+                            if failed_criteria:
+                                retry_payload["reason"] = f"評估未通過：{', '.join(failed_criteria)}"
+                        # fallback 時補上重試耗盡與錯誤分類摘要，方便前端與資料庫查詢
+                        if decision_val == "fallback":
+                            error_msgs = []
+                            step_errors = step.get("errors", []) if isinstance(step, dict) else []
+                            for e in step_errors:
+                                msg = e.get("message") if isinstance(e, dict) else getattr(e, "message", None)
+                                if msg:
+                                    error_msgs.append(str(msg))
+                            if not error_msgs and ev.get("error_type"):
+                                error_msgs.append(ev.get("error_type"))
+                            if not error_msgs and ev.get("status"):
+                                error_msgs.append(f"status={ev.get('status')}")
+                            retry_payload["reason"] = (
+                                f"重試耗盡 (max_retries={getattr(agent_state, 'max_retries', '?')})"
+                                + (f"; 錯誤：{'; '.join(error_msgs)}" if error_msgs else "")
+                            )
                 _emit("retry_decision", **retry_payload)
 
         # 最後一個節點 (finalize) 完成

@@ -1,4 +1,4 @@
-"""Taiwan Tourism AI Agent - FastAPI Entry Point
+"""Taipei Tourism AI Agent - FastAPI Entry Point
 
 Exposes:
 - Structured v1 API under /api/v1
@@ -45,8 +45,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="Taiwan Tourism AI Agent",
-    description="AI 旅遊探索 × 智慧行程規劃 × Agent Harness 技術展示",
+    title="Taipei Tourism AI Agent",
+    description="台北市觀光 × AI 旅遊探索 × Agent Harness 技術展示",
     version=settings.APP_VERSION,
     lifespan=lifespan,
 )
@@ -70,14 +70,14 @@ app.include_router(api_router, prefix="/api/v1")
 @app.get("/api/health")
 async def health():
     """系統健康檢查"""
-    return {"status": "ok", "service": "taiwan-tourism-ai-agent"}
+    return {"status": "ok",         "service": "taipei-tourism-ai-agent"}
 
 
 @app.get("/")
 async def root():
     return {
-        "name": "Taiwan Tourism AI Agent",
-        "description": "AI 旅遊探索 × 智慧行程規劃 × Agent Harness 技術展示",
+    "name": "Taipei Tourism AI Agent",
+    "description": "台北市觀光 × AI 旅遊探索 × Agent Harness 技術展示",
         "version": settings.APP_VERSION,
         "endpoints": {
             "health": "/api/health",

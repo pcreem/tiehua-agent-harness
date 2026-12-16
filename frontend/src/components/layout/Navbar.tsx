@@ -30,7 +30,7 @@ export default function Navbar() {
               T
             </div>
             <Link to="/" className="flex items-center gap-1">
-              <span className="font-bold text-xl text-[#27332F]">Taiwan Tourism</span>
+              <span className="font-bold text-xl text-[#27332F]">Taipei Tourism</span>
               <span className="text-sm text-[#0ea5e9] font-medium">AI Agent</span>
             </Link>
           </div>

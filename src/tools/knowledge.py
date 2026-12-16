@@ -19,7 +19,7 @@ class KnowledgeSearchInput(BaseModel):
     """Input schema for knowledge search tool."""
     query: str = Field(..., description="Natural language search query (e.g., '下雨天室內景點', '親子溫泉')")
     city: Optional[str] = Field(default=None, description="Optional city filter (e.g., '臺北市')")
-    category: Optional[str] = Field(default=None, description="Optional category filter (e.g., 'sightseeing')")
+    category: Optional[str] = Field(default=None, description="Optional category filter (e.g., '文化資產類', '溫泉類', '藝文場館類')")
     indoor_outdoor: Optional[str] = Field(default=None, description="Optional 'indoor' / 'outdoor' filter")
     family_suitability: Optional[str] = Field(default=None, description="Optional family suitability filter")
     language: str = Field(default="zh-TW", description="Response language: zh-TW, en, ja")

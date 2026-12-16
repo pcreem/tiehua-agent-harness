@@ -87,10 +87,9 @@ text
                         │
           ┌─────────────┼─────────────┐
           ▼             ▼             ▼
-    Attraction Tool  Weather Tool  Transport Tool
-          │             │             │
-          ▼             ▼             ▼
-     Tourism Data   Open-Meteo      OSRM
+Attraction Tool  Weather Tool
+          │             │             ▼
+      Tourism Data   Open-Meteo
           │
           ▼
     Processed Dataset
@@ -276,8 +275,7 @@ backend/
 │   ├── integrations/
 │   │   ├── tourism_data.py
 │   │   ├── open_meteo.py
-│   │   └── osrm.py
-│   │
+│   │   │
 │   └── database/
 │       ├── connection.py
 │       └── migrations/
@@ -683,8 +681,6 @@ json
 
 Open-Meteo 天氣 API。
 
-OSRM 路線服務。
-
 我建議每個外部服務都建立獨立 Integration Module。
 
 6.1 Tourism Data Integration
@@ -757,55 +753,6 @@ fetched_at：後端實際取得資料的時間。
 不能把兩者混為一談。
 
 另外，天氣工具應使用景點座標查詢，而不是讓 LLM 自行猜測座標。
-
-6.3 OSRM Integration
-Self host the OSRM API: osrm-backend as a web service
- 
-OSRM
-
-道路路線及距離估算
-
-官方文件 
-建議建立：
-
-
-text
-integrations/
-└── osrm.py
-主要責任：
-
-起點座標驗證。
-
-終點座標驗證。
-
-路線查詢。
-
-距離計算。
-
-時間估算。
-
-路線幾何資料轉換。
-
-統一資料結構：
-
-
-python
-class RouteResult(BaseModel):
-    distance_meters: float
-    duration_seconds: float
-
-    geometry: Optional[dict] = None
-
-    origin: Coordinates
-    destination: Coordinates
-
-    profile: str
-    source: str = "OSRM"
-注意：
-
-OSRM 一般使用道路路網計算路線，不能直接提供即時交通狀態，也不能假裝它支援完整的大眾運輸規劃。
-
-如果第一版只支援 driving，就必須明確限制為 driving，不要讓前端顯示不存在的捷運或公車路線。
 
 6.4 外部服務統一錯誤處理
 我建議建立共用的 Integration Error：
@@ -1268,8 +1215,6 @@ class RetryPolicy:
 例如：
 
 天氣服務失敗：仍提供景點推薦，天氣欄位標記不可用。
-
-OSRM 失敗：仍提供景點列表，不顯示路線估算。
 
 Evaluator 失敗：不宣稱答案通過驗證。
 
@@ -2625,10 +2570,6 @@ class Settings(BaseSettings):
         "https://api.open-meteo.com"
     )
 
-    OSRM_BASE_URL: str = (
-        "https://router.project-osrm.org"
-    )
-
     REQUEST_TIMEOUT: int = 15
 
     MAX_AGENT_RETRIES: int = 2
@@ -2963,7 +2904,7 @@ Tourism Data
 
 External Services
 
-Open-Meteo / OSRM / LLM Provider
+Open-Meteo / LLM Provider
 
 ### 20.4 Production 部署注意事項
 
@@ -3068,7 +3009,6 @@ def test_retry_limit():
 | 規劃北投一日遊 | 整合景點及天氣 |
 | 查詢不存在的景點 | 不可虛構資料 |
 | 天氣 API Timeout | 啟動 Recovery |
-| OSRM 失敗 | 保留其他旅遊資訊 |
 | Evaluator Failed | 根據政策決定 Retry |
 
 建議使用 Mock 外部服務，避免每次測試都消耗 API 額度。
@@ -3095,7 +3035,6 @@ def test_retry_limit():
    - 完成景點搜尋 API。
 3. Phase 3 — External Integrations
    - Open-Meteo Integration。
-   - OSRM Integration。
    - HTTPX Client。
    - Timeout。
    - Retry。
@@ -3287,7 +3226,7 @@ State Manager
 
 Data & Integrations
 
-Tourism · Open-Meteo · OSRM
+Tourism · Open-Meteo
 
 Observability
 

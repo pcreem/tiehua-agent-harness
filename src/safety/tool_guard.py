@@ -249,7 +249,7 @@ DEFAULT_TOOL_RULES = {
             name="category",
             type="string",
             required=False,
-            enum=["accommodation", "activity", "sightseeing", "food", "nature", "service"],
+            enum=["文化類", "生態類", "文化資產類", "宗教廟宇類", "藝術類", "商圈商店類", "國家公園類", "國家風景區類", "休閒農業類", "溫泉類", "自然風景類", "遊憩類", "體育健身類", "觀光工廠類", "都會公園類", "森林遊樂區類", "平地森林園區類", "國家自然公園類", "公園綠地類", "觀光遊樂業類", "原住民文化類", "客家文化類", "交通場站類", "水域環境類", "藝文場館類", "生態場館類", "娛樂場館類", "其他"],
         ),
         ToolParameterRule(
             name="indoor_outdoor",

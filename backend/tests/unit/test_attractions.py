@@ -23,12 +23,13 @@ def test_search_english_city_normalizes():
 def test_category_filter():
     svc = AttractionService()
     all_resp = svc.search(AttractionSearchRequest(city="Taipei", category="", limit=50))
-    nature_resp = svc.search(
-        AttractionSearchRequest(city="Taipei", category="nature", limit=50)
+    # Use a category that exists in the new 27-category system
+    culture_resp = svc.search(
+        AttractionSearchRequest(city="Taipei", category="文化資產類", limit=50)
     )
-    assert nature_resp.pagination.total <= all_resp.pagination.total
-    for a in nature_resp.items:
-        assert a.category == "nature" or "nature" in (a.description or "").lower()
+    assert culture_resp.pagination.total <= all_resp.pagination.total
+    for a in culture_resp.items:
+        assert a.category == "文化資產類" or "文化資產類" in (a.categories or [])
 
 
 def test_get_by_id_and_missing():
@@ -46,7 +47,7 @@ def test_filter_options():
     svc = AttractionService()
     opts = svc.filter_options()
     assert "臺北市" in opts.cities
-    assert "nature" in opts.categories
+    assert "文化資產類" in opts.categories
     assert len(opts.districts) > 0
 
 

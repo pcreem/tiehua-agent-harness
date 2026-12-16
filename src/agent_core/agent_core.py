@@ -120,12 +120,41 @@ ATTRACTION_KEYWORDS = [
     "騎腳踏車", "腳踏車", "自行車", "單車", "騎車", "附近",
     "一日遊", "兩天一夜", "行程", "安排", "規劃", "出發", "同行",
     "下雨", "雨天", "避雨",
+    "溫泉", "泡湯", "博物館", "美術館", "科學館", "紀念館", "文化中心", "圖書館", "展演館", "展覽",
+    "夜市", "商圈", "購物", "老街", "商店街", "逛街", "伴手禮",
+    "國家公園", "陽明山", "墾丁", "太魯閣", "雪霸",
+    "國家風景區", "風景區", "遊憩區", "觀景台", "絕景",
+    "休閒農場", "農場", "採果", "農業體驗", "田園", "牧場", "騎馬",
+    "自然風景", "賞景", "山景", "日出", "雲海",
+    "河濱公園", "親水公園", "碼頭", "騎腳踏車", "野餐", "露營", "戶外活動", "遊憩",
+    "體育", "運動", "健身", "游泳池", "棒球場", "運動中心", "體育館", "爬山", "步道",
+    "觀光工廠", "工廠參觀", "產業觀光", "製程體驗", "手作", "DIY", "品牌故事",
+    "都會公園", "市民廣場", "都市公園", "城市綠地",
+    "森林遊樂區", "林場", "森林鐵路", "蹦蹦車", "賞鳥", "賞蝶", "自然導覽", "親子踏青", "健行",
+    "平地森林", "森林公園", "樹林", "自然教育", "觀察",
+    "自然公園", "保育", "自然景觀", "生態系統", "生態",
+    "綠地", "廣場", "植物園", "花園",
+    "遊樂園", "主題樂園", "水上樂園", "摩天輪", "過山車", "娛樂",
+    "原住民", "部落", "泰雅", "阿美", "排灣", "原民", "歌舞", "織布",
+    "客家", "客庄", "桐花", "擂茶", "客家菜", "古厝", "宗祠",
+    "車站", "轉運站", "碼頭", "機場", "高鐵站", "交通樞紐", "候車",
+    "海灘", "沙灘", "濕地", "湖泊", "水庫", "河口", "海岸", "親水", "觀鯨", "賞鳥",
+    "藝術", "美術", "雕塑", "當代藝術", "藝術展覽", "創作", "工藝",
+    "水族館", "動物園", "鳥園", "蝴蝶園", "昆蟲館", "觀賞",
+    "電影院", "KTV", "電玩", "娛樂城", "表演場館", "秀場", "夜生活",
+    "宗教", "廟", "寺", "宮", "祠", "教堂", "信仰", "參拜", "祈福",
+    "文資", "文化資產", "古蹟", "歷史建築", "國定古蹟", "百年歷史", "古老建築", "保存完好",
     "cycling", "bike", "attraction", "attractions", "sightseeing", "sightsee",
     "park", "parks", "museum", "museums", "temple", "temples",
-    "activity", "activities", "beach", "beaches", "nature", "hiking", "stay", "sleep",
-    "itinerary", "day trip", "plan", "arrange",
+    "hot spring", "onsen", "night market", "shopping",
+    "national park", "theme park", "amusement park",
+    "aquarium", "zoo", "forest recreation", "forest park",
+    "cultural heritage", "historic site",
+    "art museum", "science museum", "leisure farm", "farm",
+    "scenic area", "viewpoint", "river park", "waterfront",
+    "relax", "chill", "family", "kids", "spa",
     "自転車", "観光", "観光地", "スポット", "公園", "寺", "神社", "ビーチ", "自然", "ハイキング", "アクティビティ",
-    "遊ぶ",
+    "遊ぶ", "温泉", "博物館", "美術館", "テーマパーク", "遊園地", "水族館", "動物園", "森林", "絶景", "景色", "文化", "歴史", "散歩",
 ]
 
 ACCOMMODATION_KEYWORDS = [
@@ -956,6 +985,22 @@ class AgentCore:
         context_parts: List[str] = []
         lb = self._context_labels(language)
 
+        # Bug 2b: 若查詢中包含非台北市縣市地名，加入禮貌拒絕說明，
+        # 讓 LLM 在回答台北部分的同時，明確說明外縣市不在服務範圍內。
+        # out_of_service_entities 儲存在 last_decision.metadata 中（由 IntentRouter 設置）。
+        out_of_service_entities = []
+        last_decision = state.metadata.get("last_decision")
+        if last_decision is not None:
+            out_of_service_entities = list(getattr(last_decision, "metadata", {}).get("out_of_service_entities", []))
+        if not out_of_service_entities:
+            out_of_service_entities = list(state.metadata.get("out_of_service_entities", []))
+        if out_of_service_entities:
+            entities_str = "、".join(out_of_service_entities)
+            context_parts.append(
+                f"{lb.get('out_of_scope', '服務範圍說明')}: "
+                f"{entities_str} 不在本服務涵蓋範圍內（僅限臺北市），無法提供該地區的天氣與景點資訊。"
+            )
+
         # 根據使用者實際意圖決定哪些段落要輸出，避免強制輸出未詢問的區塊
         intent_classification = state.metadata.get("intent_classification", {})
         intents: List[str] = list(intent_classification.get("intents", []))
@@ -967,20 +1012,21 @@ class AgentCore:
         if _wants("weather") and state.has_called_tool("get_weather"):
             wd = state.get_latest_tool_result("get_weather")
             if wd and wd.get("success"):
-                city = wd.get("city", "")
-                temp = wd.get("temperature")
+                wdata = wd
+                city = wdata.get("city", "")
+                temp = wdata.get("temperature")
                 weather = self._translate_value(
-                    wd.get("weather_description") or wd.get("weather", ""), language
+                    wdata.get("weather_description") or wdata.get("weather", ""), language
                 )
-                precip = wd.get("precipitation_probability")
-                src = wd.get("source", "open-meteo")
+                precip = wdata.get("precipitation_probability")
+                src = wdata.get("source", "open-meteo")
                 from datetime import datetime, timezone
                 now_str = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M")
                 wi = lb["weather"].format(city=city) + f" {weather}, {lb['temperature']} {temp}°C"
                 if precip is not None:
                     wi += f", {lb['precipitation']} {precip}%"
                 wi += f" ({lb.get('data_source', '資料來源')} {src}, {lb.get('updated_at', '更新於')} {now_str})"
-                daily = wd.get("daily_forecast") or []
+                daily = wdata.get("daily_forecast") or []
                 if daily:
                     wi += f" {lb.get('forecast_header', '未來預報：')}"
                     for day in daily:
@@ -997,9 +1043,11 @@ class AgentCore:
         if _wants("attraction") and state.has_called_tool("search_attractions"):
             ad = state.get_latest_tool_result("search_attractions")
             if ad and ad.get("success"):
-                results = ad.get("results", [])
-                city = ad.get("city", "")
-                category = ad.get("category", "")
+                # Tool result format: flat dict with success + data fields at top level
+                data = ad
+                results = data.get("results", [])
+                city = data.get("city", "")
+                category = data.get("category", "")
 
                 # 若用戶詢問特定景點，但結果中沒有匹配該景點，誠實說沒有找到
                 attraction_keyword = self._extract_attraction_keyword_from_query(
@@ -1060,11 +1108,12 @@ class AgentCore:
         if _wants("transport") and state.has_called_tool("get_transport_info"):
             td = state.get_latest_tool_result("get_transport_info")
             if td and td.get("success"):
-                origin = td.get("origin", "")
-                destination = td.get("destination", "")
-                mode = td.get("mode", "driving")
-                distance_km = td.get("distance_km")
-                duration_min = td.get("duration_min")
+                tdata = td
+                origin = tdata.get("origin", "")
+                destination = tdata.get("destination", "")
+                mode = tdata.get("mode", "driving")
+                distance_km = tdata.get("distance_km")
+                duration_min = tdata.get("duration_min")
                 mode_key = {"driving": "mode_driving", "walking": "mode_walking", "cycling": "mode_cycling"}.get(
                     mode, "mode_driving"
                 )
@@ -1089,7 +1138,8 @@ class AgentCore:
         if state.has_called_tool("search_knowledge"):
             kd = state.get_latest_tool_result("search_knowledge")
             if kd and kd.get("success"):
-                results = kd.get("results", [])
+                data = kd
+                results = data.get("results", [])
                 if results:
                     # 若用戶詢問特定景點（如「外星人博物館」），但 RAG 結果
                     # 中都不包含該關鍵字，誠實說沒有找到，而非列出無關結果
@@ -1142,8 +1192,9 @@ class AgentCore:
         if _wants("hotel") and state.has_called_tool("search_hotels"):
             hd = state.get_latest_tool_result("search_hotels")
             if hd and hd.get("success"):
-                results = hd.get("results", [])
-                city = hd.get("city", "")
+                data = hd
+                results = data.get("results", [])
+                city = data.get("city", "")
                 if results:
                     items = []
                     for r in results[:5]:
@@ -1183,8 +1234,9 @@ class AgentCore:
         if _wants("restaurant") and state.has_called_tool("search_restaurants"):
             rd = state.get_latest_tool_result("search_restaurants")
             if rd and rd.get("success"):
-                results = rd.get("results", [])
-                city = rd.get("city", "")
+                data = rd
+                results = data.get("results", [])
+                city = data.get("city", "")
                 if results:
                     items = []
                     for i, r in enumerate(results[:5], 1):
@@ -1272,6 +1324,23 @@ class AgentCore:
         for attempt in range(2):
             try:
                 # 將系統指令與參考資訊合併為單一 user 訊息（參考 api_sample.py 模式）
+                # Bug 3: 條件化天氣摘要——只有使用者詢問天氣時才輸出天氣摘要區塊
+                structure_items = [
+                    ("開頭", f"以 {language_name} 友善問候，簡要回應使用者的需求。"),
+                ]
+                if _wants("weather"):
+                    structure_items.append(
+                        ("天氣摘要", "若有天氣資訊，先以一句話簡要說明當地天氣與降雨機率，並註明資料地點、來源與更新時間。")
+                    )
+                structure_items.extend([
+                    ("景點推薦", "列出參考資訊中的景點，每個景點包含名稱、地點、簡要說明，並依旅遊型態分類（例如：悠閒散步、文化歷史、自然景觀、健行踏青）。"),
+                    ("建議行程", "根據使用者需求與天氣，提供一條簡單的半日悠閒路線建議（僅串聯工具回傳的景點，不虛構交通時間或順序）。"),
+                    ("結尾", "誠懇邀請使用者補充偏好（例如喜歡藝術、歷史、建築等），以便進一步推薦。"),
+                ])
+                structure_text = "".join(
+                    f"{i}. {title}: {desc}\n" for i, (title, desc) in enumerate(structure_items, 1)
+                )
+
                 combined_prompt = (
                     "你是一位專業的觀光 AI 代理人，擅長根據使用者的需求推薦適合的景點與活動。\n\n"
                     "根據以下參考資訊與用戶提問，生成一份溫暖、實用、有條理的旅遊建議回覆：\n\n"
@@ -1281,11 +1350,8 @@ class AgentCore:
                     "用戶提問：" + user_query
                     + "\n\n"
                     "回覆結構（請依此順序撰寫）：\n"
-                    f"1. 開頭：以 {language_name} 友善問候，簡要回應使用者的需求。\n"
-                    f"2. 天氣摘要：若有天氣資訊，先以一句話簡要說明當地天氣與降雨機率。\n"
-                    f"3. 景點推薦：列出參考資訊中的景點，每個景點包含名稱、地點、簡要說明，並依旅遊型態分類（例如：悠閒散步、文化歷史、自然景觀、健行踏青）。\n"
-                    f"4. 建議行程：根據使用者需求與天氣，提供一條簡單的半日悠閒路線建議（僅串聯工具回傳的景點，不虛構交通時間或順序）。\n"
-                    f"5. 結尾：誠懇邀請使用者補充偏好（例如喜歡藝術、歷史、建築等），以便進一步推薦。\n\n"
+                    + structure_text
+                    + "\n"
                     "回覆要求：\n"
                     f"1. 全文使用 {language_name} 回覆。\n"
                     "2. 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.）。\n"
@@ -1294,7 +1360,7 @@ class AgentCore:
                     f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。\n"
                     f"6. 不要規劃多日行程、不要規劃景點順序、不要虛構交通路線，只呈現工具回傳的單一查詢結果。\n"
                     f"7. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀。\n"
-    f"8. 嚴禁使用簡體中文，全文必須使用繁體中文撰寫，不得混用簡體字（例如「很高兴」、「协助」等）。"
+                    f"8. 嚴禁使用簡體中文，全文必須使用繁體中文撰寫，不得混用簡體字（例如「很高兴」、「协助」等）。"
                 )
 
                 response = self.llm_client.complete(
@@ -1320,6 +1386,22 @@ class AgentCore:
                         )
                         context_text = "\n".join(synthesis_context["context_lines"])
                         # 重新組合 combined_prompt
+                        # Bug 3: 條件化天氣摘要
+                        retry_structure_items = [
+                            ("開頭", f"以 {language_name} 友善問候，簡要回應使用者的需求。"),
+                        ]
+                        if _wants("weather"):
+                            retry_structure_items.append(
+                                ("天氣摘要", "若有天氣資訊，先以一句話簡要說明當地天氣與降雨機率，並註明資料地點、來源與更新時間。")
+                            )
+                        retry_structure_items.extend([
+                            ("景點推薦", "列出參考資訊中的景點，每個景點包含名稱、地點、簡要說明。"),
+                            ("建議行程", "根據使用者需求（例如「雨天」、「情侶」、「兩三個小時」），給出簡短的參觀建議。"),
+                            ("結尾", "誠懇邀請使用者補充偏好（例如喜歡藝術、歷史、建築等），以便進一步推薦。"),
+                        ])
+                        retry_structure_text = "".join(
+                            f"{i}. {title}: {desc}\n" for i, (title, desc) in enumerate(retry_structure_items, 1)
+                        )
                         combined_prompt = (
                             "你是一位專業的觀光 AI 代理人，擅長根據使用者的需求推薦適合的景點與活動。\n\n"
                             "根據以下參考資訊與用戶提問，生成一份溫暖、實用、有條理的旅遊建議回覆：\n\n"
@@ -1329,18 +1411,15 @@ class AgentCore:
                             "用戶提問：" + user_query
                             + "\n\n"
                             "回覆結構（請依此順序撰寫）：\n"
-                            f"1. 開頭：以 {language_name} 友善問候，簡要回應使用者的需求。\n"
-                    f"2. 天氣摘要：若有天氣資訊，先以一句話簡要說明當地天氣與降雨機率，並註明資料地點、來源與更新時間。\n"
-                            f"3. 景點推薦：列出參考資訊中的景點，每個景點包含名稱、地點、簡要說明。\n"
-                            f"4. 建議行程：根據使用者需求（例如「雨天」、「情侶」、「兩三個小時」），給出簡短的參觀建議。\n"
-                            f"5. 結尾：誠懇邀請使用者補充偏好（例如喜歡藝術、歷史、建築等），以便進一步推薦。\n\n"
+                            + retry_structure_text
+                            + "\n"
                             "回覆要求：\n"
                             f"1. 全文使用 {language_name} 回覆。\n"
                             "2. 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.）。\n"
                             f"3. 語氣需符合所選角色（在地導遊親切口語 / 專業客服結構化正式 / 文化專家具文化解說深度）。\n"
                             f"4. 所有景點、天氣、資訊必須來自參考資訊，禁止虛構工具未回傳的內容。\n"
                             f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。\n"
-                    f"6. 不要規劃多日行程、不要虛構交通時間或營業時間（僅允許簡單半日路線串聯工具回傳的景點），只呈現工具回傳的單一查詢結果。\n"
+                            f"6. 不要規劃多日行程、不要虛構交通時間或營業時間（僅允許簡單半日路線串聯工具回傳的景點），只呈現工具回傳的單一查詢結果。\n"
                             f"7. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀。"
                         )
                         continue
@@ -1680,7 +1759,7 @@ class AgentCore:
         import re
 
         suffixes = [
-            "博物館", "公園", "塔", "館", "寺", "廟", "步道", "區", "市",
+            "博物館", "公園", "塔", "館", "寺", "廟", "步道",
             "紀念館", "廣場", "街", "路", "溫泉", "瀑布", "湖", "山",
         ]
         best_match: Optional[str] = None

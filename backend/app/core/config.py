@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     secrets to Git.
     """
 
-    APP_NAME: str = "Taiwan Tourism AI Agent"
+    APP_NAME: str = "Taipei Tourism AI Agent"
     APP_VERSION: str = "1.0.0"
     ENVIRONMENT: str = "development"
     DEBUG: bool = False

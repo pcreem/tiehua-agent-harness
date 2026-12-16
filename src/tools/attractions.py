@@ -27,15 +27,25 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 DATASET_PATH = BASE_DIR / "data" / "processed" / "attractions.json"
 CORRECTIONS_PATH = BASE_DIR / "data" / "corrections" / "category_corrections.yaml"
 
-# Categories from merged official data (schema v2)
+# 27 official categories from 交通部觀光署 AttractionClassEnum
 SUPPORTED_CATEGORIES = [
-    "sightseeing",
-    "activity",
-    "nature",
-    "service",
-    "accommodation",
-    "food",
+    "文化類", "生態類", "文化資產類", "宗教廟宇類", "藝術類",
+    "商圈商店類", "國家公園類", "國家風景區類", "休閒農業類", "溫泉類",
+    "自然風景類", "遊憩類", "體育健身類", "觀光工廠類", "都會公園類",
+    "森林遊樂區類", "平地森林園區類", "國家自然公園類", "公園綠地類",
+    "觀光遊樂業類", "原住民文化類", "客家文化類", "交通場站類", "水域環境類",
+    "藝文場館類", "生態場館類", "娛樂場館類", "其他",
 ]
+
+# Category name -> numeric code mapping
+ATTRACTION_CLASS_CODE_MAP = {
+    "文化類": 1, "生態類": 2, "文化資產類": 3, "宗教廟宇類": 4, "藝術類": 5,
+    "商圈商店類": 6, "國家公園類": 7, "國家風景區類": 8, "休閒農業類": 9, "溫泉類": 10,
+    "自然風景類": 11, "遊憩類": 12, "體育健身類": 13, "觀光工廠類": 14, "都會公園類": 15,
+    "森林遊樂區類": 16, "平地森林園區類": 17, "國家自然公園類": 18, "公園綠地類": 19,
+    "觀光遊樂業類": 20, "原住民文化類": 21, "客家文化類": 22, "交通場站類": 23, "水域環境類": 24,
+    "藝文場館類": 25, "生態場館類": 26, "娛樂場館類": 27, "其他": 254,
+}
 
 # All 22 cities/counties from official data
 SUPPORTED_CITIES = [
@@ -86,7 +96,12 @@ CITY_NAME_MAP = {
 
 # Typed literals for input validation
 AttractionCategory = Literal[
-    "sightseeing", "activity", "nature", "service", "accommodation", "food",
+    "文化類", "生態類", "文化資產類", "宗教廟宇類", "藝術類",
+    "商圈商店類", "國家公園類", "國家風景區類", "休閒農業類", "溫泉類",
+    "自然風景類", "遊憩類", "體育健身類", "觀光工廠類", "都會公園類",
+    "森林遊樂區類", "平地森林園區類", "國家自然公園類", "公園綠地類",
+    "觀光遊樂業類", "原住民文化類", "客家文化類", "交通場站類", "水域環境類",
+    "藝文場館類", "生態場館類", "娛樂場館類", "其他",
 ]
 IndoorOutdoorValue = Literal["indoor", "outdoor"]
 FamilySuitabilityValue = Literal["high", "medium", "low", "unknown", "family_friendly"]
@@ -296,17 +311,38 @@ class AttractionDatasetManager:
         return False
 
     def matches_category(self, attraction: Dict[str, Any], category: str) -> bool:
-        """Check if attraction matches the given category."""
-        attr_category = attraction.get("category", "").lower()
-        search_category = category.lower()
-
-        if attr_category == search_category:
+        """Check if attraction matches the given category.
+        
+        Matches against:
+        - attraction['category'] (primary category)
+        - attraction['categories'] (list of all categories)
+        - attraction['attraction_classes'] (numeric codes)
+        - attraction['tags'] (tags including category names)
+        """
+        if not category:
             return True
-
-        tags = [tag.lower() for tag in attraction.get("tags", [])]
+        
+        search_category = category.strip()
+        
+        # 1. Primary category exact match
+        if attraction.get("category") == search_category:
+            return True
+        
+        # 2. Categories array match
+        categories = attraction.get("categories", [])
+        if search_category in categories:
+            return True
+        
+        # 3. Numeric code match (map category name to code)
+        code = ATTRACTION_CLASS_CODE_MAP.get(search_category)
+        if code and code in attraction.get("attraction_classes", []):
+            return True
+        
+        # 4. Tags match (category names are included in tags)
+        tags = [tag.strip() for tag in attraction.get("tags", [])]
         if search_category in tags:
             return True
-
+        
         return False
 
 
@@ -321,7 +357,8 @@ class AttractionSearchInput(BaseModel):
     """Input schema for attraction search tool."""
     city: str = Field(..., description="City name (e.g., Taitung, Taipei, 台東, 台北)")
     district: Optional[str] = Field(None, description="District name (e.g., 中正區, 士林區)")
-    category: str = Field("", description="Category: accommodation, activity, sightseeing, food, nature, service")
+    category: str = Field("", description="Category: 文化類, 生態類, 文化資產類, 宗教廟宇類, 藝術類, 商圈商店類, 國家公園類, 國家風景區類, 休閒農業類, 溫泉類, 自然風景類, 遊憩類, 體育健身類, 觀光工廠類, 都會公園類, 森林遊樂區類, 平地森林園區類, 國家自然公園類, 公園綠地類, 觀光遊樂業類, 原住民文化類, 客家文化類, 交通場站類, 水域環境類, 藝文場館類, 生態場館類, 娛樂場館類, 其他")
+    attraction_classes: Optional[List[int]] = Field(None, description="Attraction class codes (e.g., [12, 23, 24])")
     language: str = Field(default="zh-TW", description="Response language: zh-TW, en, ja")
     limit: int = Field(default=20, description="Maximum number of results to return", ge=1, le=200)
     indoor_outdoor: Optional[IndoorOutdoorValue] = Field(None, description="Filter by indoor/outdoor: indoor, outdoor")
@@ -352,6 +389,7 @@ class AttractionResult(BaseModel):
     city: str
     district: Optional[str] = None
     category: str
+    categories: List[str] = Field(default_factory=list)
     tags: List[str] = Field(default_factory=list)
     description: Optional[str] = None
     address: Optional[str] = None
@@ -526,6 +564,15 @@ class AttractionsTool(BaseTool):
         else:
             category_filtered = city_filtered
 
+        # Filter by attraction_classes if specified (any class code matches)
+        attraction_classes = input.attraction_classes
+        if attraction_classes:
+            classes_filtered = [
+                a for a in category_filtered
+                if any(c in (a.get("attraction_classes") or []) for c in attraction_classes)
+            ]
+            category_filtered = classes_filtered
+
         # Distance sort if reference lat/lon provided
         if input.lat is not None and input.lon is not None and category_filtered:
             def _dist(a: Dict[str, Any]) -> float:
@@ -595,6 +642,7 @@ class AttractionsTool(BaseTool):
             city=a.get("city", ""),
             district=a.get("district"),
             category=a.get("category", ""),
+            categories=a.get("categories", []),
             tags=a.get("tags", []),
             description=a.get("description"),
             address=a.get("address"),
@@ -628,7 +676,7 @@ class NearbyAttractionInput(BaseModel):
     latitude: float = Field(..., description="Center latitude")
     longitude: float = Field(..., description="Center longitude")
     radius_km: float = Field(default=5.0, description="Search radius in kilometers", ge=0.1, le=50)
-    category: str = Field("", description="Optional category filter")
+    category: str = Field("", description="Optional category filter: 文化類, 生態類, 文化資產類, 宗教廟宇類, 藝術類, 商圈商店類, 國家公園類, 國家風景區類, 休閒農業類, 溫泉類, 自然風景類, 遊憩類, 體育健身類, 觀光工廠類, 都會公園類, 森林遊樂區類, 平地森林園區類, 國家自然公園類, 公園綠地類, 觀光遊樂業類, 原住民文化類, 客家文化類, 交通場站類, 水域環境類, 藝文場館類, 生態場館類, 娛樂場館類, 其他")
     limit: int = Field(default=20, description="Maximum results", ge=1, le=100)
     language: str = Field(default="zh-TW", description="Response language")
 
@@ -748,7 +796,7 @@ class NearbyAttractionTool(BaseTool):
 class RandomAttractionInput(BaseModel):
     """Input for random attraction recommendation."""
     city: str = Field("", description="Optional city filter")
-    category: str = Field("", description="Optional category filter")
+    category: str = Field("", description="Optional category filter: 文化類, 生態類, 文化資產類, 宗教廟宇類, 藝術類, 商圈商店類, 國家公園類, 國家風景區類, 休閒農業類, 溫泉類, 自然風景類, 遊憩類, 體育健身類, 觀光工廠類, 都會公園類, 森林遊樂區類, 平地森林園區類, 國家自然公園類, 公園綠地類, 觀光遊樂業類, 原住民文化類, 客家文化類, 交通場站類, 水域環境類, 藝文場館類, 生態場館類, 娛樂場館類, 其他")
     language: str = Field(default="zh-TW", description="Response language")
     is_free: Optional[bool] = Field(None, description="Filter by free admission")
 
@@ -929,13 +977,13 @@ class AttractionComparisonTool(BaseTool):
 def search_attractions(city: str, category: str = "", language: str = "zh-TW", limit: int = 20,
                        indoor_outdoor: Optional[str] = None, family_suitability: Optional[str] = None,
                        lat: Optional[float] = None, lon: Optional[float] = None,
-                       is_free: Optional[bool] = None):
+                       is_free: Optional[bool] = None, attraction_classes: Optional[List[int]] = None):
     """Convenience function for direct attraction search."""
     tool = AttractionsTool()
     return tool(AttractionSearchInput(
         city=city, category=category, language=language, limit=limit,
         indoor_outdoor=indoor_outdoor, family_suitability=family_suitability,
-        lat=lat, lon=lon, is_free=is_free,
+        lat=lat, lon=lon, is_free=is_free, attraction_classes=attraction_classes,
     ))
 
 

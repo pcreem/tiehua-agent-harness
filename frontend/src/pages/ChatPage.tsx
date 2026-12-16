@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { MapPin, Sun, Route, Loader2, X, AlertCircle, Activity } from "lucide-react";
+import { MapPin, Sun, Loader2, X, AlertCircle, Activity } from "lucide-react";
 import { Attraction, ChatMessage } from "@/types";
 import { useChatStream } from "@/hooks/useChatStream";
 import { useUIStore } from "@/stores";
@@ -7,12 +7,6 @@ import { t } from "@/lib/i18n";
 import MapView from "@/components/MapView";
 
 type Language = "zh-TW" | "en" | "ja";
-
-const MODE_LABELS: Record<Language, Record<string, string>> = {
-  "zh-TW": { driving: "開車", walking: "步行", cycling: "騎車" },
-  en: { driving: "Driving", walking: "Walking", cycling: "Cycling" },
-  ja: { driving: "車で", walking: "歩いて", cycling: "自転車で" },
-};
 
 const ROLE_OPTIONS: Array<{ value: string; labelKey: string }> = [
   { value: "local_guide", labelKey: "local_guide" },
@@ -35,7 +29,7 @@ export default function ChatPage() {
   const [agentStage, setAgentStage] = useState<string | null>(null);
   const [safetyBlocked, setSafetyBlocked] = useState<{ violations: any[]; answer: string } | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
-  const [info, setInfo] = useState<{ weather?: any; transport?: any; attractions?: any[] }>({});
+  const [info, setInfo] = useState<{ weather?: any; attractions?: any[] }>({});
   const [role, setRole] = useState(() => {
     const urlParams = new URLSearchParams(window.location.search);
     return urlParams.get("role") || "local_guide";
@@ -279,7 +273,15 @@ export default function ChatPage() {
 
   // 訊息更新後自動捲動到底部
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    const container = scrollRef.current;
+    if (!container) return;
+    const chatContainer = container.querySelector("main > div:first-child");
+    if (chatContainer) {
+      chatContainer.scrollTo({
+        top: chatContainer.scrollHeight,
+        behavior: "smooth",
+      });
+    }
   }, [messages, safetyBlocked]);
 
   // 工具結果副作用：在 render 之後更新 info
@@ -292,9 +294,6 @@ export default function ChatPage() {
       const rd = tr.result || {};
       if (tr.name === "search_attractions" && rd.results) {
         newInfo.attractions = rd.results;
-      }
-      if (tr.name === "get_transport_info" && rd.success) {
-        newInfo.transport = rd;
       }
       if (tr.name === "get_weather" && rd.success) {
         newInfo.weather = rd;
@@ -318,6 +317,9 @@ export default function ChatPage() {
     setCurrentNode(null);
     setIntentResult(null);
     setSafetyResult(null);
+    setClassificationResult(null);
+    setFeedbackResult([]);
+    setRetryDecisionResult({ decision: null, attempt: null, node: null, reason: null });
     renderedToolTypes.current.clear();
     const countMatch = query.match(/(\d+)\s*個/);
     const parsedCount = countMatch ? parseInt(countMatch[1], 10) : 5;
@@ -377,21 +379,6 @@ export default function ChatPage() {
             </div>
           ))}
           </div>
-        </div>
-      );
-    }
-    if (tr.name === "get_transport_info") {
-      if (!rd.success) return null;
-      return (
-        <div key={tr.name} className="mt-3 p-3 bg-[#E0F2FE] rounded-xl border border-[#BAE6FD]">
-          <div className="flex items-center gap-2 mb-2">
-            <Route className="w-4 h-4 text-[#0ea5e9]" />
-            <span className="text-sm font-semibold text-[#0c4a6e]">{t(language, "chat_transport")}</span>
-          </div>
-          <div className="text-sm text-[#27332F]">
-            {rd.origin} → {rd.destination}：{rd.distance_km} 公里，約 {rd.duration_min} 分鐘（{MODE_LABELS[language][String(rd.mode || "driving")]}）
-          </div>
-          {rd.route_summary && <p className="text-xs text-[#6B7280] mt-1">{rd.route_summary}</p>}
         </div>
       );
     }
@@ -727,8 +714,8 @@ export default function ChatPage() {
     }
   };
 
-  return (
-    <div className="flex flex-col flex-1 min-h-0">
+    return (
+    <div className="flex flex-col flex-1 min-h-0 h-full overflow-hidden">
       {/* AI 執行狀態橫幅 */}
       {agentStage && (
         <div className="px-4 sm:px-6 lg:px-8 pt-2">
@@ -740,14 +727,14 @@ export default function ChatPage() {
       )}
 
       {/* 三欄版面：左側流程監控 | 中間聊天區 | 右側即時資訊 */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 flex min-h-0 overflow-hidden" ref={scrollRef}>
         {/* 左側：執行流程監控（垂直佈局，完成後保留顯示） */}
-        <aside className="w-80 border-r border-[#DCE3DD] bg-[#F7F8F5] flex-shrink-0 hidden lg:flex flex-col">
-          <div className="p-4 border-b border-[#DCE3DD]">
+        <aside className="w-80 h-full flex-shrink-0 hidden lg:flex flex-col overflow-y-auto overscroll-contain border-r border-[#DCE3DD] bg-[#F7F8F5]">
+          <div className="p-4 border-b border-[#DCE3DD] shrink-0">
             <h3 className="font-semibold text-[#27332F] text-sm">{t(language, "flow_panel_title")}</h3>
             <p className="text-xs text-[#6B7280] mt-1">{t(language, "flow_panel_desc")}</p>
           </div>
-          <div className="flex-1 overflow-y-auto p-3 space-y-4">
+          <div className="flex-1 min-h-0 p-3 space-y-4">
             {/* 節點時間軸（垂直） */}
             <div className="space-y-2">
               <div className="flex items-center gap-2 mb-1">
@@ -844,13 +831,14 @@ export default function ChatPage() {
         </aside>
 
         {/* 中間：聊天訊息區域 */}
-        <main className="flex-1 flex flex-col min-w-0">
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 scroll-smooth min-h-[60vh]" ref={scrollRef}>
+        <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+          {/* 聊天訊息：獨立捲動 */}
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 lg:p-8 scroll-smooth">
             {messages.length === 0 && !isStreaming && !safetyBlocked && (
               <div className="flex flex-col items-center justify-center h-full text-[#6B7280]">
                 <MapPin className="w-12 h-12 mb-4 opacity-50" />
                 <p className="text-lg">歡迎使用台灣旅遊 {t(language, "nav_chat")}</p>
-                <p className="text-sm mt-2">試試問：「從中正紀念堂開車到北投要多久？有什麼景點推薦嗎？」</p>
+                <p className="text-sm mt-2">試試問：「台北市未來三天天氣？士林區有什麼適合散步的景點？」</p>
               </div>
             )}
             {messages.map((msg) => (
@@ -991,11 +979,11 @@ export default function ChatPage() {
         </main>
 
         {/* 右側：即時資訊 */}
-        <aside className="w-80 border-l border-[#DCE3DD] bg-[#F7F8F5] flex-shrink-0 hidden lg:flex flex-col">
-          <div className="p-4 border-b border-[#DCE3DD]">
+        <aside className="w-80 h-full flex-shrink-0 hidden lg:flex flex-col overflow-y-auto overscroll-contain border-l border-[#DCE3DD] bg-[#F7F8F5]">
+          <div className="p-4 border-b border-[#DCE3DD] shrink-0">
             <h3 className="font-semibold text-[#27332F] text-sm">{t(language, "chat_info_title")}</h3>
           </div>
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="flex-1 min-h-0 p-4 space-y-4">
             {info.weather && (
               <div className="p-3 bg-[#FEF3C7] rounded-xl border border-[#FDE047]">
                 <div className="flex items-center gap-2 mb-2">
@@ -1005,20 +993,11 @@ export default function ChatPage() {
                 <div className="text-sm text-[#27332F]">
                   {info.weather.city}：{info.weather.weather_description}，{info.weather.temperature}°C
                 </div>
-              </div>
-            )}
-            {info.transport && (
-              <div className="p-3 bg-[#E0F2FE] rounded-xl border border-[#BAE6FD]">
-                <div className="flex items-center gap-2 mb-2">
-                  <Route className="w-4 h-4 text-[#0ea5e9]" />
-                  <span className="text-sm font-semibold text-[#0c4a6e]">{t(language, "chat_transport")}</span>
-                </div>
-                <div className="text-sm text-[#27332F]">
-                  {info.transport.origin} → {info.transport.destination}
-                </div>
-                <div className="text-xs text-[#6B7280] mt-1">
-                  約 {info.transport.duration_min} 分鐘（{MODE_LABELS[language][String(info.transport.mode || "driving")]}）
-                </div>
+                {info.weather.data_time && (
+                  <div className="text-xs text-[#6B7280] mt-1">
+                    {t(language, "chat_weather_source")}：{info.weather.source || "open-meteo"} · {t(language, "chat_weather_updated")} {info.weather.data_time}
+                  </div>
+                )}
               </div>
             )}
             {info.attractions && info.attractions.length > 0 && (
@@ -1044,7 +1023,7 @@ export default function ChatPage() {
                 )}
               </div>
             )}
-            {!info.weather && !info.transport && !info.attractions && (
+            {!info.weather && !info.attractions && (
               <div className="text-xs text-[#9CA3AF] text-center py-8">{t(language, "chat_info_empty")}</div>
             )}
           </div>

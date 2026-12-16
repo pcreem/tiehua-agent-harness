@@ -125,7 +125,7 @@ class HybridRetriever:
             query: Natural language query string.
             n_results: Maximum number of results to return.
             city: Optional city filter (e.g., "臺北市").
-            category: Optional category filter (e.g., "sightseeing").
+            category: Optional category filter (e.g., "文化資產類", "溫泉類", "藝文場館類").
             indoor_outdoor: Optional "indoor" / "outdoor" filter.
             family_suitability: Optional family suitability filter.
             service_status: Optional service status filter ("0", "1", "3").

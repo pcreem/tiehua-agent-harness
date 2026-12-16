@@ -140,13 +140,15 @@ class WeatherHandler(ToolHandler):
             return result
 
         # 組合更精確的地點：城市 + 區（若有），讓 geocode 能解析到區級座標
-        city_param = f"{city}{district}" if district else city
+        # 天氣 API 使用 Open-Meteo 地碼，僅支援城市級查詢，不應附加行政區
+        city_param = city
 
         forecast_days = 3
         q = (state.query or "").lower()
         farther = ["下週", "下个", "next week", "一週後", "七天", "7天"]
         # 超過 7 天的預報不在支援範圍內，直接回邊界提示而非靜默失敗
-        out_of_range = any(k in q for k in ["下個月", "下下週", "下下个週", "超過 7 天", "超過七天", "未來 10 天", "10 天以上", "半個月", "一個月後"])
+        out_of_range = any(k in q for k in ["下個月", "下下週", "下下个週", "超過 7 天", "超過七天", "未來 10 天", "10 天以上", "半個月", "一個月後",
+                                            "next month", "next month's", "in a month", "one month later", "beyond 7 days", "more than 7 days"])
         if out_of_range:
             result = ToolResult(
                 tool_name=self.tool_name(),
@@ -248,15 +250,18 @@ class AttractionHandler(ToolHandler):
             }, "rule_call_attraction")
             return result
 
-        category = decision.category
+        attraction_classes = decision.attraction_classes
         args: Dict[str, Any] = {
             "city": city,
             "language": state.language or "zh-TW",
         }
         if district:
             args["district"] = district
-        if category:
-            args["category"] = category
+        # 優先使用多值類別代碼（AttractionClasses），避免單一 category 壓縮導致誤過濾
+        if attraction_classes:
+            args["attraction_classes"] = attraction_classes
+        if decision.category:
+            args["category"] = decision.category
 
         q = (state.query or "").lower()
         if any(k in q for k in ["室內", "室内", "indoor"]):
@@ -275,6 +280,8 @@ class AttractionHandler(ToolHandler):
         district = decision.district
         if not city:
             city = state.get_conversation_memory("last_city")
+        if not district:
+            district = state.get_conversation_memory("last_district")
         if not city:
             try:
                 ctx = resolver.resolve(state.query or "")
@@ -297,6 +304,22 @@ class AttractionHandler(ToolHandler):
             with trace_tool_call("search_attractions", args):
                 result = self._call_tool(args, execute_fn)
             res_dict = _normalize_result(result)
+
+            # Bug 1: 兩段式查詢降級 - 若精確查詢返回 0 筆，放寬條件重試
+            if (res_dict.get("success") and res_dict.get("count", 0) == 0
+                    and (args.get("category") or args.get("attraction_classes"))):
+                broad_args = {k: v for k, v in args.items()
+                              if k not in ("category", "attraction_classes")}
+                with trace_tool_call("search_attractions", broad_args):
+                    result2 = self._call_tool(broad_args, execute_fn)
+                res_dict2 = _normalize_result(result2)
+                if res_dict2.get("success") and res_dict2.get("count", 0) > 0:
+                    res_dict = res_dict2
+                    args = broad_args
+                    meta = res_dict.get("metadata", {}) or {}
+                    meta["fallback_broad_search"] = True
+                    res_dict["metadata"] = meta
+
             policy.increment()
             state.add_tool_call("search_attractions", args, call_id)
             state.add_tool_result("search_attractions", args, res_dict, call_id)
@@ -338,6 +361,102 @@ class AttractionHandler(ToolHandler):
         if execute_fn is not None:
             return execute_fn("search_attractions", args)
         return _default_call_tool("search_attractions", args)
+
+
+class KnowledgeHandler(ToolHandler):
+    def tool_name(self) -> str:
+        return "search_knowledge"
+
+    def handles(self, decision: RouteDecision, state: AgentState) -> bool:
+        return (IntentType.ATTRACTION in decision.intents
+                and not state.has_called_tool("search_knowledge"))
+
+    def handle(self, decision: RouteDecision, state: AgentState,
+               policy: ToolPolicy, error_handler: ErrorHandler,
+               execute_fn: Optional[ExecuteFn] = None) -> Optional[ToolResult]:
+        if not policy.can_call():
+            return None
+
+        city = decision.city or state.get_conversation_memory("last_city")
+        if not city:
+            try:
+                ctx = resolver.resolve(state.query or "")
+                city = ctx.city if ctx else None
+            except Exception:
+                city = None
+
+        args: Dict[str, Any] = {
+            "query": state.query or "",
+            "language": state.language or "zh-TW",
+            "limit": 10,
+        }
+        if city:
+            args["city"] = city
+        if decision.district:
+            args["district"] = decision.district
+        if decision.category:
+            args["category"] = decision.category
+
+        q = (state.query or "").lower()
+        if any(k in q for k in ["室內", "室内", "indoor"]):
+            args["indoor_outdoor"] = "indoor"
+        elif any(k in q for k in ["戶外", "户外", "outdoor"]):
+            args["indoor_outdoor"] = "outdoor"
+
+        if any(k in q for k in ["親子", "亲子", "家庭", "儿童", "兒童", "小孩"]):
+            args["family_suitability"] = "high"
+
+        return self._execute(args, state, policy, error_handler, execute_fn)
+
+    def _execute(self, args: Dict[str, Any], state: AgentState,
+                 policy: ToolPolicy, error_handler: ErrorHandler,
+                 execute_fn: Optional[ExecuteFn] = None) -> ToolResult:
+        call_id = f"rule_call_knowledge_{policy.count}"
+        try:
+            with trace_tool_call("search_knowledge", args):
+                result = self._call_tool(args, execute_fn)
+            res_dict = _normalize_result(result)
+            policy.increment()
+            state.add_tool_call("search_knowledge", args, call_id)
+            state.add_tool_result("search_knowledge", args, res_dict, call_id)
+            state.add_message("tool", __import__("json").dumps(res_dict, ensure_ascii=False), tool_call_id=call_id)
+            return ToolResult(
+                tool_name="search_knowledge",
+                success=res_dict.get("success", False),
+                data=res_dict,
+                error=res_dict.get("message"),
+                error_type=res_dict.get("error_type"),
+                retryable=res_dict.get("retryable", False),
+                call_id=call_id,
+                args=args,
+            )
+        except Exception as exc:
+            err_info = error_handler.handle_tool_error("search_knowledge", exc, args)
+            res_dict = {
+                "success": False,
+                "error_type": err_info.category.value,
+                "message": err_info.message,
+                "retryable": err_info.retryable,
+            }
+            state.add_tool_call("search_knowledge", args, call_id)
+            state.add_tool_result("search_knowledge", args, res_dict, call_id)
+            state.add_message("tool", __import__("json").dumps(res_dict, ensure_ascii=False), tool_call_id=call_id)
+            return ToolResult(
+                tool_name="search_knowledge",
+                success=False,
+                data=res_dict,
+                error=err_info.message,
+                error_type=err_info.category.value,
+                retryable=err_info.retryable,
+                call_id=call_id,
+                args=args,
+            )
+
+    def _call_tool(self, args: Dict[str, Any],
+                   execute_fn: Optional[ExecuteFn] = None) -> Any:
+        if execute_fn is not None:
+            return execute_fn("search_knowledge", args)
+        return _default_call_tool("search_knowledge", args)
 
 
 class HotelHandler(ToolHandler):
@@ -776,6 +895,7 @@ class ToolDispatcher:
     HANDLER_ORDER = [
         WeatherHandler,
         AttractionHandler,
+        KnowledgeHandler,
     ]
 
     def __init__(self, max_tool_calls: int = 2, execute_fn: Optional[ExecuteFn] = None):

@@ -72,7 +72,9 @@ async def chat_stream(req: ChatRequest, db=Depends(get_db)):
                 elif event_type == "node_started":
                     yield f"event: node_started\ndata: {json.dumps({'node': payload.get('node'), 'attempt': payload.get('attempt', 0)}, ensure_ascii=False)}\n\n"
                 elif event_type == "node_completed":
-                    yield f"event: node_completed\ndata: {json.dumps({'node': payload.get('node'), 'attempt': payload.get('attempt', 0)}, ensure_ascii=False)}\n\n"
+                    # 轉發完整的節點詳情 payload（errors/feedback/evaluation 等），
+                    # 讓前端流程監控面板能顯示實質的錯誤分類與回饋內容，而不只是節點名稱。
+                    yield f"event: node_completed\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
                 elif event_type == "retry_decision":
                     yield f"event: retry_decision\ndata: {json.dumps({'decision': payload.get('decision'), 'attempt': payload.get('attempt', 0), 'node': payload.get('node')}, ensure_ascii=False)}\n\n"
 
@@ -99,7 +101,9 @@ async def chat_stream(req: ChatRequest, db=Depends(get_db)):
                 elif event_type == "node_started":
                     yield f"event: node_started\ndata: {json.dumps({'node': payload.get('node'), 'attempt': payload.get('attempt', 0)}, ensure_ascii=False)}\n\n"
                 elif event_type == "node_completed":
-                    yield f"event: node_completed\ndata: {json.dumps({'node': payload.get('node'), 'attempt': payload.get('attempt', 0)}, ensure_ascii=False)}\n\n"
+                    # 轉發完整的節點詳情 payload（errors/feedback/evaluation 等），
+                    # 讓前端流程監控面板能顯示實質的錯誤分類與回饋內容，而不只是節點名稱。
+                    yield f"event: node_completed\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
                 elif event_type == "retry_decision":
                     yield f"event: retry_decision\ndata: {json.dumps({'decision': payload.get('decision'), 'attempt': payload.get('attempt', 0), 'node': payload.get('node')}, ensure_ascii=False)}\n\n"
 

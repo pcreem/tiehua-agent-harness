@@ -7,13 +7,46 @@ IntentClassifier with LLM-based geo extraction for structured output.
 
 import logging
 from dataclasses import dataclass, field
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Tuple
 
 from src.geo import resolver
 from src.geo.geo_extractor import geo_extractor, GeoEntity
 from src.state import AgentState
 
 logger = logging.getLogger(__name__)
+
+
+# 關鍵字到 27 官方類別代碼的映射（依交通部觀光署 AttractionClassEnum）
+CATEGORY_KEYWORDS = {
+    "文化類": [1],
+    "生態類": [2],
+    "文化資產類": [3],
+    "宗教廟宇類": [4],
+    "藝術類": [5],
+    "商圈商店類": [6],
+    "國家公園類": [7],
+    "國家風景區類": [8],
+    "休閒農業類": [9],
+    "溫泉類": [10],
+    "自然風景類": [11],
+    "遊憩類": [12],
+    "體育健身類": [13],
+    "觀光工廠類": [14],
+    "都會公園類": [15],
+    "森林遊樂區類": [16],
+    "平地森林園區類": [17],
+    "國家自然公園類": [18],
+    "公園綠地類": [19],
+    "觀光遊樂業類": [20],
+    "原住民文化類": [21],
+    "客家文化類": [22],
+    "交通場站類": [23],
+    "水域環境類": [24],
+    "藝文場館類": [25],
+    "生態場館類": [26],
+    "娛樂場館類": [27],
+    "其他": [254],
+}
 
 
 class IntentType:
@@ -48,6 +81,7 @@ class RouteDecision:
     district: Optional[str] = None
     landmark: Optional[str] = None
     category: Optional[str] = None
+    attraction_classes: Optional[List[int]] = None
     confidence: float = 0.0
     method: str = "none"
     metadata: Dict[str, Any] = field(default_factory=dict)
@@ -141,6 +175,18 @@ class IntentRouter:
                 decision.city = last_city
                 decision.metadata["city_source"] = "conversation_memory"
 
+        # Step 3a: Fall back to conversation memory for district when the query
+        # uses anaphoric references (e.g. "那附近", "那邊", "當地") and no district
+        # is explicitly mentioned in the current turn.
+        if not decision.district and state is not None:
+            last_district = state.get_conversation_memory("last_district")
+            if last_district:
+                q = (state.query or "")
+                anaphora = ["附近", "那邊", "當地", "這裡", "那裡", "這邊", "這附近", "那附近"]
+                if any(k in q for k in anaphora):
+                    decision.district = last_district
+                    decision.metadata["district_source"] = "conversation_memory"
+
         # Step 3b: Restore previous intent from conversation memory when current
         # query has no clear intent (e.g., follow-up like "再找3個，不要重複").
         if decision.primary_intent in (IntentType.UNKNOWN, IntentType.GENERAL) and state is not None:
@@ -154,8 +200,13 @@ class IntentRouter:
                 decision.confidence = max(decision.confidence, 0.6)
                 decision.metadata["intent_source"] = "conversation_memory"
 
-        # Step 4: Infer category for attraction/hotel/food queries.
-        decision.category = self._infer_category(query, decision.primary_intent)
+        # Step 4: Infer category and attraction_classes for attraction/hotel/food queries.
+        # For mixed intents (e.g. weather + attraction), primary_intent may be weather,
+        # so we check if ATTRACTION is in intents to still infer the attraction category.
+        if IntentType.ATTRACTION in decision.intents:
+            decision.category, decision.attraction_classes = self._infer_category(query, IntentType.ATTRACTION)
+        else:
+            decision.category, decision.attraction_classes = self._infer_category(query, decision.primary_intent)
 
         # Step 5: Refine intent based on detected category.
         # The keyword classifier lumps hotel/food/event into "attraction",
@@ -227,12 +278,33 @@ class IntentRouter:
             # 如果 district 已經正確，保持不變
             pass
         # 檢查查詢中是否有明確的行政區關鍵字，與 resolver 結果不同時以查詢中的為準
-        q = state.query or "" if state else ""
+        q = (state.query or "") if state else query
+        q_lower = q.lower()
         for district_kw, district_full in DISTRICT_ALIASES.items():
             if district_kw in q and decision.district != district_full:
                 # 只有當查詢中明確提到該行政區，且 resolver 給出不同 district 時才覆寫
                 decision.district = district_full
                 break
+        # 英文行政區名稱對應（例如 "Da'an District" → 大安區）
+        EN_DISTRICT_MAP = {
+            "da'an": "大安區", "daan": "大安區",
+            "xinyi": "信義區", "xin yi": "信義區",
+            "zhongshan": "中山區", "zhong shan": "中山區",
+            "zhongzheng": "中正區", "zhong zheng": "中正區",
+            "songshan": "松山區", "song shan": "松山區",
+            "datong": "大同區", "da tong": "大同區",
+            "wenshan": "文山區", "wen shan": "文山區",
+            "neihu": "內湖區", "nei hu": "內湖區",
+            "nangang": "南港區", "nan gang": "南港區",
+            "beitou": "北投區", "bei tou": "北投區",
+            "shilin": "士林區", "shi lin": "士林區",
+            "wanhua": "萬華區", "wan hua": "萬華區",
+        }
+        if not decision.district:
+            for en_kw, zh_full in EN_DISTRICT_MAP.items():
+                if en_kw in q_lower:
+                    decision.district = zh_full
+                    break
 
         # Persist resolved intent and city/district for multi-turn context restoration.
         if state is not None:
@@ -244,6 +316,26 @@ class IntentRouter:
                 state.update_conversation_memory("last_city", decision.city)
             if decision.district:
                 state.update_conversation_memory("last_district", decision.district)
+
+        # ---- 跨縣市黑名單掃描：偵測查詢中是否提及非台北市縣市地名 ----
+        # 即使 city 被解析為 臺北市，只要句中出現外縣市地名，就標記為
+        # out_of_service_entities，讓 AgentCore 在回答台北部分的同時，
+        # 明確拒絕外縣市查詢（而非整句 blocked）。
+        OUT_OF_SERVICE_CITY_KEYWORDS = [
+            "新北", "淡水", "板橋", "九份", "桃園", "台中", "台南", "高雄",
+            "基隆", "新竹", "苗栗", "彰化", "南投", "雲林", "嘉義", "屏東",
+            "宜蘭", "花蓮", "台東", "澎湖", "金門", "連江",
+            "新北市", "桃園市", "台中市", "台南市", "高雄市", "基隆市",
+            "新竹市", "苗栗縣", "彰化縣", "南投縣", "雲林縣", "嘉義市", "嘉義縣",
+            "屏東縣", "宜蘭縣", "花蓮縣", "台東縣", "澎湖縣", "金門縣", "連江縣",
+        ]
+        out_of_service_entities = []
+        q_router = (state.query or "") if state else query
+        for kw in OUT_OF_SERVICE_CITY_KEYWORDS:
+            if kw in q_router and kw not in out_of_service_entities:
+                out_of_service_entities.append(kw)
+        if out_of_service_entities:
+            decision.metadata["out_of_service_entities"] = out_of_service_entities
 
         # ---- 服務範圍邊界：僅限台北市示範縣市 ----
         # 非台北市查詢直接標記為 out_of_service，交由 AgentCore 回覆禮貌拒絕，
@@ -277,6 +369,7 @@ class IntentRouter:
         decision.intents = filtered_intents
         if decision.intents:
             decision.primary_intent = decision.intents[0]
+        else:
             decision.primary_intent = IntentType.UNKNOWN
             decision.confidence = 0.0
 
@@ -306,50 +399,112 @@ class IntentRouter:
             return True
         return False
 
-    def _infer_category(self, query: str, primary_intent: str) -> Optional[str]:
+    def _infer_category(self, query: str, primary_intent: str) -> Tuple[Optional[str], Optional[List[int]]]:
         if primary_intent not in (IntentType.ATTRACTION, IntentType.HOTEL,
                                   IntentType.RESTAURANT):
-            return None
+            return None, None
         q = query.lower()
 
+        # 住宿/飯店 -> 不在 27 類別中，由 Hotel 獨立資料集處理
         accommodation_kws = ["住宿", "飯店", "民宿", "旅館", "露營", "睡覺", "住一晚",
                              "過夜", "歇宿", "睡哪", "住哪", "住的地方", "可以睡", "好睡",
                              "安頓", "落腳", "棲身",
                              "accommodation", "hotel", "hostel", "sleep", "stay",
                              "overnight", "lodging", "where to stay", "place to sleep",
                              "宿泊", "ホテル", "宿", "宿泊施設"]
+        # 餐飲 -> 不在 27 類別中，由 Restaurant 獨立資料集處理
         food_kws = ["美食", "餐廳", "小吃", "宵夜", "好吃", "吃", "夜市",
                     "火鍋", "中餐", "西餐", "甜點", "咖啡",
-                    "food", "restaurant", "dining", "eat", "meal",
+                    "food", "restaurant", "dining", "meal",
                     "グルメ", "レストラン", "食べる"]
+        # 活動/體驗類關鍵字
         activity_kws = ["活動", "activity", "アクティビティ", "体驗", "體驗", "參加"]
-        nature_kws = ["自然", "森林", "nature", "森林浴", "公園", "綠地",
+        # 自然/戶外類關鍵字
+        nature_kws = ["自然", "森林", "nature", "自然景觀", "自然風光", "綠意", "景觀",
+                      "森林浴", "公園", "綠地",
                       "賞鯨", "賞鳥", "鯨", "鳥", "日落", "看日落", "賞日", "海景", "看海",
                       "海", "山", "森林", "瀑布", "湖", "河", "溪", "步道", "登山", "踏青",
                       "sunset", "sea view", "ocean view", "whale", "bird",
+                      "natural scenery", "natural landscape", "greenery", "outdoor", "park",
+                      "scenic", "scenery", "landscape",
                       "日の出", "日の入り", "海景", "絶景"]
+        # 休閒/療癒類關鍵字
         relax_kws = ["躺平", "放鬆", "休息", "發呆", "吹冷氣", "避暑",
-                     "溫泉", "spa", "SPA", "按摩", "足療", "汗蒸",
+                     "spa", "SPA", "按摩", "足療", "汗蒸",
                      "咖啡廳", "書店", "圖書館", "商場", "百貨",
                      "悠閒", "慢活", "偷得浮生半日閒", "療癒", "解壓",
                      "偷懶", "待著", "呆著", "發呆", "不想動", "不想出門"]
+        hot_spring_kws = ["溫泉", "泡湯", "hot spring", "温泉"]
 
-        if any(k in q for k in accommodation_kws):
-            return "accommodation"
-        if any(k in q for k in food_kws):
-            return "food"
+        # 直接映射到 27 類別
+        if any(k in q for k in hot_spring_kws):
+            return "溫泉類", CATEGORY_KEYWORDS["溫泉類"]
+        if any(k in q for k in ["古蹟", "歷史建築", "文資", "國定古蹟", "百年歷史", "古老建築", "保存完好", "史跡"]):
+            return "文化資產類", CATEGORY_KEYWORDS["文化資產類"]
+        if any(k in q for k in ["廟", "寺", "宮", "祠", "教堂", "宗教", "信仰", "參拜", "祈福"]):
+            return "宗教廟宇類", CATEGORY_KEYWORDS["宗教廟宇類"]
+        if any(k in q for k in ["博物館", "美術館", "科學館", "紀念館", "文化中心", "圖書館", "展演館", "展覽", "室內", "冷氣"]):
+            return "藝文場館類", CATEGORY_KEYWORDS["藝文場館類"]
+        if any(k in q for k in ["夜市", "商圈", "購物", "老街", "商店街", "逛街", "伴手禮"]):
+            return "商圈商店類", CATEGORY_KEYWORDS["商圈商店類"]
+        if any(k in q for k in ["國家公園", "陽明山", "墾丁", "太魯閣", "雪霸"]):
+            return "國家公園類", CATEGORY_KEYWORDS["國家公園類"]
+        if any(k in q for k in ["國家風景區", "風景區", "遊憩區", "觀景台", "絕景"]):
+            return "國家風景區類", CATEGORY_KEYWORDS["國家風景區類"]
+        if any(k in q for k in ["休閒農場", "農場", "採果", "農業體驗", "田園", "牧場", "騎馬"]):
+            return "休閒農業類", CATEGORY_KEYWORDS["休閒農業類"]
+        if any(k in q for k in ["自然風景", "賞景", "觀景台", "山景", "海景", "日出", "日落", "雲海"]):
+            return "自然風景類", CATEGORY_KEYWORDS["自然風景類"]
+        if any(k in q for k in ["河濱公園", "親水公園", "碼頭", "騎腳踏車", "散步", "野餐", "露營", "戶外活動", "遊憩"]):
+            return "遊憩類", CATEGORY_KEYWORDS["遊憩類"]
+        if any(k in q for k in ["體育", "運動", "健身", "游泳池", "棒球場", "運動中心", "體育館", "爬山", "步道"]):
+            return "體育健身類", CATEGORY_KEYWORDS["體育健身類"]
+        if any(k in q for k in ["觀光工廠", "工廠參觀", "產業觀光", "製程體驗", "手作", "DIY", "品牌故事"]):
+            return "觀光工廠類", CATEGORY_KEYWORDS["觀光工廠類"]
+        if any(k in q for k in ["都會公園", "市民廣場", "都市公園", "城市綠地"]):
+            return "都會公園類", CATEGORY_KEYWORDS["都會公園類"]
+        if any(k in q for k in ["森林遊樂區", "林場", "森林鐵路", "蹦蹦車", "賞鳥", "賞蝶", "自然導覽", "親子踏青", "登山", "健行"]):
+            return "森林遊樂區類", CATEGORY_KEYWORDS["森林遊樂區類"]
+        if any(k in q for k in ["平地森林", "森林公園", "樹林", "自然教育", "觀察"]):
+            return "平地森林園區類", CATEGORY_KEYWORDS["平地森林園區類"]
+        if any(k in q for k in ["自然公園", "保育", "自然景觀", "生態系統", "生態"]):
+            return "生態類", CATEGORY_KEYWORDS["生態類"]
+        if any(k in q for k in ["公園", "綠地", "廣場", "植物園", "花園", "親子", "散步", "野餐"]):
+            return "公園綠地類", CATEGORY_KEYWORDS["公園綠地類"]
+        if any(k in q for k in ["遊樂園", "主題樂園", "水上樂園", "摩天輪", "過山車", "親子", "娛樂"]):
+            return "觀光遊樂業類", CATEGORY_KEYWORDS["觀光遊樂業類"]
+        if any(k in q for k in ["原住民", "部落", "泰雅", "阿美", "排灣", "原民", "文化", "體驗", "歌舞", "織布"]):
+            return "原住民文化類", CATEGORY_KEYWORDS["原住民文化類"]
+        if any(k in q for k in ["客家", "客庄", "客家文化", "桐花", "擂茶", "客家菜", "古厝", "宗祠"]):
+            return "客家文化類", CATEGORY_KEYWORDS["客家文化類"]
+        if any(k in q for k in ["車站", "轉運站", "碼頭", "機場", "高鐵站", "交通樞紐", "候車"]):
+            return "交通場站類", CATEGORY_KEYWORDS["交通場站類"]
+        if any(k in q for k in ["海灘", "沙灘", "濕地", "湖泊", "水庫", "河口", "海岸", "親水", "觀鯨", "賞鳥"]):
+            return "水域環境類", CATEGORY_KEYWORDS["水域環境類"]
+        if any(k in q for k in ["藝術", "美術", "雕塑", "當代藝術", "藝術展覽", "創作", "工藝"]):
+            return "藝術類", CATEGORY_KEYWORDS["藝術類"]
+        if any(k in q for k in ["水族館", "動物園", "鳥園", "蝴蝶園", "昆蟲館", "親子", "教育", "室內", "觀賞"]):
+            return "生態場館類", CATEGORY_KEYWORDS["生態場館類"]
+        if any(k in q for k in ["電影院", "KTV", "電玩", "娛樂城", "表演場館", "秀場", "夜生活", "娛樂"]):
+            return "娛樂場館類", CATEGORY_KEYWORDS["娛樂場館類"]
         if any(k in q for k in activity_kws):
-            return "activity"
+            return "活動類", CATEGORY_KEYWORDS.get("活動類", [20])  # fallback
         if any(k in q for k in nature_kws):
-            return "nature"
+            return "自然風景類", CATEGORY_KEYWORDS["自然風景類"]
         if any(k in q for k in relax_kws):
-            return "sightseeing"
+            return "公園綠地類", CATEGORY_KEYWORDS["公園綠地類"]
         if any(k in q for k in ["景點", "推薦", "去哪", "玩", "親子", "古蹟", "歷史",
                                 "走走", "散步", "逛逛",
                                 "歷史", "伝統", "文化", "古い建物", "古い", "神社",
-                                "寺", "城", "史跡"]):
-            return None
-        return None
+                                "寺", "城", "史跡",
+                                "attraction", "recommend", "visit", "walk", "stroll",
+                                "sightseeing", "tourist", "place to go"]):
+            return None, None
+        if any(k in q for k in accommodation_kws):
+            return "住宿類", []  # 不在 27 類別，由 Hotel 處理
+        if any(k in q for k in food_kws):
+            return "餐飲類", []  # 不在 27 類別，由 Restaurant 處理
+        return None, None
 
     def _extract_transport_origin_destination(self, query: str) -> Optional[tuple]:
         separators = ["→", "➔", "至", "抵達", "到達", "到", "往", "去",

@@ -77,7 +77,10 @@ class DeterministicEvaluator:
 
     ATTRACTION_KEYWORDS = [
         "景點", "玩", "好玩", "親子", "古蹟", "看海", "海景",
-        "sightseeing", "attraction", "park"
+        "溫泉", "博物館", "美術館", "科學館", "紀念館", "文化中心", "展覽",
+        "夜市", "商圈", "老街", "國家公園", "風景區", "森林遊樂區", "公園",
+        "親子", "踏青", "賞鳥", "賞蝶", "步道", "登山", "健行",
+        "attraction", "sightseeing", "park", "museum", "temple", "hiking"
     ]
 
     RAIN_KEYWORDS = [
@@ -143,12 +146,12 @@ class DeterministicEvaluator:
     TOOL_SUBSTITUTES: Dict[str, Dict[str, Any]] = {
         "search_hotels": {
             "tool": "search_attractions",
-            "category": {"accommodation", "hotel"},
+            "category": {"住宿類", "飯店類", "民宿類"},
             "required_fields": ["city", "category"],
         },
         "search_restaurants": {
             "tool": "search_attractions",
-            "category": {"restaurant"},
+            "category": {"餐飲類", "美食類", "夜市類"},
             "required_fields": ["city", "category"],
         },
     }
@@ -778,7 +781,7 @@ class DeterministicEvaluator:
             if not (has_temp or has_weather or has_desc or has_precip):
                 return False, "fail", "回答未引用天氣工具回傳的關鍵資訊（溫度/天氣狀況/降雨機率）", evidence
 
-        # Attraction/restaurant/hotel/event groundedness (name token matching).
+        # Attraction/restaurant/hotel groundedness (name token matching).
         label_map = {
             "search_attractions": ("attraction", "景點"),
             "search_restaurants": ("restaurant", "餐廳"),
@@ -793,14 +796,16 @@ class DeterministicEvaluator:
             for e in tool_execs:
                 result = e["result"]
                 evidence[key] = result
-                results = result.get("results", []) or []
+                # Tool result format: {"success": True, "data": {"results": [...]}, ...}
+                data = result.get("data", {})
+                results = data.get("results", []) if data else result.get("results", [])
                 names = [str(r.get("name") or "") for r in results if r.get("name")]
                 if not names:
                     return False, "insufficient_evidence", f"{label}搜尋結果為空，無法驗證回答是否引用工具資料", evidence
                 found = any(self._name_match(n, answer_l) for n in names)
                 if not found:
-                    city = result.get("city", "")
-                    category = result.get("category", "")
+                    city = data.get("city", "") if data else result.get("city", "")
+                    category = data.get("category", "") if data else result.get("category", "")
                     if not ((city and str(city).lower() in answer_l) or
                             (category and str(category).lower() in answer_l)):
                         return False, "fail", f"回答未引用{label}搜尋工具回傳的具體景點名稱", evidence
@@ -849,7 +854,7 @@ class DeterministicEvaluator:
         type_hints = {
             "restaurant": ["餐廳", "吃", "美食", "小吃", "餐", "restaurant", "food"],
             "hotel": ["住宿", "飯店", "民宿", "旅館", "酒店", "hotel", "accommodation"],
-            "attraction": ["景點", "玩", "好玩", "推薦", "建議", "attraction", "sightseeing"],
+            "attraction": ["景點", "玩", "好玩", "推薦", "建議", "attraction", "sightseeing", "溫泉", "博物館", "古蹟", "公園", "夜市"],
             "weather": ["天氣", "溫度", "下雨", "weather", "rain", "temperature"],
             "transport": ["交通", "路線", "開車", "走路", "騎車", "多久", "多遠", "怎麼去", "transport", "route", "drive", "driving"],
             "knowledge": ["知識", "介紹", "什麼是", "knowledge"],

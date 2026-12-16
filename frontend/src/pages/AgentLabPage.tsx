@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { Activity, CheckCircle, RefreshCw, Clock, Terminal, LayoutList, BarChart3, RotateCw } from "lucide-react";
+import { Activity, AlertTriangle, CheckCircle, RefreshCw, Clock, Terminal, LayoutList, BarChart3, RotateCw } from "lucide-react";
 import { agentService } from "@/services/index";
 
 const TABS = [
@@ -8,6 +8,7 @@ const TABS = [
   { key: "tools", label: "工具資料", icon: LayoutList },
   { key: "evaluator", label: "回答評估", icon: CheckCircle },
   { key: "retry", label: "重新執行", icon: RotateCw },
+  { key: "recovery", label: "錯誤恢復", icon: AlertTriangle },
 ];
 
 export default function AgentLabPage() {
@@ -23,6 +24,7 @@ export default function AgentLabPage() {
   const [traces, setTraces] = useState<any[]>([]);
   const [tools, setTools] = useState<any[]>([]);
   const [evaluation, setEvaluation] = useState<any>(null);
+  const [recovery, setRecovery] = useState<any>(null);
   const [tracesLoading, setTracesLoading] = useState(false);
   const [toolsLoading, setToolsLoading] = useState(false);
   const [evalLoading, setEvalLoading] = useState(false);
@@ -67,6 +69,7 @@ export default function AgentLabPage() {
       setTraces(tRes.data || []);
       setTools(tlRes.data || []);
       setEvaluation(eRes.data || null);
+      setRecovery(buildRecovery(tRes.data || [], eRes.data || null, selectedRun));
     } catch (e) {
       console.error(e);
     } finally {
@@ -74,7 +77,7 @@ export default function AgentLabPage() {
       setToolsLoading(false);
       setEvalLoading(false);
     }
-  }, []);
+  }, [selectedRun]);
 
   useEffect(() => {
     if (selectedRun?.run_id) {
@@ -83,6 +86,7 @@ export default function AgentLabPage() {
       setTraces([]);
       setTools([]);
       setEvaluation(null);
+      setRecovery(null);
     }
   }, [selectedRun, loadRunDetail]);
 
@@ -133,10 +137,62 @@ export default function AgentLabPage() {
       parameter_accuracy: "工具傳入的參數是否準確（城市名稱、價格範圍等必須與使用者查詢一致）。",
       answer_completeness: "回答是否完整（內容不為空、不是簡短無實質的回覆）。",
       groundedness: "回答內容是否基於工具回傳的真實資料，未編造資訊。",
-      requirement_matching: "回答是否滿足使用者的具體需求（如室內、雨天、情侶、2-3小時等條件）。",
+      requirement_matching: "回答是否滿足使用者的具體需求（如室內、雨天、情侶、2-3小時、文化歷史或休閒散步等條件）。",
       rain_suitability: "若查詢涉及雨天，景點推薦是否適合室內參觀，未建議戶外景點。",
     };
     return descMap[name] || "";
+  };
+
+  const parsePayload = (trace: any) => {
+    if (!trace.payload) return null;
+    if (typeof trace.payload === "object") return trace.payload;
+    try {
+      return JSON.parse(trace.payload);
+    } catch {
+      return { raw: trace.payload };
+    }
+  };
+
+  const buildRecovery = (traces: any[], evaluation: any, run: any) => {
+    const byNode = (name: string) => traces.find((t) => t.node_name === name);
+    const safetyInput = byNode("safety_input_check");
+    const safetyOutput = byNode("safety_output_check");
+    const errorClass = byNode("error_classification");
+    const feedback = byNode("feedback_builder");
+    const retryDec = byNode("retry_decision");
+    const humanReview = byNode("human_review");
+    const fallback = byNode("fallback");
+
+    const securityBlock =
+      safetyInput || safetyOutput
+        ? (parsePayload(safetyInput)?.blocked ||
+            parsePayload(safetyOutput)?.blocked ||
+            false)
+        : run.status === "blocked";
+
+    return {
+      runStatus: run.status,
+      retryCount: run.retry_count || 0,
+      errorCode: run.error_code || null,
+      evaluationStatus: run.evaluation_status || null,
+      securityBlock,
+      errorClassification: errorClass ? parsePayload(errorClass) : null,
+      feedbackBuilder: feedback ? parsePayload(feedback) : null,
+      retryDecision: retryDec ? parsePayload(retryDec) : null,
+      fallback: fallback ? parsePayload(fallback) : null,
+      humanReview: humanReview ? parsePayload(humanReview) : null,
+      retryRecommended: evaluation?.retry_recommended || false,
+      evaluationScore: evaluation?.score || null,
+      evaluationStatusLabel: evaluation?.status || null,
+      traceNodes: traces
+        .filter(
+          (t) =>
+            ["safety_input_check", "safety_output_check", "error_classification", "feedback_builder", "retry_decision", "human_review", "fallback"].includes(
+              t.node_name || ""
+            )
+        )
+        .map((t) => ({ node: t.node_name, type: t.event_type, payload: parsePayload(t), timestamp: t.timestamp })),
+    };
   };
 
   return (
@@ -411,6 +467,133 @@ export default function AgentLabPage() {
               </div>
             ) : (
               <div className="text-center py-6 text-[#6B7280] text-sm">請從 Overview 選取執行紀錄</div>
+            )}
+          </div>
+        )}
+
+        {activeTab === "recovery" && (
+          <div className="card p-3">
+            {!selectedRun ? (
+              <div className="text-center py-6 text-[#6B7280] text-sm">請從 Overview 選取執行紀錄</div>
+            ) : (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                  {[
+                    { label: "執行狀態", value: recovery.runStatus, color: "text-[#6B7280]" },
+                    { label: "重試次數", value: recovery.retryCount, color: "text-[#d97706]" },
+                    { label: "安全攔截", value: recovery.securityBlock ? "是" : "否", color: recovery.securityBlock ? "text-[#dc2626]" : "text-[#16a34a]" },
+                    { label: "錯誤代碼", value: recovery.errorCode || "—", color: "text-[#6B7280]" },
+                  ].map((m) => (
+                    <div key={m.label} className="card p-3">
+                      <div className="text-xs text-[#6B7280]">{m.label}</div>
+                      <div className={`font-medium text-[#27332F] ${m.color}`}>{m.value}</div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="space-y-3">
+                  <h4 className="font-semibold text-[#27332F]">Structured Error Recovery（結構化錯誤恢復）</h4>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="card p-3">
+                      <h5 className="text-xs font-semibold text-[#6B7280] mb-2">錯誤分類</h5>
+                      {recovery.errorClassification ? (
+                        <pre className="text-[10px] text-[#6B7280] overflow-x-auto">{JSON.stringify(recovery.errorClassification, null, 2)}</pre>
+                      ) : (
+                        <div className="text-[10px] text-[#9CA3AF]">無錯誤分類紀錄</div>
+                      )}
+                    </div>
+                    <div className="card p-3">
+                      <h5 className="text-xs font-semibold text-[#6B7280] mb-2">回饋建構</h5>
+                      {recovery.feedbackBuilder ? (
+                        <pre className="text-[10px] text-[#6B7280] overflow-x-auto">{JSON.stringify(recovery.feedbackBuilder, null, 2)}</pre>
+                      ) : (
+                        <div className="text-[10px] text-[#9CA3AF]">無回饋建構紀錄</div>
+                      )}
+                    </div>
+                    <div className="card p-3">
+                      <h5 className="text-xs font-semibold text-[#6B7280] mb-2">重試決策</h5>
+                      {recovery.retryDecision ? (
+                        <pre className="text-[10px] text-[#6B7280] overflow-x-auto">{JSON.stringify(recovery.retryDecision, null, 2)}</pre>
+                      ) : (
+                        <div className="text-[10px] text-[#9CA3AF]">無重試決策紀錄</div>
+                      )}
+                    </div>
+                    <div className="card p-3">
+                      <h5 className="text-xs font-semibold text-[#6B7280] mb-2">回退 / 人工介入</h5>
+                      <div className="space-y-2">
+                        <div className="flex justify-between text-[10px]">
+                          <span className="text-[#6B7280]">回退（Fallback）：</span>
+                          <span className={`font-medium ${recovery.fallback ? "text-[#dc2626]" : "text-[#16a34a]"}`}>{recovery.fallback ? "是" : "否"}</span>
+                        </div>
+                        <div className="flex justify-between text-[10px]">
+                          <span className="text-[#6B7280]">人工介入（Human Review）：</span>
+                          <span className={`font-medium ${recovery.humanReview ? "text-[#d97706]" : "text-[#6B7280]"}`}>{recovery.humanReview ? "是" : "否"}</span>
+                        </div>
+                        <div className="flex justify-between text-[10px]">
+                          <span className="text-[#6B7280]">評估建議重試：</span>
+                          <span className={`font-medium ${recovery.retryRecommended ? "text-[#d97706]" : "text-[#6B7280]"}`}>{recovery.retryRecommended ? "是" : "否"}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <h4 className="font-semibold text-[#27332F]">State Integrity（狀態完整性）</h4>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div className="card p-3">
+                      <h5 className="text-xs font-semibold text-[#6B7280] mb-2">終端狀態</h5>
+                      <div className={`text-sm font-medium ${statusColor(recovery.runStatus)}`}>{recovery.runStatus}</div>
+                      <div className="text-[10px] text-[#9CA3AF] mt-1">不被下游覆寫</div>
+                    </div>
+                    <div className="card p-3">
+                      <h5 className="text-xs font-semibold text-[#6B7280] mb-2">安全攔截不重試</h5>
+                      <div className={`text-sm font-medium ${recovery.securityBlock ? "text-[#dc2626]" : "text-[#16a34a]"}`}>
+                        {recovery.securityBlock ? "攔截，不重試" : "正常"}
+                      </div>
+                      <div className="text-[10px] text-[#9CA3AF] mt-1">Security Block 不進入 Retry</div>
+                    </div>
+                    <div className="card p-3">
+                      <h5 className="text-xs font-semibold text-[#6B7280] mb-2">評估結果</h5>
+                      <div className={`text-sm font-medium ${recovery.evaluationStatusLabel === "passed" ? "text-[#16a34a]" : "text-[#6B7280]"}`}>
+                        {recovery.evaluationStatusLabel || "—"}
+                      </div>
+                      <div className="text-[10px] text-[#9CA3AF] mt-1">分數：{recovery.evaluationScore ?? "—"}</div>
+                    </div>
+                  </div>
+
+                  <div className="card p-3">
+                    <h5 className="text-xs font-semibold text-[#6B7280] mb-2">追蹤節點（錯誤恢復相關）</h5>
+                    {recovery.traceNodes.length === 0 ? (
+                      <div className="text-[10px] text-[#9CA3AF]">無相關追蹤節點</div>
+                    ) : (
+                      <div className="space-y-1">
+                        {recovery.traceNodes.map((n: any, i: number) => (
+                          <div key={i} className="flex items-start gap-2 p-1.5 rounded border border-[#DCE3DD] bg-[#F7F8F5] text-[10px]">
+                            <span className="w-8 text-[#6B7280] font-mono">{n.node}</span>
+                            <span className="text-[#0ea5e9]">{n.type}</span>
+                            <span className="ml-auto text-[#6B7280]">{new Date(n.timestamp).toLocaleString()}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* 最後決策：重新查詢 */}
+                <div className="flex items-center justify-between pt-3 border-t border-[#DCE3DD]">
+                  <div className="text-xs text-[#6B7280]">
+                    若要以相同查詢重新嘗試，請點選下方按鈕建立新執行。
+                  </div>
+                  <button
+                    onClick={rerunSelected}
+                    disabled={loading}
+                    className="btn-primary"
+                  >
+                    {loading ? "執行中…" : "重新查詢"}
+                  </button>
+                </div>
+              </div>
             )}
           </div>
         )}

@@ -35,7 +35,16 @@ class WeatherService:
     async def get_weather(self, req: WeatherRequest) -> WeatherResponse:
         """Resolve a city to coordinates, then fetch weather."""
         city_key = req.city.strip().replace("台", "臺")
-        geo_city = CITY_NAME_MAP.get(city_key, req.city)
+        geo_city = CITY_NAME_MAP.get(city_key)
+        # Handle "City + District" inputs (e.g. "臺北市士林區") by matching the
+        # longest known city prefix before delegating to Open-Meteo geocoding.
+        if geo_city is None:
+            for known_city in sorted(CITY_NAME_MAP.keys(), key=len, reverse=True):
+                if city_key.startswith(known_city):
+                    geo_city = CITY_NAME_MAP[known_city]
+                    break
+        if geo_city is None:
+            geo_city = req.city
         geo = await self.client.geocode_city(geo_city, language=req.language)
         data: WeatherData = await self.client.get_weather(geo["latitude"], geo["longitude"])
 

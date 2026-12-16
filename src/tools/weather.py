@@ -117,6 +117,11 @@ class WeatherTool(BaseTool[WeatherInput, WeatherOutput]):
         # Direct lookup first
         if stripped in CITY_NAME_MAP:
             return CITY_NAME_MAP[stripped]
+        # Handle "City + District" inputs (e.g. "臺北市士林區") by matching the
+        # longest known city prefix before delegating to Open-Meteo geocoding.
+        for known_city in sorted(CITY_NAME_MAP.keys(), key=len, reverse=True):
+            if stripped.startswith(known_city):
+                return CITY_NAME_MAP[known_city]
         # Fallback: strip 縣/市 suffix for English API
         for suffix in ("縣", "市"):
             if stripped.endswith(suffix):

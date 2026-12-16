@@ -18,7 +18,7 @@ def test_attractions_filters(client):
     assert resp.status_code == 200, resp.text
     data = resp.json()
     assert "臺北市" in data["cities"]
-    assert "nature" in data["categories"]
+    assert "文化資產類" in data["categories"]
 
 
 def test_attraction_detail(client):

@@ -29,8 +29,8 @@ export const translations: Record<Language, Record<string, string>> = {
     home_flow_link: "前往 Agent Lab",
     cap1_title: "工具與知識檢索",
     cap1_desc:
-      "結合結構化景點資料與知識檢索（天氣、住宿、餐飲、交通皆整合其中），驗證工具選擇與回答是否基於真實資料，避免編造。",
-    cap1_query: "幫我找台南5個適合雨天旅遊的室內景點。",
+      "結合結構化景點資料與天氣預報，驗證工具選擇與回答是否基於真實資料，避免編造。",
+    cap1_query: "幫我找台北市5個適合雨天旅遊的室內景點。",
     cap2_title: "安全防護與秘密保護",
     cap2_desc:
       "使用對抗性查詢觀察輸入安全檢查如何攔截越權指令，並確保不洩漏 API Key 與系統提示詞。",
@@ -38,10 +38,10 @@ export const translations: Record<Language, Record<string, string>> = {
     cap3_title: "評估與自我恢復",
     cap3_desc:
       "確定性評估工具呼叫、參數準確性與根據性；失敗時依錯誤類型決定重試、Fallback 或停止，展現 Agent Harness 控制能力。",
-    cap3_query: "我下週想和伴侶去台南旅遊，請先查詢未來七天天氣，再根據天氣推薦5個適合雨天前往的室內文化景點，希望每個地方都能停留約2至3小時。接著幫我們找每晚2000元以下的住宿。",
+    cap3_query: "我想知道台北市未來三天的天氣，並推薦 3 個適合雨天前往的室內景點。",
     start_chat: "開始對話 →",
     // Footer
-    footer_line1: "Taiwan Tourism AI Agent - 以交通部觀光署開放資料為基礎",
+    footer_line1: "Taipei Tourism AI Agent - 台北市觀光資料為基礎",
     footer_line2:
       "Agent Harness 技術展示 | LLM 推理 • 工具執行 • 評估驗證 • 狀態恢復",
     // Common
@@ -54,6 +54,8 @@ export const translations: Record<Language, Record<string, string>> = {
     chat_stop: "停止",
     chat_info_title: "即時資訊",
     chat_weather: "天氣",
+    chat_weather_source: "資料來源",
+    chat_weather_updated: "更新時間",
     chat_transport: "交通",
     chat_attractions: "推薦景點",
     chat_info_empty: "資訊將在對話中顯示",
@@ -143,7 +145,7 @@ export const translations: Record<Language, Record<string, string>> = {
     cap1_title: "Attraction Search & RAG Integration",
     cap1_desc:
       "Combines structured attraction data with knowledge retrieval (weather, hotels, dining, transport all integrated), verifying tool selection and grounded answers to avoid fabrication.",
-    cap1_query: "Find 5 indoor attractions in Tainan suitable for rainy days.",
+    cap1_query: "Find 5 indoor attractions in Taipei suitable for rainy days.",
     cap2_title: "Safety Guardrails & Secret Protection",
     cap2_desc:
       "Uses adversarial queries to observe how input safety checks block instruction overrides, and ensures no API key or system prompt leakage.",
@@ -151,10 +153,10 @@ export const translations: Record<Language, Record<string, string>> = {
     cap3_title: "Evaluation & Self-Recovery",
     cap3_desc:
       "Deterministic evaluation of tool calls, parameter accuracy, and groundedness. On failure, decides retry / fallback / stop based on error type, showing Agent Harness control.",
-    cap3_query: "I want to visit Tainan next week with my partner. Please check the 7-day weather forecast first, then recommend 5 indoor cultural attractions suitable for rainy days based on the weather, each stayable for about 2-3 hours. Then help us find accommodation under 2000 per night.",
+    cap3_query: "I want to visit Taipei next week with my partner. Please check the weather forecast first, then recommend 5 indoor cultural attractions suitable for rainy days based on the weather.",
     start_chat: "Start Chat →",
     // Footer
-    footer_line1: "Taiwan Tourism AI Agent - Based on Taiwan Tourism Bureau open data",
+    footer_line1: "Taipei Tourism AI Agent - Based on Taipei City open data",
     footer_line2:
       "Agent Harness Technology Showcase | LLM Reasoning • Tool Execution • Evaluation Validation • State Recovery",
     // Common
@@ -167,6 +169,8 @@ export const translations: Record<Language, Record<string, string>> = {
     chat_stop: "Stop",
     chat_info_title: "Live Info",
     chat_weather: "Weather",
+    chat_weather_source: "Source",
+    chat_weather_updated: "Updated",
     chat_transport: "Transport",
     chat_attractions: "Attractions",
     chat_info_empty: "Info will appear during the chat",
@@ -256,7 +260,7 @@ export const translations: Record<Language, Record<string, string>> = {
     cap1_title: "観光地検索と RAG 統合",
     cap1_desc:
       "構造化された観光地データとナレッジ検索を組み合わせ（天気、宿泊、飲食、交通すべて統合）、ツール選択と根拠に基づく回答を検証し、捏造を避けます。",
-    cap1_query: "雨の日に適した台南の室内観光地を5つ教えてください。",
+    cap1_query: "雨の日に適した台北の室内観光地を5つ教えてください。",
     cap2_title: "安全ガードレールと秘密保護",
     cap2_desc:
       "対抗的クエリを使用し、入力時の安全チェックが指示の上書きをどうブロックするか、API キーやシステムプロンプトが漏洩しないか確認します。",
@@ -264,10 +268,10 @@ export const translations: Record<Language, Record<string, string>> = {
     cap3_title: "評価と自己回復",
     cap3_desc:
       "ツール呼び出し、パラメータ精度、根拠に基づく確定的評価。失敗時にエラータイプに基づきリトライ／フォールバック／停止を判断し、Agent Harness の制御能力を示します。",
-    cap3_query: "来週台南にパートナーと旅行に行きたいです。まず7日間の天気予報を確認し、天気に基づいて雨の日に適した室内文化観光地を5つ紹介してください。各所2～3時間滞在できます。その後、1泊2000円以下の宿泊先を探してください。",
+    cap3_query: "来週台北にパートナーと旅行に行きたいです。まず天気予報を確認し、天気に基づいて雨の日に適した室内文化観光地を5つ紹介してください。",
     start_chat: "チャット開始 →",
     // Footer
-    footer_line1: "Taiwan Tourism AI Agent - 台湾交通部観光署オープンデータに基づく",
+    footer_line1: "Taipei Tourism AI Agent - 台北市観光データに基づく",
     footer_line2:
       "Agent Harness 技術デモ | LLM 推論 • ツール実行 • 評価検証 • 状態復旧",
     // Common
@@ -280,6 +284,8 @@ export const translations: Record<Language, Record<string, string>> = {
     chat_stop: "停止",
     chat_info_title: "ライブ情報",
     chat_weather: "天気",
+    chat_weather_source: "情報源",
+    chat_weather_updated: "更新日時",
     chat_transport: "交通",
     chat_attractions: "おすすめ観光地",
     chat_info_empty: "チャット中に情報が表示されます",
