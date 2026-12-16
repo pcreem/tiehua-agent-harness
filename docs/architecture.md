@@ -80,8 +80,7 @@ Harness
 
 實作於 `src/agent_core/agent_core.py`，內部組件：
 
-- `IntentRouter`：意圖分類與地理實體提取（`src/agent_core/intent_router.py`）。
-- `ToolDispatcher`：規則式工具分派與呼叫配額（`src/agent_core/tool_dispatcher.py`）。
+- `IntentRouter`：意圖分類與地理實體提取（僅偵測服務範圍邊界，不預先派工）。
 - `ToolExecutor`：工具執行（`src/agent_core/tool_executor.py`）。
 - `ErrorHandler`：結構化錯誤分類（`src/agent_core/error_handler.py`）。
 - `LanguageManager`：多語系標籤與翻譯（`src/agent_core/language_manager.py`）。
@@ -99,7 +98,7 @@ Agent Core 的系統提示詞限定服務範圍僅限台北市天氣與景點，
 - `semantic_mapping.py`：人工維護的語意對應表，不由 LLM 即時決定。
 - `evidence_builder.py`：欄位級證據（confirmed / unknown）。資料集確實有的欄位（name / district / category / description / tags / phones / address）為 confirmed；資料集不存在的屬性（indoor_outdoor / family_friendly / rainy_day_suitable）不列為可驗證事實。
 - `claim_validator.py`：逐項事實主張驗證（supported / contradicted / unknown）。
-- `groundedness_checker.py`：細緻 groundedness（entity / district / category / recommendation），資料集不存在的屬性不再作為評估條件，避免 `UNKNOWN` 干擾結果。
+- `groundedness_checker.py`：細緻 groundedness（entity / district / category / recommendation），資料集不存在的屬性（indoor_outdoor / family_friendly / rainy_day_suitable）不列為可驗證事實，不納入評分計算，避免 `UNKNOWN` 干擾結果。
 
 ## 5. 安全層（`src/safety/`）
 

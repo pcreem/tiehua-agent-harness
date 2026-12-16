@@ -53,10 +53,11 @@ language_detection
 | `partial_success` | 找到相關景點，但部分條件無法確認 | — |
 | `no_data` | 已完成合理搜尋，仍無符合條件的資料 | ❌ 不重試（終端） |
 | `tool_error` | 資料庫連線失敗、SQL 錯誤、Timeout | ✅ 有限次重試（依 `max_retries`） |
-| `blocked` | 輸入/輸出觸發安全規則 | ❌ 終端，不重試 |
+| `blocked` | 輸入/輸出觸發安全規則（Prompt Injection / PII / 內容過濾） | ❌ 終端，不重試 |
+| `out_of_scope` | 誠實拒超出服務範圍查詢（非台北市、餐廳、交通、多日行程） | ❌ 終端，不重試（正確行為，非失敗） |
 | `failed` | 執行失敗 | — |
 
-安全攔截與 `no_data` 為終端狀態，不進入重試迴圈，避免無限循環。
+安全攔截與 `no_data`、`out_of_scope` 為終端狀態，不進入重試迴圈，避免無限循環。
 
 ## 2. Agent Core 內部流程
 
@@ -69,8 +70,8 @@ language_detection
 
 2. 意圖路由 (IntentRouter.route) → RouteDecision (意圖、城市、區、類別)
    ├─ 檢查服務範圍邊界：非「臺北市」或非「weather/attraction」意圖
-   │   ├─ out_of_service_city ──→ 拒絕訊息，狀態=blocked，返回
-   │   └─ service_intent_out_of_scope ──→ 拒絕訊息，狀態=blocked，返回
+   │   ├─ out_of_service_city ──→ 拒絕訊息，狀態=out_of_scope，返回
+   │   └─ service_intent_out_of_scope ──→ 拒絕訊息，狀態=out_of_scope，返回
    └─ 內範圍 ──→ 3.
 
 3. LLM 工具呼叫迴圈 (最多 max_tool_calls 次，預設 3) —— 主執行路徑
@@ -82,7 +83,7 @@ language_detection
    若 LLM 未產生答案，以工具結果摘要生成簡單回答（語言依 state.language）。
 
 5. 最終狀態判定
-   safety_blocked / out_of_scope_refusal → blocked（正確拒答，非失敗）
+   safety_blocked / out_of_scope_refusal → blocked / out_of_scope（正確拒答，非失敗）
    工具執行成功 → success
    工具執行皆失敗 → no_data / failed
    無工具呼叫且無拒答 → failed

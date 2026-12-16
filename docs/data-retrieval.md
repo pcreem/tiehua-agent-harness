@@ -106,7 +106,7 @@
 | `category_grounding` | 分類是否有來源支持 |
 | `recommendation_grounding` | 推薦理由是否超出資料 |
 
-已移除 `description_grounding`、`attribute_grounding`、`unsupported_claims` 三項，因資料集不存在對應欄位，這三項在舊版中會永遠回傳 `UNKNOWN` 並干擾評估結果。新版直接視為 PASS，不影響整體評分。
+已移除 `description_grounding`、`attribute_grounding`、`unsupported_claims` 三項，因資料集不存在對應欄位，這三項在舊版中會永遠回傳 `UNKNOWN` 並干擾評估結果。新版不再將資料集未提供的屬性列入 Groundedness Checker 的評估準則，不計算這些項目的分數，也不將不存在的證據解讀為 PASS。若使用者詢問資料集未提供的屬性，代理人仍應回覆「資料不足」。
 
 每項結果為 `PASS / UNKNOWN / FAIL`：
 - `PASS`：主張由資料庫證據確認。

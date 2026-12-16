@@ -87,7 +87,7 @@ class ChatService:
 
         # Persist agent run
         # blocked（誠實拒答 / 服務範圍外）視為正確行為，評估記為 passed
-        eval_status = "passed" if status in ("passed", "blocked") else "failed"
+        eval_status = "passed" if status in ("success", "passed", "blocked", "out_of_scope", "no_data") else "failed"
         from app.models.agent_run import AgentRun
         run = AgentRun(
             id=run_id,
@@ -548,7 +548,7 @@ class ChatService:
         # Evaluation.status 由 evaluation 回傳的 status 決定；若 evaluation_raw 為 None，
         # 則以 run status 判斷（blocked = 誠實拒答 = passed）
         eval_raw_status = evaluation_raw.get("status") if isinstance(evaluation_raw, dict) else None
-        eval_db_status = "passed" if (eval_raw_status in ("pass", "passed") or status in ("passed", "blocked")) else "failed"
+        eval_db_status = "passed" if (eval_raw_status in ("pass", "passed") or status in ("success", "passed", "blocked", "out_of_scope", "no_data")) else "failed"
         db.add(Evaluation(
             run_id=run_id,
             status=eval_db_status,

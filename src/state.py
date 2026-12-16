@@ -64,6 +64,7 @@ class AgentState:
     STATUS_TOOL_ERROR = "tool_error"
     STATUS_BLOCKED = "blocked"
     STATUS_FAILED = "failed"
+    STATUS_OUT_OF_SCOPE = "out_of_scope"
     STATUS_RUNNING = "running"
 
     # Safety fields
