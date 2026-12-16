@@ -1563,7 +1563,7 @@ class AgentCore:
         if city:
             state.metadata["city"] = city
 
-        system_prompt = self.prompt_manager.compose_system_prompt(state)
+        system_prompt = SYSTEM_PROMPT
 
         today = datetime.now().strftime("%Y-%m-%d")
         system_prompt = f"【今日日期：{today}】\n\n{system_prompt}"
