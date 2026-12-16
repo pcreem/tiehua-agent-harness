@@ -1002,8 +1002,18 @@ class AgentCore:
             )
 
         # 根據使用者實際意圖決定哪些段落要輸出，避免強制輸出未詢問的區塊
-        intent_classification = state.metadata.get("intent_classification", {})
-        intents: List[str] = list(intent_classification.get("intents", []))
+        # RouteDecision 由 IntentRouter 設定於 state.metadata["last_decision"]，
+        # 包含正確的 intents 列表（例如 ["weather", "attraction"]）。
+        last_decision = state.metadata.get("last_decision")
+        if last_decision is not None:
+            intents: List[str] = list(getattr(last_decision, "intents", []))
+        else:
+            # Fallback: 嘗試從 intent_classification 讀取（舊版相容）
+            intent_classification = state.metadata.get("intent_classification", {})
+            intents = list(intent_classification.get("intents", []))
+            if not intents and intent_classification.get("intent"):
+                single = intent_classification.get("intent")
+                intents = [single] if single != "mixed" else []
 
         def _wants(intent_key: str) -> bool:
             return intent_key in intents
@@ -1050,10 +1060,13 @@ class AgentCore:
                 category = data.get("category", "")
 
                 # 若用戶詢問特定景點，但結果中沒有匹配該景點，誠實說沒有找到
+                # 僅在未套用類別/行政區過濾時才套用關鍵字匹配；若已有過濾，
+                # 工具結果已經過相關性篩選，應直接呈現，避免誤判為「無結果」。
                 attraction_keyword = self._extract_attraction_keyword_from_query(
                     state.query or ""
                 )
-                if attraction_keyword and results:
+                category_filtered = bool(category or data.get("attraction_classes"))
+                if attraction_keyword and results and not category_filtered:
                     matched = any(
                         attraction_keyword
                         in self._translate_value(r.get("name", ""), language)
@@ -1141,52 +1154,20 @@ class AgentCore:
                 data = kd
                 results = data.get("results", [])
                 if results:
-                    # 若用戶詢問特定景點（如「外星人博物館」），但 RAG 結果
-                    # 中都不包含該關鍵字，誠實說沒有找到，而非列出無關結果
-                    attraction_keyword = self._extract_attraction_keyword_from_query(
-                        state.query or ""
-                    )
-                    if attraction_keyword:
-                        matched = any(
-                            attraction_keyword
-                            in (r.get("text") or "")
-                            or attraction_keyword
-                            in (r.get("metadata", {}) or {}).get("name", "")
-                            or attraction_keyword
-                            in (r.get("document_name") or "")
-                            for r in results
+                    # RAG 結果已經過地點前綴過濾（搜尋時會自動加上行政區/地標），
+                    # 結果即為相關資訊，直接呈現；不再以關鍵字再過濾，避免
+                    # 「老街」、「古蹟」等類別詞誤判為無結果。
+                    items = []
+                    for i, r in enumerate(results[:3], 1):
+                        text = (r.get("text") or "").strip()
+                        text = self.language_manager.translate_rag_text(text, language)
+                        meta = r.get("metadata", {}) or {}
+                        name = self._translate_value(
+                            meta.get("name") or r.get("document_name") or lb["unknown"], language
                         )
-                        if not matched:
-                            context_parts.append(
-                                lb.get(
-                                    "knowledge_none",
-                                    f"未找到與「{attraction_keyword}」相關的資訊。",
-                                )
-                            )
-                        else:
-                            items = []
-                            for i, r in enumerate(results[:3], 1):
-                                text = (r.get("text") or "").strip()
-                                text = self.language_manager.translate_rag_text(text, language)
-                                meta = r.get("metadata", {}) or {}
-                                name = self._translate_value(
-                                    meta.get("name") or r.get("document_name") or lb["unknown"], language
-                                )
-                                if text:
-                                    items.append(f"{i}. {name}: {text[:80]}")
-                            context_parts.append(lb["knowledge_header"] + "\n" + "\n".join(items))
-                    else:
-                        items = []
-                        for i, r in enumerate(results[:3], 1):
-                            text = (r.get("text") or "").strip()
-                            text = self.language_manager.translate_rag_text(text, language)
-                            meta = r.get("metadata", {}) or {}
-                            name = self._translate_value(
-                                meta.get("name") or r.get("document_name") or lb["unknown"], language
-                            )
-                            if text:
-                                items.append(f"{i}. {name}: {text[:80]}")
-                        context_parts.append(lb["knowledge_header"] + "\n" + "\n".join(items))
+                        if text:
+                            items.append(f"{i}. {name}: {text[:80]}")
+                    context_parts.append(lb["knowledge_header"] + "\n" + "\n".join(items))
 
         # Hotel context
         if _wants("hotel") and state.has_called_tool("search_hotels"):

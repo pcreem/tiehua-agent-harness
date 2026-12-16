@@ -34,6 +34,8 @@ class IntentClassifier:
         # Chinese (Traditional)
         "天氣": 1.0, "氣溫": 1.0, "溫度": 1.0, "下雨": 1.0, "會不會下雨": 1.0, "雨": 0.8,
         "降雨": 0.9, "濕度": 0.8, "風": 0.7, "颱風": 0.9, "晴": 0.8, "陰": 0.7, "多雲": 0.7,
+        # Temperature comfort
+        "熱": 0.6, "冷": 0.6, "溫熱": 0.7, "涼爽": 0.7, "涼快": 0.7, "悶熱": 0.7,
         # English
         "weather": 1.0, "rain": 1.0, "temperature": 1.0, "forecast": 1.0,
         "humidity": 0.8, "wind": 0.7, "typhoon": 0.9, "sunny": 0.8, "cloudy": 0.7,
