@@ -601,6 +601,13 @@ class AttractionsTool(BaseTool):
                     and (not input.category or self._matches_category(a, input.category))
                 ]
             searched_district = districts[0] if districts else None
+            # 負向排除關鍵字：排除類別時，同時過濾名稱包含對應關鍵字的景點。
+            exclude_name_keywords = self._exclude_name_keywords(input.exclude_category)
+            if exclude_name_keywords:
+                ms_results = [
+                    a for a in ms_results
+                    if not any(k in (a.get("name") or "") for k in exclude_name_keywords)
+                ]
             limited = ms_results[:input.limit]
             results = [self._attraction_to_result(a) for a in limited]
             output = AttractionSearchOutput(
@@ -641,6 +648,14 @@ class AttractionsTool(BaseTool):
             category_filtered = [
                 a for a in category_filtered if not self._category_excluded(a, input.exclude_category)
             ]
+            # 負向排除關鍵字：排除類別時，同時過濾名稱包含對應關鍵字的景點。
+            # 例如排除「溫泉類」時，也過濾名稱含「溫泉」的景點（避免「新北投溫泉商圈」這類分類為商圈但本質是溫泉的項目殘留）。
+            exclude_name_keywords = self._exclude_name_keywords(input.exclude_category)
+            if exclude_name_keywords:
+                category_filtered = [
+                    a for a in category_filtered
+                    if not any(k in (a.get("name") or "") for k in exclude_name_keywords)
+                ]
 
         # Filter by category if specified.
         if input.category:
@@ -682,10 +697,36 @@ class AttractionsTool(BaseTool):
         return ToolResult.ok(output)
 
     @staticmethod
+    def _clean_name(name: Optional[str]) -> str:
+        if not name:
+            return "未知"
+        # 清洗政府開放資料原始標題中的底線，避免暴露後台資料表格式
+        return str(name).replace("_", " - ")
+
+    @staticmethod
+    def _exclude_name_keywords(exclude_category: Optional[List[str]]) -> List[str]:
+        """根據 exclude_category 推導名稱關鍵字，用於負向排除。
+
+        例如 exclude_category 包含「溫泉類」時，也過濾名稱含「溫泉」的景點，
+        避免「新北投溫泉商圈」這類分類為商圈但本質是溫泉的項目殘留。
+        """
+        if not exclude_category:
+            return []
+        mapping = {
+            "溫泉類": ["溫泉"],
+        }
+        keywords: List[str] = []
+        for cat in exclude_category:
+            for k in mapping.get(cat, []):
+                if k not in keywords:
+                    keywords.append(k)
+        return keywords
+
+    @staticmethod
     def _attraction_to_result(a: Dict[str, Any]) -> AttractionResult:
         return AttractionResult(
             id=a.get("id"),
-            name=a.get("name", "未知"),
+            name=AttractionsTool._clean_name(a.get("name")),
             city=a.get("city", ""),
             district=a.get("district"),
             category=a.get("category", ""),

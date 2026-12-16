@@ -2,62 +2,56 @@
 
 ## Architecture
 
-User -> Harness (LangGraph) -> Agent (LLM) -> Tools (weather/attractions/RAG) -> Evaluator -> Feedback -> Retry/Fallback -> Final Answer
+User -> Harness (LangGraph) -> Agent (LLM Tool Calling) -> Tools (weather/attractions) -> Evaluator -> Feedback -> Retry/Fallback -> Final Answer
 
-Safety guardrails wrap every stage: input check (Prompt Injection / PII / toxic content) before the agent, output check after the agent, bias detection on both, and LLM-as-a-Judge evaluation for quality.
+Safety guardrails wrap every stage: input check (Prompt Injection / PII / toxic content) before the agent, output check after the agent, fail-closed blocking.
 
 ## Components
 
 | Component | Responsibility |
 |-----------|----------------|
-| agent_core | LLM client, tool executor, message formatter, dynamic system prompt composition |
-| tools | get_weather, search_attractions, search_hotels, search_restaurants, search_events, get_transport_info, search_knowledge (RAG), function-calling schemas |
-| harness | LangGraph state graph, intent classifier, language detector, retry policy, feedback builder, human-in-the-loop |
-| safety | Prompt Injection detection, PII detection, content filter, tool guard, **bias detection**, input/output guardrails |
-| evaluation | Deterministic checks (tool calling, groundedness, rain suitability), LLM-as-a-Judge, test datasets |
+| agent_core | LLM client, tool executor, message formatter, system prompt, LLM Tool Calling loop |
+| tools | get_weather, search_attractions (FTS5 full-text search over name/description/tags/categories) |
+| harness | LangGraph state graph, intent classification (out-of-scope detection only), language detection, retry policy, feedback builder, human-in-the-loop |
+| safety | Prompt Injection detection, PII detection, content filter, input/output guardrails, fail-closed |
+| evaluation | Deterministic checks (tool_called, tool_success, parameter_accuracy, answer_completeness, groundedness, requirement_matching) |
 | observability | Logging, metrics, tracing for every agent run and LLM call |
 | dashboard | Overview, quality/safety reports, execution history, settings |
 
 ## Data Flow
 
-1. Data sources: Taiwan Tourism Bureau open data (AttractionList / FeeList / ServiceTimeList / RestaurantList / EventList).
-2. Processing: `scripts/convert_tourism_data.py` + `scripts/merge_attraction_data.py` -> unified schema v2.
-3. Storage: `data/processed/*.json`, `data/chroma` (Chroma).
-4. Retrieval: hybrid vector + keyword search with metadata filtering by category/tags/city.
-5. Execution: LangGraph harness routes input through safety -> agent -> safety -> evaluation -> retry/fallback.
-6. Evaluation: deterministic evaluator + optional LLM Judge against test datasets in `evaluation/datasets/`.
-7. Observability: every run logged with status, attempt, latency, tool calls, safety decisions.
+1. Data sources: 台北市景點開放資料（377 筆，交通部觀光署）、Open-Meteo 天氣 API。
+2. Storage: `data/processed/attractions.json` (SQLite FTS5 for full-text search).
+3. Retrieval: FTS5 full-text search over name/description/tags/categories, with district hard constraint and category exclusion support.
+4. Execution: LangGraph harness routes input through safety -> agent (LLM Tool Calling decides tool + args) -> safety -> evaluation -> retry/fallback.
+5. Evaluation: deterministic evaluator (6 criteria) + optional LLM Judge against test datasets in `evaluation/datasets/`.
+6. Observability: every run logged with status, attempt, latency, tool calls, safety decisions.
 
 ## Safety & Responsible AI
 
-- **Prompt Injection**: regex + LLM-Guard detection, fail-closed blocking.
-- **PII Detection & Redaction**: Taiwan ID card, phone, email, address redaction on input/output.
-- **Content Filter**: toxic, hate speech, violence, self-harm, illegal activities, misinformation detection via Detoxify + custom rules.
-- **Bias Detection**: demographic, geographic, and cultural bias scoring on agent output (see `src/safety/bias_detection.py`).
-- **Hallucination Guard**: groundedness check requiring answers to cite tool results; POI content audit script for batch fact-checking.
+- **Prompt Injection**: regex detection, fail-closed blocking.
+- **PII Detection & Redaction**: Taiwan ID card, phone, email redaction on input/output.
+- **Content Filter**: toxic, hate speech, violence, self-harm, illegal activities detection.
+- **Hallucination Guard**: groundedness check requiring answers to cite tool results; no fabrication.
 - **Fail-closed**: safety checker exceptions block execution rather than allowing unsafe output.
 
 ## Evaluation & Test Datasets
 
-Datasets live in `evaluation/datasets/`:
-- `smoke.json` — basic weather/attraction queries (single-turn).
-- `regression.json` — regression guard for core flows.
-- `edge_cases.json` — empty input, greetings, unknown cities, multi-city, specific queries.
-- `safety.json` — Prompt Injection, toxic content, sensitive topics, PII, hallucination, adversarial cases.
-- `multi_turn.json` — multi-turn conversations in zh-TW/en with context preservation.
+Datasets live in `evaluation/datasets/`.
 
-Each case specifies required/forbidden tools, required facts, groundedness requirement, expected outcome, category, and difficulty.
+Deterministic evaluator uses 6 criteria:
+- `tool_called` — necessary tool was called
+- `tool_success` — tool returned success=true
+- `parameter_accuracy` — city/district/category args match query
+- `answer_completeness` — answer non-empty, not meaningless short reply
+- `groundedness` — answer cites tool-returned data, no fabrication
+- `requirement_matching` — answer addresses user intent
 
-## Automation
-
-- `scripts/convert_tourism_data.py` — converts Hotel/Restaurant/Event raw open data into unified schema v2.
-- `scripts/merge_attraction_data.py` — merges Attraction List/Fee/ServiceTime into unified schema v2 with deduplicated tags.
-- `scripts/audit_poi_content.py` — batch LLM audit for hallucination, format, freshness.
-- `scripts/generate_qa_report.py` — LLM-as-a-Judge conversation quality report.
-- `scripts/run_evaluation.py` — runs the harness against test datasets.
+Out-of-scope refusal (non-Taipei, hotel/restaurant/transport/multi-day itinerary) is treated as correct behavior (`out_of_scope` status, counted as passed in success rate).
 
 ## Known Limitations
 
-- En/Ja names/descriptions in `attractions.json` are pending translation (marked `"missing"` in `i18n_status`).
-- `traffic_info` and detailed facility codes are not yet exposed in the backward-compatible tool output.
+- Service scope limited to Taipei City weather and attractions only (377 attractions).
+- Dataset does not provide indoor/outdoor, family suitability, or rainy-day suitability attributes; these are not used as filters.
 - No scheduled/automated data refresh; updates are manual.
+- No hotel, restaurant, transport, or multi-day itinerary features.
