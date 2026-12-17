@@ -682,8 +682,21 @@ class AgentCore:
 
             message = response.choices[0].message
 
-            # No tool calls -> LLM produced the final answer.
+            # No tool calls -> LLM produced the final answer, unless we need
+            # to auto-call tools based on detected intent (e.g. model does not
+            # support function calling).
             if not message.tool_calls:
+                decision = state.metadata.get("last_decision")
+                if decision and decision.intents:
+                    has_weather = state.has_called_tool("get_weather")
+                    has_attraction = state.has_called_tool("search_attractions")
+                    need_weather = IntentType.WEATHER in decision.intents and not has_weather
+                    need_attraction = IntentType.ATTRACTION in decision.intents and not has_attraction
+                    if need_weather or need_attraction:
+                        dispatch_results = self.tool_dispatcher.dispatch(decision, state)
+                        tool_call_count += len(dispatch_results)
+                        if dispatch_results:
+                            continue
                 final_content = message.content or ""
                 state.add_message("assistant", final_content)
                 state.answer = final_content
