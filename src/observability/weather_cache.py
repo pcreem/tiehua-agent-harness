@@ -1,5 +1,6 @@
 """Weather cache access layer for fallback system."""
 
+import copy
 import json
 import sys
 from pathlib import Path
@@ -55,7 +56,6 @@ def get_stale_cache(cache_key: str) -> Optional[dict]:
     Returns the data if the entry exists, is expired, and is within the stale
     window. Returns None otherwise.
     """
-    import copy
     db = SessionLocal()
     try:
         entry = db.query(WeatherCache).filter(WeatherCache.cache_key == cache_key).first()
@@ -85,7 +85,6 @@ def set_cache(
     ttl_minutes: int,
 ) -> None:
     """Upsert weather cache entry."""
-    import copy
     db = SessionLocal()
     try:
         entry = db.query(WeatherCache).filter(WeatherCache.cache_key == cache_key).first()

@@ -310,7 +310,7 @@ class MetNorwayWeatherClient(WeatherClient):
         self._client = httpx.Client(
             timeout=self.timeout,
             headers={
-                "User-Agent": "tiehua-agent-harness/1.0 (contact: admin@example.com)",
+                "User-Agent": "tiehua-agent-harness/1.0 (contact: hihij31894@blogwoman.com)",
                 "Accept": "application/json",
             },
         )
@@ -358,7 +358,8 @@ class MetNorwayWeatherClient(WeatherClient):
         # Build daily forecast from timeseries (group by date)
         daily_map: Dict[str, Dict[str, Any]] = {}
         for entry in timeseries:
-            valid_time = entry.get("validTime", "")
+            # MET Norway uses "time" not "validTime"
+            valid_time = entry.get("time", "")
             if not valid_time:
                 continue
             date = valid_time[:10]
@@ -442,6 +443,18 @@ class MetNorwayWeatherClient(WeatherClient):
         }
 
     def _localize_symbol(self, symbol_code: str, language: str) -> str:
+        # MET Norway symbol_code may include _day/_night suffixes, e.g. clearsky_day.
+        # Strip the suffix before lookup so clearsky_day -> clearsky.
+        base_code = symbol_code.split("_")[0] if symbol_code else "unknown"
+        # Group related codes: rain_showers -> rain, heavyrain -> rain, etc.
+        code_groups = {
+            "clearsky": {"clearsky", "fair"},
+            "partlycloudy": {"partlycloudy"},
+            "cloudy": {"cloudy", "overcast"},
+            "rain": {"rain", "heavyrain", "lightrain", "rain_showers", "rain_showers_and_thunder", "sleet_showers"},
+            "snow": {"snow", "heavysnow", "lightsnow", "snow_showers", "sleet"},
+            "thunder": {"thunder", "thunderstorm"},
+        }
         descriptions = {
             "zh-TW": {"clearsky": "晴朗", "partlycloudy": "部分多雲", "cloudy": "多雲",
                       "rain": "雨", "snow": "雪", "thunder": "雷暴", "unknown": "未知"},
@@ -451,4 +464,8 @@ class MetNorwayWeatherClient(WeatherClient):
                    "rain": "雨", "snow": "雪", "thunder": "雷雨", "unknown": "不明"},
         }
         lang_map = descriptions.get(language, descriptions["zh-TW"])
-        return lang_map.get(symbol_code, lang_map["unknown"])
+        # Find which group the base_code belongs to
+        for group_name, codes in code_groups.items():
+            if base_code in codes:
+                return lang_map.get(group_name, lang_map["unknown"])
+        return lang_map.get(base_code, lang_map["unknown"])
