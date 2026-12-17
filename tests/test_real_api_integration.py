@@ -95,7 +95,18 @@ def _load_dataset() -> Dict[str, Any]:
 
 
 _DATASET = _load_dataset()
-_TEST_CASES = _DATASET["tests"]
+# Collect test cases from all three datasets (functional, safety_resilience, live_api_integration)
+_TEST_CASES: List[Dict[str, Any]] = []
+for ds_key in ("functional", "safety_resilience", "live_api_integration"):
+    ds = _DATASET.get("datasets", {}).get(ds_key, {})
+    for t in ds.get("tests", []):
+        t["_dataset"] = ds_key
+        # Backward-compat: map new "tools" field to "expected_tools" if absent
+        if "expected_tools" not in t and "tools" in t:
+            t["expected_tools"] = t["tools"]
+        if "forbidden_tools" not in t and "forbidden_tools" in t:
+            pass  # already correct
+        _TEST_CASES.append(t)
 
 
 # ---------------------------------------------------------------------------

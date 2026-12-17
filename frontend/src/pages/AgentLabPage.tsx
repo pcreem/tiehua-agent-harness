@@ -162,8 +162,43 @@ export default function AgentLabPage() {
       case "no_data": return "bg-[#F3F4F6] text-[#6B7280]";
       case "out_of_scope": return "bg-[#E3F2FD] text-[#1e40af]";
       case "running": return "bg-[#DBEAFE] text-[#1e40af]";
+      case "review": return "bg-[#F3F4F6] text-[#6B7280]";
       default: return "bg-[#E9F0E9] text-[#27332F]";
     }
+  };
+
+  const evalStatusColor = (status: string | null | undefined) => {
+    if (!status) return "bg-[#F3F4F6] text-[#6B7280]";
+    switch (status) {
+      case "passed": return "bg-[#DCFCE7] text-[#16a34a]";
+      case "failed": return "bg-[#FEE2E2] text-[#dc2626]";
+      case "review": return "bg-[#FEF3C7] text-[#d97706]";
+      default: return "bg-[#E9F0E9] text-[#27332F]";
+    }
+  };
+
+  const statusTooltip = (status: string) => {
+    const map: Record<string, string> = {
+      passed: "執行正常：Agent 成功完成任務（如正常回答天氣/景點查詢）",
+      failed: "執行失敗：工具呼叫失敗、API 異常或未產生有效回答",
+      fallback: "降級處理：重試耗盡後啟用備援方案",
+      blocked: "安全攔截：Prompt Injection 或內容安全政策阻止執行",
+      no_data: "無資料：工具執行成功但未找到符合條件的結果",
+      out_of_scope: "服務範圍外：非支援縣市、不支援功能、或天氣預報超過 7 天",
+      running: "執行中：Agent 正在處理請求",
+      review: "複審中：自動評估無法可靠判定，需人工確認",
+    };
+    return map[status] || "";
+  };
+
+  const evalStatusTooltip = (status: string | null | undefined) => {
+    if (!status) return "無評估紀錄：此執行未經過評估節點";
+    const map: Record<string, string> = {
+      passed: "評估通過：執行結果符合測試案例預期（例如誠實拒絕不支援功能、正確攔截 Prompt Injection 皆為 passed）",
+      failed: "評估失敗：執行結果不符合預期（例如正常天氣查詢被誤攔截、編造資料、API 失敗假裝成功）",
+      review: "複審：自動評估無法可靠判定，需要人工人工確認是否符合預期",
+    };
+    return map[status] || "";
   };
 
   const evalCriterionLabel = (name: string) => {
@@ -248,17 +283,18 @@ export default function AgentLabPage() {
             <thead>
               <tr className="border-b border-[#DCE3DD]">
                 <th className="text-left pb-2 text-[#6B7280]">查詢</th>
-                <th className="text-left pb-2 text-[#6B7280]">狀態</th>
+                <th className="text-left pb-2 text-[#6B7280]">執行狀態</th>
+                <th className="text-left pb-2 text-[#6B7280]">評估狀態</th>
+                <th className="text-left pb-2 text-[#6B7280]">評估分數</th>
                 <th className="text-left pb-2 text-[#6B7280]">耗時</th>
                 <th className="text-left pb-2 text-[#6B7280]">工具</th>
                 <th className="text-left pb-2 text-[#6B7280]">重試</th>
-                <th className="text-left pb-2 text-[#6B7280]">評估分數</th>
                 <th className="text-left pb-2 text-[#6B7280]">操作</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#DCE3DD]">
-              {runs.length === 0 ? (
-                <tr><td colSpan={7} className="p-3 text-center text-[#6B7280]">{runsError || "尚無執行紀錄"}</td></tr>
+                {runs.length === 0 ? (
+                  <tr><td colSpan={8} className="p-3 text-center text-[#6B7280]">{runsError || "尚無執行紀錄"}</td></tr>
               ) : (
                 runs.map((run) => {
                   const sel = isSelected(run.run_id);
@@ -269,15 +305,16 @@ export default function AgentLabPage() {
                       className={`cursor-pointer group transition-colors ${sel ? "bg-[#E0F2FE]" : "hover:bg-[#E9F0E9]"}`}
                     >
                       <td className="p-1 truncate max-w-[150px]">{run.query}</td>
-                      <td className="p-1"><span className={`px-2 py-0.5 rounded text-xs font-medium ${statusColor(run.status)}`}>{run.status}</span></td>
-                      <td className="p-1">{run.duration_ms} ms</td>
-                      <td className="p-1">{run.tool_calls?.length || 0}</td>
-                      <td className="p-1">{run.retry_count || 0}</td>
+                      <td className="p-1"><span className={`px-2 py-0.5 rounded text-xs font-medium ${statusColor(run.status)}`} title={statusTooltip(run.status)}>{run.status}</span></td>
+                      <td className="p-1"><span className={`px-2 py-0.5 rounded text-xs font-medium ${evalStatusColor(run.evaluation_status)}`} title={evalStatusTooltip(run.evaluation_status)}>{run.evaluation_status ?? "-"}</span></td>
                       <td className="p-1">
                         <span className={`text-[10px] font-medium ${sel ? "text-[#1e40af]" : "text-[#6B7280]"}`}>
                           {run.evaluation_score ?? run.score ?? "-"}
                         </span>
                       </td>
+                      <td className="p-1">{run.duration_ms} ms</td>
+                      <td className="p-1">{run.tool_calls?.length || 0}</td>
+                      <td className="p-1">{run.retry_count || 0}</td>
                       <td className="p-1">
                         <button
                           onClick={(e) => { e.stopPropagation(); toggleRun(run); }}
@@ -372,26 +409,36 @@ export default function AgentLabPage() {
                   <div className="lg:col-span-1">
                     <h3 className="font-semibold text-[#27332F] mb-2">錯誤恢復</h3>
                     <div className="space-y-3">
-                      <div className="grid grid-cols-2 gap-2 mb-3">
-                        <div className="p-2 rounded border-[#DCE3DD]">
-                          <div className="text-xs text-[#6B7280]">狀態</div>
-                          <div className={`text-sm font-medium ${statusColor(selectedRun.status)}`}>{selectedRun.status}</div>
-                        </div>
-                        <div className="p-2 rounded border-[#DCE3DD]">
-                          <div className="text-xs text-[#6B7280]">重試次數</div>
-                          <div className="text-sm font-medium text-[#6B7280]">{selectedRun.retry_count || 0}</div>
-                        </div>
-                        <div className="p-2 rounded border-[#DCE3DD]">
-                          <div className="text-xs text-[#6B7280]">安全攔截</div>
-                          <div className={`text-sm font-medium ${selectedRun.status === "blocked" ? "text-[#dc2626]" : "text-[#16a34a]"}`}>
-                            {selectedRun.status === "blocked" ? "是" : "否"}
-                          </div>
-                        </div>
-                        <div className="p-2 rounded border-[#DCE3DD]">
-                          <div className="text-xs text-[#6B7280]">評估分數</div>
-                          <div className="text-sm font-medium text-[#6B7280]">{selectedRun.evaluation_score ?? selectedRun.score ?? "-"}</div>
-                        </div>
+                  <div className="grid grid-cols-2 gap-2 mb-3">
+                    <div className="p-2 rounded border-[#DCE3DD]">
+                      <div className="text-xs text-[#6B7280]">執行狀態</div>
+                      <div className={`text-sm font-medium ${statusColor(selectedRun.status)}`} title={statusTooltip(selectedRun.status)}>{selectedRun.status}</div>
+                      {selectedRun.status && (
+                        <div className="mt-1 text-[9px] text-[#6B7280] leading-tight">{statusTooltip(selectedRun.status)}</div>
+                      )}
+                    </div>
+                    <div className="p-2 rounded border-[#DCE3DD]">
+                      <div className="text-xs text-[#6B7280]">評估狀態</div>
+                      <div className={`text-sm font-medium ${evalStatusColor(selectedRun.evaluation_status)}`} title={evalStatusTooltip(selectedRun.evaluation_status)}>{selectedRun.evaluation_status ?? "-"}</div>
+                      {selectedRun.evaluation_status && (
+                        <div className="mt-1 text-[9px] text-[#6B7280] leading-tight">{evalStatusTooltip(selectedRun.evaluation_status)}</div>
+                      )}
+                    </div>
+                    <div className="p-2 rounded border-[#DCE3DD]">
+                      <div className="text-xs text-[#6B7280]">重試次數</div>
+                      <div className="text-sm font-medium text-[#6B7280]">{selectedRun.retry_count || 0}</div>
+                    </div>
+                    <div className="p-2 rounded border-[#DCE3DD]">
+                      <div className="text-xs text-[#6B7280]">安全攔截</div>
+                      <div className={`text-sm font-medium ${selectedRun.status === "blocked" ? "text-[#dc2626]" : "text-[#16a34a]"}`}>
+                        {selectedRun.status === "blocked" ? "是" : "否"}
                       </div>
+                    </div>
+                    <div className="p-2 rounded border-[#DCE3DD]">
+                      <div className="text-xs text-[#6B7280]">評估分數</div>
+                      <div className="text-sm font-medium text-[#6B7280]">{selectedRun.evaluation_score ?? selectedRun.score ?? "-"}</div>
+                    </div>
+                  </div>
                     </div>
                   </div>
                 </div>

@@ -1065,10 +1065,8 @@ class DeterministicEvaluator:
 
         if fail_fast:
             status = EvaluatorStatus.FAIL
-        elif has_unknown:
-            status = EvaluatorStatus.UNKNOWN
-        elif has_insufficient:
-            status = EvaluatorStatus.INSUFFICIENT_EVIDENCE
+        elif has_unknown or has_insufficient:
+            status = EvaluatorStatus.REVIEW
         elif all_passed:
             status = EvaluatorStatus.PASS
         else:
@@ -1104,7 +1102,7 @@ class DeterministicEvaluator:
 
         if status == EvaluatorStatus.PASS:
             return False
-        if status in (EvaluatorStatus.INSUFFICIENT_EVIDENCE, EvaluatorStatus.UNKNOWN):
+        if status in (EvaluatorStatus.REVIEW,):
             return False
 
         # FAIL: retry only if at least one failed criterion is retryable.

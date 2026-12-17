@@ -12,6 +12,7 @@ class ChatRequest(BaseModel):
     language: str = Field(default="zh-TW", description="回應語言")
     role: str = Field(default="local_guide", description="AI 角色（local_guide / professional_cs / cultural_expert）")
     output_format: str = Field(default="markdown_output", description="輸出格式（markdown_output / structured_text / json_output）")
+    prompt_strategy: str = Field(default="minimal", description="提示詞策略（minimal / rule_based / react）")
 
 
 class ChatResponse(BaseModel):

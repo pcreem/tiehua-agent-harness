@@ -11,6 +11,7 @@ class EvaluatorStatus(str, Enum):
     ERROR = "error"
     INSUFFICIENT_EVIDENCE = "insufficient_evidence"
     UNKNOWN = "unknown"
+    REVIEW = "review"
 
 
 class EvaluationCriterion(str, Enum):

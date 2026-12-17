@@ -17,6 +17,7 @@ class EvaluationResult(BaseModel):
     status: str
     items: list[EvaluationItem]
     retry_recommended: bool
+    hard_fail: bool = False
 
 
 class RunStatus(str):
@@ -33,6 +34,10 @@ class AgentRunResponse(BaseModel):
     run_id: str
     conversation_id: str | None = None
     status: str
+    evaluation_status: str | None = None
+    evaluation_score: float | None = None
+    prompt_strategy: str | None = None
+    test_case_id: str | None = None
     query: str
     tool_calls: list[dict[str, Any]] = Field(default_factory=list)
     tool_results: list[dict[str, Any]] = Field(default_factory=list)
@@ -94,6 +99,7 @@ class EvaluationResponse(BaseModel):
     status: str
     score: float | None = None
     result: list[dict[str, Any]] | None = None
+    hard_fail: bool = False
     retry_recommended: bool = False
     created_at: datetime
 

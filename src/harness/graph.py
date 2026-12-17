@@ -525,7 +525,12 @@ def _create_retry_decision_node(retry_policy: RetryPolicy):
 
         evaluation = state.get("evaluation_result")
         if evaluation and evaluation.get("status") == "pass":
-            agent_state.set_status("passed")
+            # 不要無條件覆寫執行狀態：若 Agent 已設定有語意的終端狀態
+            # (out_of_scope / refused / no_data / blocked / success)，保留之；
+            # 只有在沒有明確終端狀態時，才設為 "passed"。
+            current = agent_state.status
+            if current not in ("success", "no_data", "out_of_scope", "refused", "blocked", "failed"):
+                agent_state.set_status("passed")
             logger.info("Evaluation passed - stopping")
             return _update_state_with_decision(state, RetryDecision.STOP)
 
@@ -675,10 +680,12 @@ def _create_finalize_node():
 
         # 若未經過評估節點（如安全阻斷直接終端），補記錄最小評估結果，
         # 確保 evaluations 表與圖流程節點一一對應。
+        # 安全攔截（blocked）預設視為正確攔截，評估記為 passed；
+        # 執行失敗（failed）預設記為 failed。
         if agent_state.evaluation is None and agent_state.status in ("blocked", "failed"):
             agent_state.set_evaluation({
-                "status": "fail",
-                "score": 0.0,
+                "status": "pass" if agent_state.status == "blocked" else "fail",
+                "score": 1.0 if agent_state.status == "blocked" else 0.0,
                 "error_type": "safety_block" if agent_state.status == "blocked" else "execution_failed",
                 "feedback": [f"Run terminated with status={agent_state.status} without evaluation"],
                 "retry": False,

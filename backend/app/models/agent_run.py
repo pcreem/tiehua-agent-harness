@@ -26,6 +26,8 @@ class AgentRun(Base):
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     evaluation_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    prompt_strategy: Mapped[str | None] = mapped_column(String(32), nullable=True)  # minimal / rule_based / react
+    test_case_id: Mapped[str | None] = mapped_column(String(64), nullable=True)     # 對應測試案例 ID
     error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     tool_calls: Mapped[list] = mapped_column(Text, default="[]", nullable=False)
     tool_results: Mapped[list] = mapped_column(Text, default="[]", nullable=False)

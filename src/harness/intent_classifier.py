@@ -31,9 +31,9 @@ class IntentClassifier:
 
     # Intent keywords with weights (used for fast pre-filtering).
     WEATHER_KEYWORDS = {
-        # Chinese (Traditional)
-        "天氣": 1.0, "氣溫": 1.0, "溫度": 1.0, "下雨": 1.0, "會不會下雨": 1.0, "雨": 0.8,
-        "降雨": 0.9, "濕度": 0.8, "風": 0.7, "颱風": 0.9, "晴": 0.8, "陰": 0.7, "多雲": 0.7,
+        # Chinese (Traditional) - core weather terms (high weight to resist dilution)
+        "天氣": 1.5, "氣溫": 1.5, "溫度": 1.5, "下雨": 1.5, "會不會下雨": 1.5, "雨": 0.8,
+        "降雨": 0.9, "濕度": 0.8, "風": 0.7, "颱風": 0.9, "晴天": 1.5, "晴": 0.8, "陰": 0.7, "多雲": 0.7,
         # Temperature comfort
         "熱": 0.6, "冷": 0.6, "溫熱": 0.7, "涼爽": 0.7, "涼快": 0.7, "悶熱": 0.7,
         # English
@@ -165,8 +165,8 @@ class IntentClassifier:
         # Chinese (Traditional) - modes
         "交通": 0.7, "路線": 0.7, "開車": 0.8, "走路": 0.8, "騎車": 0.8,
         "騎腳踏車": 0.8, "自行車": 0.7, "單車": 0.7,
-        # Chinese (Traditional) - separators (low weight, common words)
-        "到": 0.2, "往": 0.2, "至": 0.2, "從": 0.2,
+        # Chinese (Traditional) - separators (very low weight, common words; never alone enough for transport)
+        "到": 0.05, "往": 0.05, "至": 0.05, "從": 0.05,
         # Chinese (Traditional) - clear questions
         "開車多久": 1.0, "走路多久": 1.0, "騎車多久": 1.0, "多久": 0.7,
         "多遠": 0.8, "多長時間": 0.9, "交通時間": 0.9, "車程": 0.9,
@@ -231,6 +231,33 @@ class IntentClassifier:
                     score += weight
                     break
         return score
+
+    def _contains_city(self, query: str) -> bool:
+        """True if the query mentions a known Taiwan city/district name."""
+        q = query.lower()
+        # City/district names commonly used in weather queries.
+        city_names = [
+            "台北", "臺北", "台北市", "臺北市",
+            "新北", "新北市",
+            "台中", "臺中", "台中市", "臺中市",
+            "台南", "臺南", "台南市", "臺南市",
+            "高雄", "高雄市",
+            "桃園", "桃園市",
+            "台東", "臺東", "台東市", "臺東市",
+            "花蓮", "花蓮市",
+            "屏東", "屏東市",
+            "新竹", "新竹市",
+            "基隆", "基隆市",
+            "嘉義", "嘉義市",
+            "苗栗", "苗栗市",
+            "彰化", "彰化市",
+            "南投", "南投市",
+            "雲林", "雲林市",
+            "澎湖", "金門", "連江",
+            # Districts
+            "北投區", "中正區", "文山區", "士林區", "萬華區", "信義區",
+        ]
+        return any(name in q for name in city_names)
 
     # ------------------------------------------------------------------
     # Keyword-based pre-filter
@@ -386,6 +413,16 @@ class IntentClassifier:
             Tuple of (intent, confidence, raw_scores)
         """
         keyword_intent, keyword_conf, keyword_scores = self._classify_by_keywords(query)
+
+        # Semantic override: weather keyword + city/district name => weather intent,
+        # even if transport separators ("週一到週五") produce a comparable transport score.
+        weather_score = keyword_scores.get("weather", 0.0)
+        transport_score = keyword_scores.get("transport", 0.0)
+        if weather_score > 0 and self._contains_city(query):
+            keyword_intent = "weather"
+            keyword_conf = max(keyword_conf, min(1.0, weather_score / max(sum(keyword_scores.values()), 0.1)))
+            keyword_scores["weather"] = keyword_conf
+            keyword_scores["transport"] = min(transport_score, weather_score * 0.5)
 
         # Trust keyword result when it is decisive.
         if keyword_conf >= KEYWORD_CONFIDENCE_THRESHOLD and keyword_intent != DEFAULT_INTENT:

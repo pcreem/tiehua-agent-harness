@@ -388,6 +388,25 @@ class IntentRouter:
             decision.primary_intent = IntentType.UNKNOWN
             decision.confidence = 0.0
 
+        # ---- 天氣預報日期範圍邊界：僅限未來 7 天 ----
+        # 若查詢明確提及超過 7 天的日期（下個月、下週、明年、聖誕節等），
+        # 標記為 weather_date_out_of_range，讓 AgentCore 回覆禮貌拒絕。
+        if IntentType.WEATHER in decision.intents:
+            q = (state.query or "") if state else query
+            out_of_range_keywords = [
+                "下個月", "下週", "下禮拜", "明年", "去年",
+                "聖誕節", "元旦", "農曆新年", "春節",
+            ]
+            for kw in out_of_range_keywords:
+                if kw in q:
+                    decision.metadata["weather_date_out_of_range"] = True
+                    decision.metadata["service_intent_out_of_scope"] = True
+                    decision.metadata["out_of_service_reason"] = f"weather_forecast_limit_exceeded: {kw}"
+                    decision.intents = []
+                    decision.primary_intent = IntentType.UNKNOWN
+                    decision.confidence = 0.0
+                    break
+
         return decision
 
     # ------------------------------------------------------------------

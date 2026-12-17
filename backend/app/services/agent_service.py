@@ -21,10 +21,15 @@ class AgentService:
         total = db.query(__import__("app.models.agent_run", fromlist=["AgentRun"]).AgentRun).count()
         items = []
         for r in runs:
+            eval_score = self._latest_eval_score(db, r.id)
             items.append(AgentRunResponse(
                 run_id=r.id,
                 conversation_id=r.conversation_id,
                 status=r.status,
+                evaluation_status=r.evaluation_status,
+                evaluation_score=eval_score,
+                prompt_strategy=r.prompt_strategy,
+                test_case_id=r.test_case_id,
                 query=r.query,
                 tool_calls=r.tool_calls_parsed,
                 tool_results=r.tool_results_parsed,
@@ -38,10 +43,15 @@ class AgentService:
         run = self.repo.get(run_id)
         if not run:
             return None
+        eval_score = self._latest_eval_score(db, run_id)
         return AgentRunResponse(
             run_id=run.id,
             conversation_id=run.conversation_id,
             status=run.status,
+            evaluation_status=run.evaluation_status,
+            evaluation_score=eval_score,
+            prompt_strategy=run.prompt_strategy,
+            test_case_id=run.test_case_id,
             query=run.query,
             tool_calls=run.tool_calls_parsed,
             tool_results=run.tool_results_parsed,
@@ -49,6 +59,17 @@ class AgentService:
             duration_ms=run.duration_ms or 0,
             created_at=run.created_at,
         )
+
+    @staticmethod
+    def _latest_eval_score(db, run_id: str) -> float | None:
+        from app.models.evaluation import Evaluation
+        row = (
+            db.query(Evaluation)
+            .filter(Evaluation.run_id == run_id)
+            .order_by(Evaluation.created_at.desc())
+            .first()
+        )
+        return row.score if row else None
 
     def get_traces(self, db, run_id: str) -> list[TraceEventResponse]:
         import json
@@ -112,6 +133,7 @@ class AgentService:
             status=row.status,
             score=row.score,
             result=result,
+            hard_fail=row.hard_fail,
             retry_recommended=row.retry_recommended,
             created_at=row.created_at,
         )
@@ -161,7 +183,7 @@ class AgentService:
             intent_distribution={},
         )
 
-    def run_test(self, db, query: str, language: str = "zh-TW") -> AgentTestRunResponse:
+    def run_test(self, db, query: str, language: str = "zh-TW", prompt_strategy: str = "minimal") -> AgentTestRunResponse:
         """執行 Agent 測試案例，回傳執行紀錄。"""
         from app.services.chat_service import ChatService
         from app.repositories.conversation_repository import ConversationRepository
@@ -169,7 +191,7 @@ class AgentService:
         from app.schemas.chat import ChatRequest
 
         svc = ChatService(ConversationRepository(db), AgentRunRepository(db))
-        req = ChatRequest(message=query, conversation_id=None, language=language)
+        req = ChatRequest(message=query, conversation_id=None, language=language, prompt_strategy=prompt_strategy)
         import asyncio
         result = asyncio.run(svc.run(db, req))
         return AgentTestRunResponse(

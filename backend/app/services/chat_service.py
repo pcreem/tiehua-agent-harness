@@ -4,7 +4,7 @@ import asyncio
 import json
 import time
 import uuid
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Optional
 
 from app.core.logging import get_logger
 from app.repositories.agent_run_repository import AgentRunRepository
@@ -61,7 +61,7 @@ class ChatService:
         # Run the agent harness (off the event loop)
         start = time.time()
         try:
-            result = await asyncio.to_thread(self._run_agent, req.message, conversation_id, req.language, req.role, req.output_format, _emit)
+            result = await asyncio.to_thread(self._run_agent, req.message, conversation_id, req.language, req.role, req.output_format, req.prompt_strategy, _emit)
             status = result.get("status", "passed")
             answer = result.get("answer", "")
             run_id = result.get("run_id", str(uuid.uuid4()))
@@ -85,9 +85,11 @@ class ChatService:
         # Persist assistant message
         self.conversation_repo.add_message(conversation_id, "assistant", answer)
 
-        # Persist agent run
-        # blocked（誠實拒答 / 服務範圍外）視為正確行為，評估記為 passed
-        eval_status = "passed" if status in ("success", "passed", "blocked", "out_of_scope", "no_data") else "failed"
+        # Evaluation status comes from the evaluator result, NOT from execution status.
+        # Execution status (status) and evaluation status (eval_status) are independent:
+        #   - Execution: passed/failed/blocked/out_of_scope/no_data/fallback
+        #   - Evaluation: passed/failed/review
+        eval_status = self._eval_status_from_evaluation(evaluation_raw, status)
         from app.models.agent_run import AgentRun
         run = AgentRun(
             id=run_id,
@@ -107,7 +109,7 @@ class ChatService:
 
         # Persist trace events + tool executions + evaluation
         self._persist_trace(db, run_id, tool_calls, tool_results, status)
-        self._persist_evaluation(db, run_id, evaluation_raw, status)
+        self._persist_evaluation(db, run_id, evaluation_raw, eval_status)
 
         structured_data = result.get("structured_data", {}) if isinstance(result, dict) else {}
 
@@ -133,6 +135,7 @@ class ChatService:
         language: str,
         role: str = "local_guide",
         output_format: str = "markdown_output",
+        prompt_strategy: str = "minimal",
         emit: Optional[Callable[[dict], None]] = None,
     ) -> dict[str, Any]:
         import json as _json
@@ -144,7 +147,7 @@ class ChatService:
 
         run_id = str(uuid.uuid4())
 
-        agent = AgentCore()
+        agent = AgentCore(prompt_strategy=prompt_strategy)
 
         def _fallback_build_answer(state: AgentState) -> AgentState:
             """Build a non-empty, language-appropriate answer for the fallback path."""
@@ -444,6 +447,29 @@ class ChatService:
         }
 
     @staticmethod
+    def _eval_status_from_evaluation(evaluation_raw: Optional[dict], execution_status: str) -> str:
+        """Derive evaluation status from the evaluator result, not from execution status.
+
+        Evaluation statuses: passed, failed, review.
+        Execution statuses: passed, failed, blocked, out_of_scope, no_data, fallback.
+        These are independent dimensions.
+        """
+        if isinstance(evaluation_raw, dict):
+            raw_status = evaluation_raw.get("status")
+            if raw_status in ("pass", "passed"):
+                return "passed"
+            if raw_status in ("fail", "failed"):
+                return "failed"
+            if raw_status in ("review", "insufficient_evidence", "unknown"):
+                return "review"
+        # No evaluator result available (e.g. safety block skipped evaluation).
+        # Derive conservatively from execution status only when needed.
+        if execution_status in ("failed", "fallback"):
+            return "failed"
+        # blocked / out_of_scope / no_data / passed without evaluation: assume correct behaviour
+        return "passed"
+
+    @staticmethod
     def _extract_structured_data(tool_results: list) -> dict[str, Any]:
         data = {"attraction_ids": [], "weather": None, "transport": None, "hotels": None, "restaurants": None}
         for tr in tool_results:
@@ -522,7 +548,7 @@ class ChatService:
         add("run_completed", payload={"run_id": run_id, "status": status})
         db.commit()
 
-    def _persist_evaluation(self, db, run_id: str, evaluation_raw: dict[str, Any] | None, status: str) -> None:
+    def _persist_evaluation(self, db, run_id: str, evaluation_raw: dict[str, Any] | None, eval_status: str, hard_fail: bool = False) -> None:
         from app.models.evaluation import Evaluation
         items = []
         retry_recommended = False
@@ -541,19 +567,20 @@ class ChatService:
             ]
             score = evaluation_raw.get("score")
             retry_recommended = bool(evaluation_raw.get("retry", False))
+            # 從 metadata 取得 hard_fail 標記
+            metadata = evaluation_raw.get("metadata", {}) or {}
+            if metadata.get("hard_fail"):
+                hard_fail = True
         # 舊版相容：如果有 items 鍵，優先使用
         if not items and isinstance(evaluation_raw, dict):
             items = evaluation_raw.get("items", []) or []
         eval_items = [EvaluationItem(**it) for it in items] if items else []
-        # Evaluation.status 由 evaluation 回傳的 status 決定；若 evaluation_raw 為 None，
-        # 則以 run status 判斷（blocked = 誠實拒答 = passed）
-        eval_raw_status = evaluation_raw.get("status") if isinstance(evaluation_raw, dict) else None
-        eval_db_status = "passed" if (eval_raw_status in ("pass", "passed") or status in ("success", "passed", "blocked", "out_of_scope", "no_data")) else "failed"
         db.add(Evaluation(
             run_id=run_id,
-            status=eval_db_status,
+            status=eval_status,
             score=score,
             result=json.dumps([it.model_dump() for it in eval_items], ensure_ascii=False) if eval_items else None,
+            hard_fail=hard_fail,
             retry_recommended=retry_recommended,
         ))
         db.commit()
