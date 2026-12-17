@@ -20,8 +20,6 @@ dependencies = [
     "pydantic",
     "pydantic-settings",
     "sqlalchemy",
-    "sentence-transformers",
-    "chromadb",
 ]
 
 [project.optional-dependencies]

@@ -82,7 +82,7 @@ class IntentClassifier:
         "文資": 1.0, "文化資產": 1.0, "古蹟": 1.0, "歷史建築": 1.0, "國定古蹟": 1.0, "百年歷史": 0.9, "古老建築": 0.9, "保存完好": 0.8,
         # English
         "attraction": 1.0, "sightseeing": 0.9, "park": 0.9, "museum": 0.9,
-        "temple": 0.9, "beach": 0.9, "hiking": 0.9,
+        "temple": 0.9, "temples": 0.9, "beach": 0.9, "hiking": 0.9,
         "indoor": 0.9, "cultural": 0.8,
         "day trip": 0.9, "itinerary": 0.9, "plan": 0.8, "arrange": 0.8,
         "where to": 0.9,

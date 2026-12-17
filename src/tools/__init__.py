@@ -31,7 +31,6 @@ from .attractions import (
 from .hotel import HotelSearchTool, HotelSearchInput, HotelSearchOutput, search_hotels
 from .restaurant import RestaurantSearchTool, RestaurantSearchInput, RestaurantSearchOutput, search_restaurants
 from .transport import TransportTool, TransportInput, TransportOutput, get_transport_info
-from .knowledge import KnowledgeSearchTool, KnowledgeSearchInput, KnowledgeSearchOutput, search_knowledge
 
 
 def register_default_tools() -> ToolRegistry:

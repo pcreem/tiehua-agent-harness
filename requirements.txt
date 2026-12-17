@@ -11,9 +11,8 @@ pydantic
 pydantic-settings
 sqlalchemy
 
-# RAG / Vector search (used by search_knowledge tool)
-sentence-transformers
-chromadb
+# RAG / Vector search (removed: sentence-transformers, chromadb not on critical path)
+# Attraction search uses SQLite FTS5 instead (src/data/retrieval.py)
 
 # Optional: Dashboard (install with: pip install -e .[dashboard])
 # streamlit

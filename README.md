@@ -12,6 +12,7 @@
 
 - **Weather**：即時天氣與未來 7 天預報（Open-Meteo）。
 - **Attractions**：依行政區、分類與語意條件搜尋景點（交通部觀光署開放資料，377 筆）。支援多行政區、類別排除（例如「除了溫泉之外」）、關鍵字全文檢索（FTS5），並完整回傳景點描述。
+- **Multi-language**：自動偵測使用者語言（繁體中文 zh-TW / 英文 en / 日文 ja），並以相同語言回覆；非台北市行政區的英文/日文名稱（例如 `Datong District` / `大同区`）會自動對應至標準行政區名稱後查詢。
 
 核心工程能力：
 
@@ -22,13 +23,13 @@
 - **Deterministic Evaluation**：6 個準則（tool_called / tool_success / parameter_accuracy / answer_completeness / groundedness / requirement_matching），PASS / UNKNOWN / FAIL 三種狀態。
 - **Structured Error Recovery**：支援有限次重試、Fallback 與人工介入。
 - **State Integrity**：確保終端狀態與重試流程正確。
-- **Out-of-scope Refusal**：非台北市、住宿、餐飲、多站點路線、多日行程等超出服務範圍的查詢會誠實拒答，記為 `out_of_scope`（正確行為，非失敗）。
+- **Out-of-scope Refusal**：非台北市、住宿、餐飲、多站點路線、多日行程等超出服務範圍的查詢會誠實拒答，記為 `out_of_scope`（正確行為，非失敗）。拒答訊息會隨使用者語言（zh-TW / en / ja）自動切換。
 
 ## 2. Architecture
 
 系統分為兩層：
 
-**Harness Layer** —— 語言與意圖辨識、輸入／輸出／工具參數／工具結果四個安全檢查入口、Agent 執行控制、結果評估與錯誤分類、Retry / Fallback / Human Review。
+**Harness Layer** —— 語言自動偵測（zh-TW / en / ja）、意圖辨識、輸入／輸出／工具參數／工具結果四個安全檢查入口、Agent 執行控制、結果評估與錯誤分類、Retry / Fallback / Human Review。
 
 **Agent Core Layer** —— LLM Tool Calling 主導（決策呼叫 `get_weather` / `search_attractions` 與參數），意圖路由僅用於偵測服務範圍邊界，不再規則式預先派工。
 
@@ -36,6 +37,7 @@
 User Query
     ↓
 Harness
+    ├── Language Detection (自動偵測 zh-TW / en / ja)
     ├── Safety Check (input / output / tool_args / tool_result)
     ├── Agent Execution   ← LLM Tool Calling 決定呼叫工具與參數
     ├── Evidence-based Retrieval (SQLite FTS5)

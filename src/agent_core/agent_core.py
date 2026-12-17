@@ -27,7 +27,7 @@ from src.agent_core.message_formatter import MessageFormatter
 from src.agent_core.intent_router import IntentRouter, IntentType, RouteDecision
 from src.agent_core.tool_dispatcher import ToolDispatcher, ToolResult as DispatcherToolResult
 from src.agent_core.error_handler import ErrorHandler
-from src.agent_core.language_manager import language_manager
+from src.agent_core.language_manager import language_manager, LanguageManager
 from src.state import AgentState, initialize_state
 from src.tools import get_tool_registry
 from src.safety import create_guardrails_pipeline, get_guardrails_pipeline, SafetyAction
@@ -70,6 +70,70 @@ OUT_OF_SCOPE_LABELS_ZH = {
 def _intent_label_zh(intent_code: str) -> str:
     """將英文意圖代碼轉為自然中文標籤。"""
     return OUT_OF_SCOPE_LABELS_ZH.get(intent_code, intent_code)
+
+
+# Out-of-scope refusal messages per language.
+OUT_OF_SCOPE_MSGS: Dict[str, Dict[str, str]] = {
+    "zh-TW": {
+        "city": (
+            "抱歉，目前本服務的示範範圍僅限於「{city_full}」觀光諮詢。\n"
+            "您詢問的「{refused_city}」尚未納入服務區，無法提供該地區的天氣與景點資訊。\n"
+            "若您有關於{city_full}的天氣或景點需求，歡迎直接告訴我，我很樂意協助。"
+        ),
+        "weather": (
+            "抱歉，目前本服務的天氣預報僅提供未來 7 天內的資料。\n"
+            "您詢問的日期已超過預報範圍（{reason}），無法提供該日期的天氣資訊。\n"
+            "若您有關於{city_full}未來 7 天內的天氣需求，歡迎直接告訴我，我很樂意協助。"
+        ),
+        "intent": (
+            "抱歉，目前本服務僅提供「天氣查詢」與「景點推薦」兩項服務。\n"
+            "您詢問的「{refused_zh}」尚未納入服務項目，無法提供相關資訊。\n"
+            "若您有關於{city_full}的天氣或景點需求，歡迎直接告訴我，我很樂意協助。"
+        ),
+    },
+    "en": {
+        "city": (
+            "Sorry, this service is currently limited to tourism inquiries for \"{city_full}\".\n"
+            "Your inquiry about \"{refused_city}\" is not yet included in the service area, so I cannot provide weather and attraction information for that area.\n"
+            "If you have any weather or attraction needs for {city_full}, please let me know and I'd be happy to help."
+        ),
+        "weather": (
+            "Sorry, this service's weather forecast only provides data for the next 7 days.\n"
+            "Your requested date is beyond the forecast range ({reason}), so I cannot provide weather information for that date.\n"
+            "If you have any weather needs for {city_full} within the next 7 days, please let me know and I'd be happy to help."
+        ),
+        "intent": (
+            "Sorry, this service currently only provides \"weather query\" and \"attraction recommendation\" two services.\n"
+            "Your inquiry about \"{refused_zh}\" is not yet included in the service items, so I cannot provide related information.\n"
+            "If you have any weather or attraction needs for {city_full}, please let me know and I'd be happy to help."
+        ),
+    },
+    "ja": {
+        "city": (
+            "申し訳ありません。このサービスは現在、「{city_full}」の観光問い合わせに限定されています。\n"
+            "お問い合わせの「{refused_city}」はまだサービスエリアに含まれていないため、その地域の天気や観光情報を提供できません。\n"
+            "{city_full}の天気や観光についてのご要望がございましたら、お知らせいただければ喜んでお手伝いします。"
+        ),
+        "weather": (
+            "申し訳ありません。このサービスの天気予報は今後7日間のみのデータを提供しています。\n"
+            "お問い合わせの日付は予報範囲を超えています（{reason}）、そのためその日付の天気情報を提供できません。\n"
+            "今後7日以内の{city_full}の天気についてのご要望がございましたら、お知らせください。"
+        ),
+        "intent": (
+            "申し訳ありません。このサービスは現在、「天気問い合わせ」と「観光地推奨」の2つのサービスのみを提供しています。\n"
+            "お問い合わせの「{refused_zh}」はまだサービス項目に含まれていないため、関連情報を提供できません。\n"
+            "{city_full}の天気や観光についてのご要望がございましたら、お知らせください。"
+        ),
+    },
+}
+
+
+def _out_of_scope_message(kind: str, language: str, **kwargs) -> str:
+    """Return a language-appropriate out-of-scope refusal message."""
+    lang = language_manager.resolve(language)
+    msgs = OUT_OF_SCOPE_MSGS.get(lang, OUT_OF_SCOPE_MSGS["zh-TW"])
+    template = msgs.get(kind, msgs.get("city", ""))
+    return template.format(**kwargs)
 
 
 SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢「臺北市」的天氣與景點。
@@ -508,6 +572,10 @@ class AgentCore:
         """
         query = state.query or ""
 
+        # Auto-detect language from the user query (zh-TW / en / ja).
+        detected_lang = LanguageManager.detect_language(query)
+        state.language = detected_lang
+
         # ---- 1. Safety check ------------------------------------------------
         if self.enable_safety:
             try:
@@ -550,25 +618,27 @@ class AgentCore:
             refused_city = decision.out_of_service_city
             state.metadata["out_of_scope_refusal"] = True
             state.metadata["service_out_of_scope"] = True
-            state.answer = (
-                f"抱歉，目前本服務的示範範圍僅限於「{self.SERVICE_CITY_FULL}」觀光諮詢。\n"
-                f"您詢問的「{refused_city}」尚未納入服務區，無法提供該地區的天氣與景點資訊。\n"
-                f"若您有關於{self.SERVICE_CITY_FULL}的天氣或景點需求，歡迎直接告訴我，我很樂意協助。"
+            state.answer = _out_of_scope_message(
+                "city",
+                state.language,
+                city_full=self.SERVICE_CITY_FULL,
+                refused_city=refused_city,
             )
             state.add_message("assistant", state.answer)
             state.set_status("out_of_scope")
             return state
 
-        # ---- 天氣預報日期超出 7 天：禮貌拒絕 ----
+        # 天氣預報日期超出 7 天：禮貌拒絕
         if decision.metadata.get("weather_date_out_of_range"):
             reason = decision.metadata.get("out_of_service_reason", "weather_forecast_limit_exceeded")
             state.metadata["out_of_scope_refusal"] = True
             state.metadata["service_intent_out_of_scope"] = True
             state.metadata["weather_date_out_of_range"] = True
-            state.answer = (
-                "抱歉，目前本服務的天氣預報僅提供未來 7 天內的資料。\n"
-                f"您詢問的日期已超過預報範圍（{reason}），無法提供該日期的天氣資訊。\n"
-                f"若您有關於{self.SERVICE_CITY_FULL}未來 7 天內的天氣需求，歡迎直接告訴我，我很樂意協助。"
+            state.answer = _out_of_scope_message(
+                "weather",
+                state.language,
+                city_full=self.SERVICE_CITY_FULL,
+                reason=reason,
             )
             state.add_message("assistant", state.answer)
             state.set_status("out_of_scope")
@@ -580,10 +650,11 @@ class AgentCore:
             state.metadata["out_of_scope_refusal"] = True
             state.metadata["service_intent_out_of_scope"] = True
             refused_zh = "、".join(_intent_label_zh(i) for i in refused_intents)
-            state.answer = (
-                f"抱歉，目前本服務僅提供「天氣查詢」與「景點推薦」兩項服務。\n"
-                f"您詢問的「{refused_zh}」尚未納入服務項目，無法提供相關資訊。\n"
-                f"若您有關於{self.SERVICE_CITY_FULL}的天氣或景點需求，歡迎直接告訴我，我很樂意協助。"
+            state.answer = _out_of_scope_message(
+                "intent",
+                state.language,
+                city_full=self.SERVICE_CITY_FULL,
+                refused_zh=refused_zh,
             )
             state.add_message("assistant", state.answer)
             state.set_status("out_of_scope")

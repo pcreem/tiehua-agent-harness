@@ -306,6 +306,41 @@ class IntentRouter:
                     decision.district = zh_full
                     break
 
+        # 日文行政區名稱對應（日文用「区」代替繁體「區」）。
+        # 僅保留對應到台北市行政區的條目，避免誤將宜蘭縣大同鄉等外縣市
+        # 地名當作台北市。台北市是本服務唯一涵蓋縣市。
+        JA_DISTRICT_MAP = {
+            "大同区": "大同區",
+            "北投区": "北投區",
+            "内湖区": "內湖區",
+            "信义区": "信義區",
+            "中正区": "中正區",
+            "中山区": "中山區",
+            "松山区": "松山區",
+            "文山区": "文山區",
+            "南港区": "南港區",
+            "士林区": "士林區",
+            "大安区": "大安區",
+            "万华区": "萬華區",
+        }
+        taipei_districts = set(resolver.CITY_DISTRICTS.get("台北", []))
+        matched_taipei_district = None
+        for jp_kw, zh_full in JA_DISTRICT_MAP.items():
+            if jp_kw in q and zh_full in taipei_districts:
+                matched_taipei_district = zh_full
+                break
+        if matched_taipei_district:
+            decision.district = matched_taipei_district
+            decision.city = "臺北市"
+
+        # Infer city from district when city is not yet determined.
+        # E.g. district="大同區" -> city="臺北市" (only Taipei is in service scope).
+        if not decision.city and decision.district:
+            for city_short, districts in resolver.CITY_DISTRICTS.items():
+                if decision.district in districts:
+                    decision.city = resolver.CITY_NORMALIZATION.get(city_short, city_short)
+                    break
+
         # Persist resolved intent and city/district for multi-turn context restoration.
         if state is not None:
             if decision.primary_intent not in (

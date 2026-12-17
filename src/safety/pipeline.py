@@ -39,7 +39,6 @@ from .content_filter import ContentFilter, create_content_filter
 from .tool_guard import ToolGuard, create_tool_guard
 from .bias_detection import BiasDetector, create_bias_detector, BiasCheckResult
 from .llm_injection_judge import create_llm_injection_judge, LLMInjectionJudge
-from .vector_injection_detector import VectorInjectionDetector, create_vector_injection_detector
 
 # A detector check step: (module name, callable, positional args)
 CheckStep = Tuple[str, Callable[..., SafetyCheckResult], Tuple[Any, ...]]
@@ -75,11 +74,6 @@ class GuardrailsPipeline:
         self.bias_detector = bias_detector or create_bias_detector()
         self.llm_judge = (
             create_llm_injection_judge(enabled=self.config.enable_llm_judge)
-            if self.config.enable_llm_judge
-            else None
-        )
-        self.vector_detector = (
-            create_vector_injection_detector()
             if self.config.enable_llm_judge
             else None
         )
@@ -403,17 +397,15 @@ class GuardrailsPipeline:
         result: PipelineResult,
         text: str,
     ) -> None:
-        """Prompt injection second opinion: vector first, LLM judge if uncertain.
+        """Prompt injection second opinion: LLM-as-a-Judge to confirm regex-flagged injections.
 
         Order:
         1. Regex detector (already ran) flagged PI violations.
-        2. Vector similarity detector: high similarity -> BLOCK, low similarity ->
-           clear false positive, uncertain -> defer to LLM judge.
-        3. LLM-as-a-Judge: confirm or clear the remaining uncertain cases.
+        2. LLM-as-a-Judge: confirm or clear the remaining uncertain cases.
 
         Mutates ``result`` in place.
         """
-        if self.vector_detector is None and self.llm_judge is None:
+        if self.llm_judge is None:
             return
 
         pi_violations = [
@@ -432,48 +424,6 @@ class GuardrailsPipeline:
                 "matched_text": details.get("matched_text", v.message),
                 "weight": details.get("weight", 0.5),
             })
-
-        # --- Step 1: Vector similarity pre-filter -----------------------
-        vector_result = None
-        if self.vector_detector is not None:
-            try:
-                vector_result = self.vector_detector.check(text)
-            except Exception as exc:  # pragma: no cover - defensive
-                vector_result = VectorInjectionResult(
-                    is_injection=None,
-                    confidence=0.0,
-                    max_similarity=0.0,
-                    reason=f"vector_error:{type(exc).__name__}",
-                )
-
-            result.metadata.setdefault("modules", {})["vector_injection"] = {
-                "is_injection": vector_result.is_injection,
-                "confidence": vector_result.confidence,
-                "max_similarity": vector_result.max_similarity,
-                "nearest_match": vector_result.nearest_match,
-                "reason": vector_result.reason,
-            }
-
-            if vector_result.is_injection is True:
-                # Vector confidently says injection -> BLOCK, no LLM needed.
-                for v in pi_violations:
-                    v.suggested_action = SafetyAction.BLOCK
-                    v.severity = "critical"
-                result.decision_reason = f"block:vector_injection_{vector_result.reason}"
-                return
-
-            if vector_result.is_injection is False:
-                # Vector confidently says benign -> clear PI violations.
-                result.violations = [
-                    v for v in result.violations
-                    if not (
-                        getattr(v, "violation_type", None) == SafetyViolationType.PROMPT_INJECTION
-                    )
-                ]
-                result.decision_reason = f"clear:vector_benign_{vector_result.reason}"
-                return
-
-            # Vector uncertain -> fall through to LLM judge.
 
         # --- Step 2: LLM-as-a-Judge for uncertain cases -----------------
         if self.llm_judge is None:

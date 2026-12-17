@@ -6,6 +6,7 @@ Fixes:
 - Translation dictionaries for weather descriptions, district names, etc.
 """
 
+import re
 from typing import Dict, Optional
 
 
@@ -269,6 +270,25 @@ class LanguageManager:
         for trad, simp in table.items():
             text = text.replace(trad, simp)
         return text
+
+    @staticmethod
+    def detect_language(query: str) -> str:
+        """Auto-detect language from a user query string.
+
+        Heuristic:
+        - Japanese hiragana/katakana present -> "ja"
+        - CJK unified ideographs (Chinese) present -> "zh-TW"
+        - Otherwise (Latin script, etc.) -> "en"
+        """
+        if not query:
+            return LanguageManager.DEFAULT_LANGUAGE
+        # Japanese: hiragana or katakana (check before CJK since kanji overlaps)
+        if re.search(r"[\u3040-\u309f\u30a0-\u30ff]", query):
+            return "ja"
+        # Chinese: CJK unified ideographs
+        if re.search(r"[\u4e00-\u9fff]", query):
+            return LanguageManager.DEFAULT_LANGUAGE
+        return "en"
 
 
 # Global instance for convenience.
