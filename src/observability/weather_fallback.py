@@ -1,0 +1,128 @@
+"""Weather fallback coordinator: orchestrates providers with cache + circuit breaker."""
+
+import json
+import logging
+from typing import Optional, Dict, Any, List
+from datetime import datetime, timezone
+
+from src.observability.weather_cache import (
+    get_cache,
+    set_cache,
+    mark_stale,
+    get_ttl_minutes,
+    _make_cache_key,
+)
+from src.observability.weather_clients import (
+    WeatherClient,
+    OpenMeteoWeatherClient,
+    WeatherAPIClient,
+    MetNorwayWeatherClient,
+)
+from src.observability.weather_circuit import CircuitBreaker
+
+logger = logging.getLogger(__name__)
+
+
+class WeatherFallbackCoordinator:
+    """Coordinates weather providers with cache and circuit breaker."""
+
+    def __init__(
+        self,
+        weatherapi_key: Optional[str] = None,
+        providers: Optional[List[WeatherClient]] = None,
+        circuit_breaker: Optional[CircuitBreaker] = None,
+    ):
+        if providers is None:
+            providers = [
+                OpenMeteoWeatherClient(),
+            ]
+            if weatherapi_key:
+                providers.append(WeatherAPIClient(api_key=weatherapi_key))
+            providers.append(MetNorwayWeatherClient())
+
+        self.providers: List[WeatherClient] = providers
+        self.circuit = circuit_breaker or CircuitBreaker()
+        self._fallback_attempted: bool = False
+
+    def fetch(
+        self,
+        city: str,
+        latitude: float,
+        longitude: float,
+        language: str = "zh-TW",
+        forecast_days: int = 1,
+    ) -> Dict[str, Any]:
+        """Fetch weather with fallback chain. Returns unified dict."""
+        cache_key = _make_cache_key(city, language, forecast_days)
+
+        # 1. Check cache first
+        cached = get_cache(cache_key)
+        if cached:
+            logger.debug("Weather cache hit: %s", cache_key)
+            return cached
+
+        # 2. Try providers in order
+        last_error: Optional[str] = None
+        for provider in self.providers:
+            provider_name = provider.__class__.__name__
+
+            if not self.circuit.can_call(provider_name):
+                logger.debug("Circuit breaker open for %s, skipping", provider_name)
+                continue
+
+            try:
+                result = provider.fetch(
+                    city=city,
+                    latitude=latitude,
+                    longitude=longitude,
+                    language=language,
+                    forecast_days=forecast_days,
+                )
+                # Success
+                self.circuit.record_success(provider_name)
+                result["is_fallback"] = provider_name != "OpenMeteoWeatherClient"
+                self._fallback_attempted = result["is_fallback"]
+
+                # Save to cache
+                ttl = get_ttl_minutes(forecast_days)
+                set_cache(cache_key, city, language, forecast_days, result.get("source", "unknown"), result, ttl)
+
+                return result
+
+            except Exception as exc:
+                last_error = str(exc)
+                self.circuit.record_failure(provider_name)
+                logger.warning("Provider %s failed: %s", provider_name, exc)
+                continue
+
+        # 3. All providers failed — try stale cache
+        stale = get_cache(cache_key)
+        if stale:
+            stale["is_stale"] = True
+            mark_stale(cache_key)
+            logger.warning("All providers failed, returning stale cache: %s", last_error)
+            return stale
+
+        # 4. Nothing available
+        return {
+            "source": "none",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "is_fallback": False,
+            "is_stale": False,
+            "error": True,
+            "error_type": "all_providers_failed",
+            "message": f"All weather providers failed. Last error: {last_error}",
+            "current": {
+                "temperature": None,
+                "precipitation_probability": None,
+                "weather_code": None,
+                "weather_description": "無法取得天氣資料",
+            },
+            "daily": [],
+            "city": city,
+            "latitude": latitude,
+            "longitude": longitude,
+        }
+
+    def is_fallback_used(self) -> bool:
+        return self._fallback_attempted

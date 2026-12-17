@@ -10,6 +10,7 @@ from app.models.message import Message
 from app.models.session import Session
 from app.models.tool_execution import ToolExecution
 from app.models.trace_event import TraceEvent
+from app.models.weather_cache import WeatherCache
 
 __all__ = [
     "Session",
@@ -22,4 +23,5 @@ __all__ = [
     "Favorite",
     "Itinerary",
     "ItineraryItem",
+    "WeatherCache",
 ]

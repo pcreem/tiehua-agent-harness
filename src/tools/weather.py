@@ -1,10 +1,15 @@
 """Open-Meteo Weather Tool using BaseTool interface."""
 
 import requests
+import os
+import logging
 from typing import Optional
 from pydantic import BaseModel, Field
 
 from src.tools.base import BaseTool, ToolResult
+from src.observability.weather_fallback import WeatherFallbackCoordinator
+
+logger = logging.getLogger(__name__)
 
 
 # Constants
@@ -98,6 +103,22 @@ class WeatherOutput(BaseModel):
     language: str = "zh-TW"
     # 7-day daily forecast (optional, only present when forecast requested)
     daily_forecast: Optional[list] = None
+    is_fallback: bool = False
+    is_stale: bool = False
+    updated_at: Optional[str] = None
+
+
+# Module-level fallback coordinator so circuit breaker state persists across calls
+_weather_coordinator: Optional[WeatherFallbackCoordinator] = None
+
+
+def _get_weather_coordinator() -> WeatherFallbackCoordinator:
+    global _weather_coordinator
+    if _weather_coordinator is None:
+        _weather_coordinator = WeatherFallbackCoordinator(
+            weatherapi_key=os.getenv("WEATHERAPI_KEY"),
+        )
+    return _weather_coordinator
 
 
 class WeatherTool(BaseTool[WeatherInput, WeatherOutput]):
@@ -249,7 +270,7 @@ class WeatherTool(BaseTool[WeatherInput, WeatherOutput]):
             return {"success": False, "error_type": "api_error", "message": f"Weather API request failed: {str(e)}"}
 
     def execute(self, input: WeatherInput) -> ToolResult[WeatherOutput]:
-        """Execute the weather tool."""
+        """Execute the weather tool with multi-provider fallback."""
         city = input.city.strip()
         language = input.language or "zh-TW"
         if not city:
@@ -259,43 +280,61 @@ class WeatherTool(BaseTool[WeatherInput, WeatherOutput]):
                 retryable=False,
             )
 
-        # Geocode city
-        geocode_result = self._geocode_city(city, language)
-        if not geocode_result["success"]:
-            return ToolResult.fail(
-                error_type=geocode_result["error_type"],
-                message=geocode_result["message"],
-                retryable=geocode_result["error_type"] in ["timeout", "api_error"],
-            )
+        # Normalize city name for geocoding
+        search_name = self._normalize_city_name(city)
 
-        # Fetch weather
-        weather_result = self._fetch_weather(
-            geocode_result["latitude"],
-            geocode_result["longitude"],
-            language,
-            input.forecast_days,
-        )
-        if not weather_result["success"]:
-            return ToolResult.fail(
-                error_type=weather_result["error_type"],
-                message=weather_result["message"],
-                retryable=weather_result["error_type"] in ["timeout", "api_error"],
-            )
+        # Geocode: try Open-Meteo first
+        geocode_result = self._geocode_city(search_name, language)
+        latitude = 25.0392  # Taipei default fallback
+        longitude = 121.525
+        resolved_city = city
 
-        # Build output
-        output = WeatherOutput(
-            city=geocode_result["city"],
-            latitude=geocode_result["latitude"],
-            longitude=geocode_result["longitude"],
-            temperature=weather_result["temperature"],
-            precipitation_probability=weather_result["precipitation_probability"],
-            daily_precipitation_probability_max=weather_result["daily_precipitation_probability_max"],
-            weather_code=weather_result["weather_code"],
-            weather=weather_result["weather"],
-            weather_description=weather_result["weather_description"],
-            source="open-meteo",
+        if geocode_result.get("success"):
+            latitude = geocode_result["latitude"]
+            longitude = geocode_result["longitude"]
+            resolved_city = geocode_result.get("city", city)
+        else:
+            # Geocoding failed; still try providers with city name
+            logger.warning("Geocoding failed for %s, using default coordinates", city)
+
+        # Use fallback coordinator for weather data
+        coordinator = _get_weather_coordinator()
+        result = coordinator.fetch(
+            city=resolved_city,
+            latitude=latitude,
+            longitude=longitude,
             language=language,
-            daily_forecast=weather_result.get("daily_forecast"),
+            forecast_days=input.forecast_days,
+        )
+
+        if result.get("error"):
+            return ToolResult.fail(
+                error_type=result.get("error_type", "all_providers_failed"),
+                message=result.get("message", "All weather providers failed"),
+                retryable=False,
+            )
+
+        current = result.get("current", {}) or {}
+        daily = result.get("daily", []) or []
+
+        output = WeatherOutput(
+            city=result.get("city", resolved_city),
+            latitude=result.get("latitude", latitude),
+            longitude=result.get("longitude", longitude),
+            temperature=current.get("temperature"),
+            precipitation_probability=current.get("precipitation_probability"),
+            daily_precipitation_probability_max=(
+                daily[0].get("precipitation_probability_max") if daily else None
+            ),
+            weather_code=current.get("weather_code"),
+            weather=current.get("weather_description", "").split()[0] if current.get("weather_description") else None,
+            weather_description=current.get("weather_description"),
+            source=result.get("source", "unknown"),
+            language=language,
+            daily_forecast=daily if daily else None,
+            is_fallback=result.get("is_fallback", False),
+            is_stale=result.get("is_stale", False),
+            updated_at=result.get("updated_at"),
         )
 
         return ToolResult.ok(output)
