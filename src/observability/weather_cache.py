@@ -26,24 +26,51 @@ def _make_cache_key(city: str, language: str, forecast_days: int) -> str:
 
 
 def get_cache(cache_key: str) -> Optional[dict]:
-    """Get cached weather data if not expired. Returns None if missing or expired."""
+    """Get cached weather data if not expired.
+
+    Returns None if missing, expired, or stale. Stale cache (expired but within
+    stale window) is handled by get_stale_cache() separately.
+    """
     db = SessionLocal()
     try:
         entry = db.query(WeatherCache).filter(WeatherCache.cache_key == cache_key).first()
         if not entry:
             return None
         if entry.is_expired():
-            # Mark as stale but still return data if within stale window
+            # Purge if beyond stale window
             if datetime.utcnow() > entry.expires_at + timedelta(hours=STALE_CACHE_TTL_HOURS):
                 db.delete(entry)
                 db.commit()
-                return None
-            entry.is_stale = True
+            return None
+        # Fresh cache: return a copy to avoid shared object mutation
+        data = json.loads(entry.data)
+        return copy.deepcopy(data)
+    finally:
+        db.close()
+
+
+def get_stale_cache(cache_key: str) -> Optional[dict]:
+    """Get stale cache data (expired but within stale window).
+
+    Returns the data if the entry exists, is expired, and is within the stale
+    window. Returns None otherwise.
+    """
+    import copy
+    db = SessionLocal()
+    try:
+        entry = db.query(WeatherCache).filter(WeatherCache.cache_key == cache_key).first()
+        if not entry:
+            return None
+        if not entry.is_expired():
+            # Not expired yet, not stale
+            return None
+        # Within stale window?
+        if datetime.utcnow() > entry.expires_at + timedelta(hours=STALE_CACHE_TTL_HOURS):
+            db.delete(entry)
             db.commit()
-            return json.loads(entry.data)
-        entry.is_stale = False
-        db.commit()
-        return json.loads(entry.data)
+            return None
+        data = json.loads(entry.data)
+        return copy.deepcopy(data)
     finally:
         db.close()
 
@@ -58,6 +85,7 @@ def set_cache(
     ttl_minutes: int,
 ) -> None:
     """Upsert weather cache entry."""
+    import copy
     db = SessionLocal()
     try:
         entry = db.query(WeatherCache).filter(WeatherCache.cache_key == cache_key).first()

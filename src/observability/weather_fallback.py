@@ -1,6 +1,6 @@
 """Weather fallback coordinator: orchestrates providers with cache + circuit breaker."""
 
-import json
+import copy
 import logging
 from typing import Optional, Dict, Any, List
 from datetime import datetime, timezone
@@ -11,6 +11,7 @@ from src.observability.weather_cache import (
     mark_stale,
     get_ttl_minutes,
     _make_cache_key,
+    get_stale_cache,
 )
 from src.observability.weather_clients import (
     WeatherClient,
@@ -54,11 +55,15 @@ class WeatherFallbackCoordinator:
         """Fetch weather with fallback chain. Returns unified dict."""
         cache_key = _make_cache_key(city, language, forecast_days)
 
-        # 1. Check cache first
+        # 1. Check cache first (fresh cache)
         cached = get_cache(cache_key)
         if cached:
             logger.debug("Weather cache hit: %s", cache_key)
-            return cached
+            result = copy.deepcopy(cached)
+            # Preserve fallback flag based on source
+            result["is_fallback"] = result.get("source", "") != "open-meteo"
+            self._fallback_attempted = result["is_fallback"]
+            return result
 
         # 2. Try providers in order
         last_error: Optional[str] = None
@@ -79,14 +84,14 @@ class WeatherFallbackCoordinator:
                 )
                 # Success
                 self.circuit.record_success(provider_name)
-                result["is_fallback"] = provider_name != "OpenMeteoWeatherClient"
+                result["is_fallback"] = not getattr(provider, "is_primary", False)
                 self._fallback_attempted = result["is_fallback"]
 
-                # Save to cache
+                # Save to cache (deep copy to avoid shared object mutation)
                 ttl = get_ttl_minutes(forecast_days)
                 set_cache(cache_key, city, language, forecast_days, result.get("source", "unknown"), result, ttl)
 
-                return result
+                return copy.deepcopy(result)
 
             except Exception as exc:
                 last_error = str(exc)
@@ -95,14 +100,15 @@ class WeatherFallbackCoordinator:
                 continue
 
         # 3. All providers failed — try stale cache
-        stale = get_cache(cache_key)
+        stale = get_stale_cache(cache_key)
         if stale:
-            stale["is_stale"] = True
+            result = copy.deepcopy(stale)
+            result["is_stale"] = True
             mark_stale(cache_key)
             logger.warning("All providers failed, returning stale cache: %s", last_error)
-            return stale
+            return result
 
-        # 4. Nothing available
+        # 4. Nothing available — return generic error (no internal details leaked)
         return {
             "source": "none",
             "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -110,7 +116,7 @@ class WeatherFallbackCoordinator:
             "is_stale": False,
             "error": True,
             "error_type": "all_providers_failed",
-            "message": f"All weather providers failed. Last error: {last_error}",
+            "message": "All weather providers failed. Unable to fetch weather data.",
             "current": {
                 "temperature": None,
                 "precipitation_probability": None,

@@ -291,6 +291,21 @@ class DeterministicEvaluator:
         if grounded_msg:
             all_feedback.append(grounded_msg)
 
+        # ---- Rain suitability (only for rain activity queries) ----
+        rain_passed, rain_status, rain_msg = self._check_rain_suitability_if_applicable(
+            query, answer, executions
+        )
+        if rain_passed is not None:
+            criteria_results.append(CriterionResult(
+                criterion=EvaluationCriterion.RAIN_SUITABILITY,
+                passed=rain_passed,
+                score=1.0 if rain_passed else 0.0,
+                message=rain_msg or "",
+                status=rain_status,
+            ))
+            if rain_msg:
+                all_feedback.append(rain_msg)
+
         # ---- Aggregate ----
         result = self._aggregate(criteria_results, all_feedback, query, state)
         return result
@@ -508,13 +523,17 @@ class DeterministicEvaluator:
             if not tool_success_passed:
                 feedback.append(f"工具執行失敗：{', '.join(failed_tools)}")
 
-        # PARAMETER_ACCURACY: every execution's arguments must be accurate.
-        if total_executions == 0:
+        # PARAMETER_ACCURACY: only successful executions' arguments matter.
+        successful_executions = [
+            e for e in all_executions
+            if e["result"] is not None and bool(e["result"].get("success", False))
+        ]
+        if not successful_executions:
             criteria.append(CriterionResult(
                 criterion=EvaluationCriterion.PARAMETER_ACCURACY,
                 passed=False,
                 score=0.0,
-                message="無工具執行，無法驗證參數準確性",
+                message="無工具執行成功，無法驗證參數準確性",
                 status="fail",
             ))
             feedback.append("參數準確性失敗：無工具執行成功")
@@ -522,9 +541,9 @@ class DeterministicEvaluator:
             accurate_count = 0
             inaccurate_tools: List[str] = []
             inaccurate_msgs: List[str] = []
-            for e in all_executions:
-                tool_name = e["call"]["name"] if "call" in e else e["tool_name"]
-                arguments = e.get("arguments", e["call"].get("arguments", {}) if "call" in e else {})
+            for e in successful_executions:
+                tool_name = e["tool_name"]
+                arguments = e.get("arguments", {})
                 ok, msg = self._check_parameter_accuracy(
                     tool_name, query, arguments, e["result"] or {}
                 )
@@ -534,15 +553,15 @@ class DeterministicEvaluator:
                     inaccurate_tools.append(tool_name)
                     if msg:
                         inaccurate_msgs.append(msg)
-            param_passed = accurate_count == total_executions
-            param_score = accurate_count / total_executions
+            param_passed = accurate_count == len(successful_executions)
+            param_score = accurate_count / len(successful_executions)
             criteria.append(CriterionResult(
                 criterion=EvaluationCriterion.PARAMETER_ACCURACY,
                 passed=param_passed,
                 score=round(param_score, 4),
                 message="" if param_passed else "; ".join(inaccurate_msgs) or "工具參數不準確",
                 status="pass" if param_passed else "fail",
-                evidence={"total_executions": total_executions,
+                evidence={"total_executions": len(successful_executions),
                           "accurate_count": accurate_count,
                           "inaccurate_tools": sorted(set(inaccurate_tools))},
             ))
@@ -759,10 +778,29 @@ class DeterministicEvaluator:
                 if not self._weather_match(str(weather), answer_l):
                     return False, "fail", "回答未引用天氣工具回傳的天氣狀況資訊", evidence
             if "precipitation" in requested_fields and precip_values:
-                if not any(
-                    any(abs(n - pv) <= 1.0 for n in self._extract_numbers(answer_l))
-                    for pv in precip_values
-                ):
+                # Only match precipitation probability numbers that are followed
+                # by % or preceded by "機率"/"chance" to avoid matching dates
+                # or temperatures as precipitation values.
+                precip_matched = False
+                for m in re.finditer(r'(\d+(?:\.\d+)?)\s*%', answer_l):
+                    try:
+                        n = float(m.group(1))
+                    except ValueError:
+                        continue
+                    if any(abs(n - pv) <= 1.0 for pv in precip_values):
+                        precip_matched = True
+                        break
+                if not precip_matched:
+                    # Also check for "機率 N" pattern
+                    for m in re.finditer(r'機率\s*(\d+(?:\.\d+)?)', answer_l):
+                        try:
+                            n = float(m.group(1))
+                        except ValueError:
+                            continue
+                        if any(abs(n - pv) <= 1.0 for pv in precip_values):
+                            precip_matched = True
+                            break
+                if not precip_matched:
                     return False, "fail", "回答未引用天氣工具回傳的降雨機率資訊", evidence
 
             has_temp = False
@@ -922,17 +960,18 @@ class DeterministicEvaluator:
         return len(matched)
 
     def _count_grounded_entities_from_text(self, answer_l: str, intents: List[str]) -> int:
-        """Fallback entity counting from answer text when no tool results exist."""
+        """Fallback entity counting from answer text when no tool results exist.
+
+        Only counts entities enclosed in brackets (「」『』""). Does NOT split
+        by commas, which would miscount descriptive sentences as multiple items.
+        """
         seen: Set[str] = set()
         count = 0
-        for m in re.finditer(r'[「\']([^」\']{2,})[」\']', answer_l):
+        for m in re.finditer(r'[「『"]([^」』"]{2,})[」『"]', answer_l):
             name = m.group(1)
             if name not in seen:
                 seen.add(name)
                 count += 1
-        if count == 0:
-            parts = [p.strip() for p in re.split(r'[,，、]', answer_l) if p.strip()]
-            count = len(parts)
         return count
 
     # ------------------------------------------------------------------
@@ -1033,6 +1072,24 @@ class DeterministicEvaluator:
         return False, "insufficient_evidence", [
             "雨天查詢但搜尋結果不足以確認室內外屬性，無法斷定雨天適合"
         ]
+
+    def _check_rain_suitability_if_applicable(
+        self,
+        query: str,
+        answer: str,
+        executions: List[Dict[str, Any]],
+    ) -> Tuple[Optional[bool], Optional[str], Optional[str]]:
+        """Check rain suitability only for rain activity queries.
+
+        Returns (passed, status, message) or (None, None, None) if not
+        applicable (not a rain activity query).
+        """
+        if not self._is_rain_activity_query(query):
+            return None, None, None
+
+        passed, status, messages = self._check_rain_suitability(executions, answer)
+        msg = messages[0] if messages else ""
+        return passed, status, msg
 
     # ------------------------------------------------------------------
     # Aggregation

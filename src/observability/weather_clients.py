@@ -86,6 +86,8 @@ class WeatherClient(ABC):
 class OpenMeteoWeatherClient(WeatherClient):
     """Primary provider: Open-Meteo. No API key required."""
 
+    is_primary = True
+
     def __init__(self, timeout: int = 15):
         self.timeout = timeout
         self.base_url = "https://api.open-meteo.com/v1/forecast"
@@ -196,6 +198,8 @@ class OpenMeteoWeatherClient(WeatherClient):
 class WeatherAPIClient(WeatherClient):
     """Fallback provider: WeatherAPI.com. Requires API key."""
 
+    is_primary = False
+
     def __init__(self, api_key: str, timeout: int = 15):
         self.api_key = api_key
         self.timeout = timeout
@@ -297,6 +301,8 @@ class WeatherAPIClient(WeatherClient):
 
 class MetNorwayWeatherClient(WeatherClient):
     """Fallback provider: MET Norway. No API key, requires User-Agent."""
+
+    is_primary = False
 
     def __init__(self, timeout: int = 15):
         self.timeout = timeout
