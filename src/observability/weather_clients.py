@@ -21,54 +21,45 @@ def _retry_with_backoff(
     max_retries: int = 3,
     **kwargs,
 ) -> httpx.Response:
-    """Execute HTTP request with exponential backoff on 429.
+    """Execute HTTP request with exponential backoff on transient errors.
 
-    Retries up to max_retries times with delays: 2s, 5s, 15s.
-    Respects Retry-After header if present.
+    On HTTP 429 (rate limit), immediately raise without retrying so the
+    fallback coordinator can switch to the next provider.
+    On other 5xx/timeout, retry up to max_retries times with delays: 2s, 5s, 15s.
     """
     last_exc: Optional[Exception] = None
     for attempt in range(max_retries):
         try:
             resp = client.request(method, url, **kwargs)
             if resp.status_code == 429:
-                if attempt == max_retries - 1:
-                    resp.raise_for_status()
-                retry_after = resp.headers.get("Retry-After")
-                if retry_after:
-                    try:
-                        delay = float(retry_after)
-                    except ValueError:
-                        delay = min(2 ** attempt + random.random(), 10)
-                else:
-                    delay = min(2 ** attempt + random.random(), 10)
-                logger.warning(
-                    "HTTP 429 on %s %s, retry %d/%d after %.1fs",
-                    method, url, attempt + 1, max_retries, delay,
-                )
-                time.sleep(delay)
-                continue
+                # Do not retry on rate limit; let fallback coordinator switch provider.
+                resp.raise_for_status()
             resp.raise_for_status()
             return resp
         except httpx.HTTPStatusError as e:
             last_exc = e
             if e.response is not None and e.response.status_code == 429:
-                if attempt == max_retries - 1:
-                    raise
-                retry_after = e.response.headers.get("Retry-After")
-                if retry_after:
-                    try:
-                        delay = float(retry_after)
-                    except ValueError:
-                        delay = min(2 ** attempt + random.random(), 10)
-                else:
-                    delay = min(2 ** attempt + random.random(), 10)
-                logger.warning(
-                    "HTTP 429 on %s %s, retry %d/%d after %.1fs",
-                    method, url, attempt + 1, max_retries, delay,
-                )
-                time.sleep(delay)
-                continue
-            raise
+                # Rate limited: fail fast, fallback coordinator will try next provider.
+                raise
+            if attempt == max_retries - 1:
+                raise
+            delay = min(2 ** attempt + random.random(), 10)
+            logger.warning(
+                "HTTP %s on %s %s, retry %d/%d after %.1fs",
+                e.response.status_code if e.response else "?",
+                method, url, attempt + 1, max_retries, delay,
+            )
+            time.sleep(delay)
+        except (httpx.ConnectError, httpx.ReadTimeout, httpx.ConnectTimeout) as e:
+            last_exc = e
+            if attempt == max_retries - 1:
+                raise
+            delay = min(2 ** attempt + random.random(), 10)
+            logger.warning(
+                "Connection error on %s %s, retry %d/%d after %.1fs",
+                method, url, attempt + 1, max_retries, delay,
+            )
+            time.sleep(delay)
     if last_exc:
         raise last_exc
     raise RuntimeError("Unreachable: retry loop exhausted without raising")
