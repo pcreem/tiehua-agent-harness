@@ -191,7 +191,6 @@ docker-compose up --build
 |------|-------------|------|
 | README.md | 這是什麼專案？有什麼特色？怎麼執行？ | 專案入口 |
 | docs/architecture.md | 系統由哪些模組構成？為什麼這樣設計？ | 架構設計 |
-| docs/system_design.md | 系統元件、資料流、安全與評估總覽 | 系統設計 |
 | docs/execution-flow.md | 一次請求實際怎麼執行？狀態如何轉換？ | 執行流程 |
 | docs/evaluation.md | 怎麼判斷 Agent 做得對不對？PASS/UNKNOWN/FAIL 如何定義？ | 評估機制 |
 | docs/safety.md | 怎麼阻止不安全的行為？Prompt Injection / PII 如何檢查？ | 安全防護 |

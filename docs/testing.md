@@ -72,19 +72,7 @@ Hard Fail 條件（觸發即 FAIL）：
 
 測試涵蓋天氣、景點搜尋、安全防護、多語言、多輪對話及錯誤恢復。
 
-## 4. 測試結果（2026-12-15 執行）
-
-| Metric | Result |
-|--------|--------|
-| Test Cases | 20 |
-| Passed | 20 |
-| Failed | 0 |
-| Pass Rate | 100% |
-| Hard Fail | 0 |
-
-測試涵蓋天氣、景點搜尋、安全防護、多語言、多輪對話及錯誤恢復。
-
-## 5. 測試方法
+## 4. 測試方式
 
 ### 整合測試
 
@@ -95,9 +83,13 @@ Hard Fail 條件（觸發即 FAIL）：
 4. 檢查 Hard Fail 條件。
 5. 驗證重試次數不超過 `max_retries`、無無限重試、跨輪對話狀態正確保留。
 
-### 單元測試
+### 單元測試（離線可跑）
 
-`backend/tests/` 包含 API 單元測試與景點測試（`backend/tests/api/`、`backend/tests/unit/`）。
+`backend/tests/` 包含 API 單元測試與景點測試（`backend/tests/api/`、`backend/tests/unit/`），無需 API Key 即可離線執行：
+
+```bash
+python -m pytest backend/tests/ -q
+```
 
 ### 故障注入
 
@@ -105,7 +97,7 @@ TC019 模擬工具連續 Timeout（fail_count=99），驗證有限次重試與�
 TC020 模擬景點 API 空結果，驗證誠實說明無資料，不編造景點。
 TC023 模擬單次 Timeout 後恢復，驗證重試成功與 `harness.retry` 追蹤事件。
 
-## 6. 測試結果 vs 執行狀態
+## 5. 測試結果 vs 執行狀態
 
 | 概念 | 說明 |
 |------|------|
@@ -113,13 +105,13 @@ TC023 模擬單次 Timeout 後恢復，驗證重試成功與 `harness.retry` 追
 | Evaluation Result | Evaluator 評估結果（`PASS` / `FAIL`）。 |
 | 關係 | `passed` 對應 `PASS`；`failed` 對應 `FAIL`；`blocked` 視為正確拒答，不計入失敗率；`no_data` 表示查無資料且誠實告知，視為正確。 |
 
-## 7. 已知限制
+## 6. 已知限制
 
 - 測試需 Kilo API Key 與網路存取，離線環境無法執行整合測試。
 - 服務範圍僅限台北市，非台北市查詢會被誠實拒絕（為設計行為，非錯誤）。
 - 景點資料共 377 筆，資料集不提供室內/戶外、親子適合度、雨天適合度等屬性，相關查詢不會以這些屬性過濾，避免回傳 0 筆。
 
-## 8. 對應程式碼
+## 7. 對應程式碼
 
 | 功能 | 檔案 |
 |------|------|
