@@ -45,8 +45,7 @@ export default function HomePage() {
   const language = useUIStore((state) => state.language as Language);
 
   const goToChat = (query: string) => {
-    const role = language !== "zh-TW" ? "professional_cs" : "local_guide";
-    navigate(`/chat?q=${encodeURIComponent(query)}&role=${role}`);
+    navigate(`/chat?q=${encodeURIComponent(query)}`);
   };
 
   return (

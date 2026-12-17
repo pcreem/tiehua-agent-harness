@@ -18,6 +18,7 @@ import json
 import logging
 import os
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from src.llm.types import ModelExhaustedError
@@ -112,7 +113,8 @@ SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢「臺�
 - 若工具結果未提供某欄位（例如票價、營業時間、是否為室內等且描述未提），簡短說明「資料未提供，無法確認」，不得自行推測。**多個景點若都缺少相同欄位，請合併成一句說明，避免重複刷屏**。
 - 加上親切的開場與結尾：開頭先簡單回應使用者的條件（例如：「在北投區除了泡溫泉，還有不少適合親近自然與散步的好去處：」），結尾可自然詢問是否需要查詢其他行政區或天氣。
 - 若問題超出上述服務範圍（如多日行程、多站點路線、住宿預訂），誠實說明無法提供，不要虛構
-- 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.），讓讀者容易閱讀
+- 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），不要使用表情符號（Emoji），不要使用 --- 分隔線，使用簡單段落與數字條列式（1. 2. 3.），讓讀者容易閱讀
+- 不要規劃景點順序、不要規劃多站點路線、不要虛構交通路線，只呈現工具回傳的單一查詢結果。
 
 【嚴禁事項】
 - 嚴禁把工具沒有回傳的景點寫進回答
@@ -120,7 +122,8 @@ SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢「臺�
 - 嚴禁在工具結果不足時虛構替代內容
 - 嚴禁虛構房價、票價或任何價格資訊
 - 嚴禁虛構多日行程順序、交通路線或營業時間（僅允許簡單半日路線串聯）
-- 嚴禁承諾無法達成的功能（如多站點路線、住宿預訂、餐廳訂位）"""
+- 嚴禁承諾無法達成的功能（如多站點路線、住宿預訂、餐廳訂位）
+- 嚴禁輸出表情符號（Emoji）與 --- 分隔線"""
 
 # Backward-compatible keyword lists (delegated to IntentRouter in new code).
 WEATHER_KEYWORDS = [
@@ -262,6 +265,7 @@ class AgentCore:
         prompt_manager=None,
         kilo_api_key: Optional[str] = None,
         enable_safety: bool = True,
+        prompt_strategy: str = "minimal",
     ):
         self.max_tool_calls = max_tool_calls
         self.enable_safety = enable_safety
@@ -269,6 +273,8 @@ class AgentCore:
         self.max_tokens = max_tokens
         self.model = model
         self.api_key = api_key or os.getenv("KILO_API_KEY")
+        self.prompt_strategy = prompt_strategy
+        self._prompt_cache: Dict[str, str] = {}
 
         # LLM client
         self.llm_client = llm_client
@@ -331,6 +337,31 @@ class AgentCore:
                 self._prompt_manager_class = PromptManager
             self._prompt_manager = self._prompt_manager_class()
         return self._prompt_manager
+
+    # ------------------------------------------------------------------
+    # Prompt Strategy Loading (Phase 1: Prompt Engineering Comparison)
+    # ------------------------------------------------------------------
+
+    def _load_prompt_strategy(self, strategy: str) -> str:
+        """Load prompt strategy from file with caching.
+
+        Strategies:
+          - minimal:   free-form, no extra flow control
+          - rule_based: rule-constrained, explicit tool selection, parameters, safety, error handling
+          - react:     Observe-Act-Verify dynamic decision making
+        """
+        if strategy in self._prompt_cache:
+            return self._prompt_cache[strategy]
+
+        path = Path(__file__).resolve().parent.parent.parent / "prompts" / "system" / f"{strategy}.md"
+        if path.exists():
+            content = path.read_text(encoding="utf-8")
+        else:
+            # Fallback to the original hardcoded SYSTEM_PROMPT
+            content = SYSTEM_PROMPT
+
+        self._prompt_cache[strategy] = content
+        return content
 
     @property
     def _execute_tool_fn(self):
@@ -523,6 +554,21 @@ class AgentCore:
                 f"抱歉，目前本服務的示範範圍僅限於「{self.SERVICE_CITY_FULL}」觀光諮詢。\n"
                 f"您詢問的「{refused_city}」尚未納入服務區，無法提供該地區的天氣與景點資訊。\n"
                 f"若您有關於{self.SERVICE_CITY_FULL}的天氣或景點需求，歡迎直接告訴我，我很樂意協助。"
+            )
+            state.add_message("assistant", state.answer)
+            state.set_status("out_of_scope")
+            return state
+
+        # ---- 天氣預報日期超出 7 天：禮貌拒絕 ----
+        if decision.metadata.get("weather_date_out_of_range"):
+            reason = decision.metadata.get("out_of_service_reason", "weather_forecast_limit_exceeded")
+            state.metadata["out_of_scope_refusal"] = True
+            state.metadata["service_intent_out_of_scope"] = True
+            state.metadata["weather_date_out_of_range"] = True
+            state.answer = (
+                "抱歉，目前本服務的天氣預報僅提供未來 7 天內的資料。\n"
+                f"您詢問的日期已超過預報範圍（{reason}），無法提供該日期的天氣資訊。\n"
+                f"若您有關於{self.SERVICE_CITY_FULL}未來 7 天內的天氣需求，歡迎直接告訴我，我很樂意協助。"
             )
             state.add_message("assistant", state.answer)
             state.set_status("out_of_scope")
@@ -967,29 +1013,29 @@ class AgentCore:
                             lb["attractions_none"].format(city=city, category=category)
                         )
                     else:
-                        spots = []
-                        for i, r in enumerate(results[:4], 1):
-                            name = self._translate_value(
-                                r.get("name", lb["unknown"]), language
+                            spots = []
+                            for i, r in enumerate(results[:3], 1):
+                                name = self._translate_value(
+                                    r.get("name", lb["unknown"]), language
+                                )
+                                dist = self._translate_value(
+                                    r.get("district", ""), language
+                                )
+                                # Evidence: 只有確認欄位才呈現
+                                dist_part = (
+                                    lb['district_suffix'].format(district=dist)
+                                    if dist and dist.lower() != "unknown"
+                                    else ""
+                                )
+                                spots.append(
+                                    f"{i}. {name}{dist_part}"
+                                )
+                            context_parts.append(
+                                lb["attractions_header"] + "\n" + "\n".join(spots)
                             )
-                            dist = self._translate_value(
-                                r.get("district", ""), language
-                            )
-                            # Evidence: 只有確認欄位才呈現
-                            dist_part = (
-                                lb['district_suffix'].format(district=dist)
-                                if dist and dist.lower() != "unknown"
-                                else ""
-                            )
-                            spots.append(
-                                f"{i}. {name}{dist_part}"
-                            )
-                        context_parts.append(
-                            lb["attractions_header"] + "\n" + "\n".join(spots)
-                        )
                 elif results:
                     spots = []
-                    for i, r in enumerate(results[:4], 1):
+                    for i, r in enumerate(results[:3], 1):
                         name = self._translate_value(
                             r.get("name", lb["unknown"]), language
                         )
@@ -1563,7 +1609,11 @@ class AgentCore:
         if city:
             state.metadata["city"] = city
 
-        system_prompt = SYSTEM_PROMPT
+        # Use prompt strategy if specified, otherwise fall back to SYSTEM_PROMPT
+        if self.prompt_strategy:
+            system_prompt = self._load_prompt_strategy(self.prompt_strategy)
+        else:
+            system_prompt = SYSTEM_PROMPT
 
         today = datetime.now().strftime("%Y-%m-%d")
         system_prompt = f"【今日日期：{today}】\n\n{system_prompt}"
@@ -1598,13 +1648,14 @@ class AgentCore:
 
 原則：
 - 使用者詢問天氣 → 呼叫 get_weather
-- 使用者詢問景點/住宿/活動 → 呼叫 search_attractions
-- 使用者詢問兩地交通（開車/步行/騎車，多久/多遠/怎麼去）→ 呼叫 get_transport_info(origin, destination, mode)
-  【重要限制】僅支援「兩地點」開車路線查詢，不支援多站點路線規劃、多日行程排程、大眾運輸時刻表。若使用者詢問多個地點，請誠實說明只能逐段查詢兩點路線。
-- 使用者同時詢問天氣和景點 → 先查天氣，再根據天氣決定搜尋策略
+- 使用者詢問景點 → 呼叫 search_attractions
+- 不支援的需求（如住宿、餐廳、交通、多站點路線、多日行程）誠實說明無法提供，不要虛構
 - 工具回傳結構化資料，你需整理成自然語言回答
 - 不要虛構工具沒有的資訊
-- 回答語言跟隨使用者查詢語言（state.language）"""
+- 回答語言跟隨使用者查詢語言（state.language）
+- 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），不要使用表情符號（Emoji），不要使用 --- 分隔線
+- 推薦景點數量：建議列 2-3 個，不要超過 3 個
+- 不要規劃景點順序、不要規劃多站點路線、不要虛構交通路線"""
 
     def _format_tool_params(self, tool) -> str:
         if hasattr(tool, 'input_schema'):
@@ -1775,9 +1826,10 @@ class Agent:
         self,
         api_key: Optional[str] = None,
         enable_safety: bool = True,
+        prompt_strategy: str = "minimal",
         **kwargs,
     ):
-        self.core = AgentCore(api_key=api_key, enable_safety=enable_safety, **kwargs)
+        self.core = AgentCore(api_key=api_key, enable_safety=enable_safety, prompt_strategy=prompt_strategy, **kwargs)
         # Wire the dispatcher's execute_fn through this Agent instance so
         # that patching agent._execute_tool (as existing tests do) takes effect.
         self.core.tool_dispatcher._execute_fn = lambda name, args: self._execute_tool(name, args)
@@ -1798,7 +1850,8 @@ class Agent:
 def create_agent(
     api_key: Optional[str] = None,
     enable_safety: bool = True,
+    prompt_strategy: str = "minimal",
     **kwargs,
 ):
     """Factory function to create agent"""
-    return Agent(api_key=api_key, enable_safety=enable_safety, **kwargs)
+    return Agent(api_key=api_key, enable_safety=enable_safety, prompt_strategy=prompt_strategy, **kwargs)

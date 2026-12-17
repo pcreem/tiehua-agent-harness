@@ -15,7 +15,7 @@
 
 ## 可用工具提醒
 - get_weather(city, language): 查詢即時天氣
-- search_attractions(city, category, language): 搜尋景點/住宿/活動
+- search_attractions(city, category, language): 搜尋景點
 
 ## 關鍵檢查清單
 ☐ 是否呼叫了必要的工具？

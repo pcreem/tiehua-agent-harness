@@ -8,18 +8,6 @@ import MapView from "@/components/MapView";
 
 type Language = "zh-TW" | "en" | "ja";
 
-const ROLE_OPTIONS: Array<{ value: string; labelKey: string }> = [
-  { value: "local_guide", labelKey: "local_guide" },
-  { value: "professional_cs", labelKey: "professional_cs" },
-  { value: "cultural_expert", labelKey: "cultural_expert" },
-];
-
-const ROLE_DESCRIPTION_KEYS: Record<string, string> = {
-  local_guide: "role_local_guide_desc",
-  professional_cs: "role_professional_cs_desc",
-  cultural_expert: "role_cultural_expert_desc",
-};
-
 export default function ChatPage() {
   const [input, setInput] = useState("");
   const [conversationId, setConversationId] = useState<string | undefined>(undefined);
@@ -32,10 +20,6 @@ export default function ChatPage() {
   const [safetyBlocked, setSafetyBlocked] = useState<{ violations: any[]; answer: string } | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
   const [info, setInfo] = useState<{ weather?: any; attractions?: any[] }>({});
-  const [role, setRole] = useState(() => {
-    const urlParams = new URLSearchParams(window.location.search);
-    return urlParams.get("role") || "local_guide";
-  });
   const language = useUIStore((state) => state.language as Language);
   const [notice, setNotice] = useState<{ kind: "fallback" | "empty"; message: string } | null>(null);
   const renderedToolTypes = useRef<Set<string>>(new Set());
@@ -341,8 +325,8 @@ export default function ChatPage() {
         }
         return [...prev, msg];
       });
-    }, role, language);
-  }, [conversationId, sendStream, role, language]);
+    }, language);
+  }, [conversationId, sendStream, language]);
 
   const handleAbort = useCallback(() => {
     abort();
@@ -972,27 +956,6 @@ export default function ChatPage() {
             </div>
           )}
           <div ref={bottomRef} />
-
-          {/* 控制面板：角色 */}
-          <div className="border-t border-[#DCE3DD] bg-[#F7F8F5] p-3 sm:p-4">
-            <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm">
-              <span className="text-[#6B7280] font-medium">{t(language, "chat_role_label")}</span>
-              <select
-                value={role}
-                onChange={(e) => setRole(e.target.value)}
-                className="px-2 py-1.5 rounded border border-[#DCE3DD] bg-white text-sm"
-              >
-                {ROLE_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {t(language, o.labelKey)}
-                  </option>
-                ))}
-              </select>
-              <span className="text-xs text-[#6B7280] ml-2">
-                {t(language, ROLE_DESCRIPTION_KEYS[role])}
-              </span>
-            </div>
-          </div>
 
           {/* 輸入區 */}
           <div className="border-t border-[#DCE3DD] bg-white p-4 sm:p-6">
