@@ -23,7 +23,7 @@ router = APIRouter()
 @router.get("/runs", response_model=AgentRunListResponse)
 def list_agent_runs(limit: int = 50, offset: int = 0, db: Session = Depends(get_db)):
     svc = AgentService(AgentRunRepository(db))
-    return svc.list(db, limit=limit, offset=offset)
+    return svc.list_runs(db, limit=limit, offset=offset)
 
 
 @router.get("/runs/{run_id}", response_model=AgentRunResponse)

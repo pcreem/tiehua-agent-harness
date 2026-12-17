@@ -16,7 +16,7 @@ class AgentService:
     def __init__(self, repo: AgentRunRepository):
         self.repo = repo
 
-    def list(self, db, limit: int = 50, offset: int = 0) -> AgentRunListResponse:
+    def list_runs(self, db, limit: int = 50, offset: int = 0) -> AgentRunListResponse:
         runs = self.repo.list_all(limit=limit, offset=offset)
         total = db.query(__import__("app.models.agent_run", fromlist=["AgentRun"]).AgentRun).count()
         items = []
