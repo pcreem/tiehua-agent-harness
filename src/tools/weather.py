@@ -3,11 +3,12 @@
 import requests
 import os
 import logging
-from typing import Optional
+from typing import Optional, List
 from pydantic import BaseModel, Field
 
 from src.tools.base import BaseTool, ToolResult
 from src.observability.weather_fallback import WeatherFallbackCoordinator
+from src.observability.weather_normalizer import normalize_weather_data
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +86,19 @@ class WeatherInput(BaseModel):
     """Input schema for weather tool."""
     city: str = Field(..., description="City name (e.g., Taitung, Taipei, 台東, 台北)")
     language: str = Field(default="zh-TW", description="Response language: zh-TW, en, ja")
-    forecast_days: int = Field(default=1, ge=1, le=7, description="Number of daily forecast days (1-7)")
+    forecast_days: int = Field(default=3, ge=1, le=7, description="Number of daily forecast days (1-7)")
+
+
+class DailyForecast(BaseModel):
+    """Single day forecast entry."""
+    date: str
+    temperature_max: Optional[float] = None
+    temperature_min: Optional[float] = None
+    precipitation_probability_max: Optional[int] = None
+    precipitation_sum: Optional[float] = None
+    weather_code: Optional[int] = None
+    weather: Optional[str] = None
+    weather_description: Optional[str] = None
 
 
 class WeatherOutput(BaseModel):
@@ -102,7 +115,7 @@ class WeatherOutput(BaseModel):
     source: str = "open-meteo"
     language: str = "zh-TW"
     # 7-day daily forecast (optional, only present when forecast requested)
-    daily_forecast: Optional[list] = None
+    daily_forecast: Optional[List[DailyForecast]] = None
     is_fallback: bool = False
     is_stale: bool = False
     updated_at: Optional[str] = None
@@ -122,10 +135,21 @@ def _get_weather_coordinator() -> WeatherFallbackCoordinator:
 
 
 class WeatherTool(BaseTool[WeatherInput, WeatherOutput]):
-    """Weather tool using Open-Meteo API."""
+    """Weather tool using Open-Meteo API with multi-provider fallback."""
 
     name = "get_weather"
-    description = "Get current weather for a city"
+    description = """Get current weather and daily weather forecasts for a city.
+
+Parameters:
+- city: City name
+- language: Response language (zh-TW, en, ja)
+- forecast_days: Number of forecast days (1-7)
+
+For requests asking about the next three days,
+set forecast_days=3 explicitly.
+
+Return temperature, precipitation probability,
+weather conditions, and daily forecast information."""
     input_schema = WeatherInput
     output_schema = WeatherOutput
 
@@ -314,27 +338,27 @@ class WeatherTool(BaseTool[WeatherInput, WeatherOutput]):
                 retryable=False,
             )
 
-        current = result.get("current", {}) or {}
-        daily = result.get("daily", []) or []
+        # Normalize provider data to unified schema before Pydantic validation
+        normalized = normalize_weather_data(result, result.get("source", "unknown"))
 
         output = WeatherOutput(
-            city=result.get("city", resolved_city),
-            latitude=result.get("latitude", latitude),
-            longitude=result.get("longitude", longitude),
-            temperature=current.get("temperature"),
-            precipitation_probability=current.get("precipitation_probability"),
-            daily_precipitation_probability_max=(
-                daily[0].get("precipitation_probability_max") if daily else None
+            city=normalized.get("city", resolved_city),
+            latitude=normalized.get("latitude", latitude),
+            longitude=normalized.get("longitude", longitude),
+            temperature=normalized.get("temperature"),
+            precipitation_probability=normalized.get("precipitation_probability"),
+            daily_precipitation_probability_max=normalized.get(
+                "daily_precipitation_probability_max"
             ),
-            weather_code=current.get("weather_code"),
-            weather=current.get("weather_description", "").split()[0] if current.get("weather_description") else None,
-            weather_description=current.get("weather_description"),
-            source=result.get("source", "unknown"),
-            language=language,
-            daily_forecast=daily if daily else None,
-            is_fallback=result.get("is_fallback", False),
-            is_stale=result.get("is_stale", False),
-            updated_at=result.get("updated_at"),
+            weather_code=normalized.get("weather_code"),
+            weather=normalized.get("weather"),
+            weather_description=normalized.get("weather_description"),
+            source=normalized.get("source", "unknown"),
+            language=normalized.get("language", language),
+            daily_forecast=normalized.get("daily_forecast"),
+            is_fallback=normalized.get("is_fallback", False),
+            is_stale=normalized.get("is_stale", False),
+            updated_at=normalized.get("updated_at"),
         )
 
         return ToolResult.ok(output)

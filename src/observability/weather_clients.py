@@ -13,6 +13,67 @@ import httpx
 logger = logging.getLogger(__name__)
 
 
+def _retry_with_backoff(
+    client: httpx.Client,
+    method: str,
+    url: str,
+    *,
+    max_retries: int = 3,
+    **kwargs,
+) -> httpx.Response:
+    """Execute HTTP request with exponential backoff on 429.
+
+    Retries up to max_retries times with delays: 2s, 5s, 15s.
+    Respects Retry-After header if present.
+    """
+    last_exc: Optional[Exception] = None
+    for attempt in range(max_retries):
+        try:
+            resp = client.request(method, url, **kwargs)
+            if resp.status_code == 429:
+                if attempt == max_retries - 1:
+                    resp.raise_for_status()
+                retry_after = resp.headers.get("Retry-After")
+                if retry_after:
+                    try:
+                        delay = float(retry_after)
+                    except ValueError:
+                        delay = min(2 ** attempt + random.random(), 10)
+                else:
+                    delay = min(2 ** attempt + random.random(), 10)
+                logger.warning(
+                    "HTTP 429 on %s %s, retry %d/%d after %.1fs",
+                    method, url, attempt + 1, max_retries, delay,
+                )
+                time.sleep(delay)
+                continue
+            resp.raise_for_status()
+            return resp
+        except httpx.HTTPStatusError as e:
+            last_exc = e
+            if e.response is not None and e.response.status_code == 429:
+                if attempt == max_retries - 1:
+                    raise
+                retry_after = e.response.headers.get("Retry-After")
+                if retry_after:
+                    try:
+                        delay = float(retry_after)
+                    except ValueError:
+                        delay = min(2 ** attempt + random.random(), 10)
+                else:
+                    delay = min(2 ** attempt + random.random(), 10)
+                logger.warning(
+                    "HTTP 429 on %s %s, retry %d/%d after %.1fs",
+                    method, url, attempt + 1, max_retries, delay,
+                )
+                time.sleep(delay)
+                continue
+            raise
+    if last_exc:
+        raise last_exc
+    raise RuntimeError("Unreachable: retry loop exhausted without raising")
+
+
 class WeatherClient(ABC):
     """Abstract weather data provider."""
 
@@ -36,6 +97,10 @@ class OpenMeteoWeatherClient(WeatherClient):
         self.timeout = timeout
         self.base_url = "https://api.open-meteo.com/v1/forecast"
         self.geocode_url = "https://geocoding-api.open-meteo.com/v1/search"
+        self._client = httpx.Client(
+            timeout=self.timeout,
+            headers={"User-Agent": "tiehua-agent-harness/1.0"},
+        )
 
     def fetch(
         self,
@@ -60,12 +125,10 @@ class OpenMeteoWeatherClient(WeatherClient):
             "forecast_days": forecast_days,
         }
 
-        headers = {"User-Agent": "tiehua-agent-harness/1.0"}
-
-        with httpx.Client(timeout=self.timeout, headers=headers) as client:
-            resp = client.get(self.base_url, params=params)
-            resp.raise_for_status()
-            data = resp.json()
+        resp = _retry_with_backoff(
+            self._client, "GET", self.base_url, params=params
+        )
+        data = resp.json()
 
         current = data.get("current", {}) or {}
         daily = data.get("daily", {}) or {}
@@ -144,6 +207,10 @@ class WeatherAPIClient(WeatherClient):
         self.api_key = api_key
         self.timeout = timeout
         self.base_url = "http://api.weatherapi.com/v1/forecast.json"
+        self._client = httpx.Client(
+            timeout=self.timeout,
+            headers={"User-Agent": "tiehua-agent-harness/1.0"},
+        )
 
     def fetch(
         self,
@@ -164,12 +231,10 @@ class WeatherAPIClient(WeatherClient):
             "alerts": "no",
         }
 
-        headers = {"User-Agent": "tiehua-agent-harness/1.0"}
-
-        with httpx.Client(timeout=self.timeout, headers=headers) as client:
-            resp = client.get(self.base_url, params=params)
-            resp.raise_for_status()
-            data = resp.json()
+        resp = _retry_with_backoff(
+            self._client, "GET", self.base_url, params=params
+        )
+        data = resp.json()
 
         location = data.get("location", {}) or {}
         current = data.get("current", {}) or {}
@@ -240,6 +305,13 @@ class MetNorwayWeatherClient(WeatherClient):
     def __init__(self, timeout: int = 15):
         self.timeout = timeout
         self.base_url = "https://api.met.no/weatherapi/locationforecast/2.0/compact"
+        self._client = httpx.Client(
+            timeout=self.timeout,
+            headers={
+                "User-Agent": "tiehua-agent-harness/1.0 (contact: admin@example.com)",
+                "Accept": "application/json",
+            },
+        )
 
     def fetch(
         self,
@@ -249,21 +321,15 @@ class MetNorwayWeatherClient(WeatherClient):
         language: str = "zh-TW",
         forecast_days: int = 1,
     ) -> Dict[str, Any]:
-        # MET Norway requires proper User-Agent
-        headers = {
-            "User-Agent": "tiehua-agent-harness/1.0 (contact: admin@example.com)",
-            "Accept": "application/json",
-        }
-
         params = {
             "lat": round(latitude, 4),
             "lon": round(longitude, 4),
         }
 
-        with httpx.Client(timeout=self.timeout, headers=headers) as client:
-            resp = client.get(self.base_url, params=params)
-            resp.raise_for_status()
-            data = resp.json()
+        resp = _retry_with_backoff(
+            self._client, "GET", self.base_url, params=params
+        )
+        data = resp.json()
 
         properties = data.get("properties", {}) or {}
         timeseries = properties.get("timeseries", []) or []
