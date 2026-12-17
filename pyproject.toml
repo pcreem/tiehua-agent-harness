@@ -31,9 +31,6 @@ dashboard = [
 observability = [
     "prometheus-client",
     "structlog",
-    "opentelemetry-api",
-    "opentelemetry-sdk",
-    "opentelemetry-exporter-otlp-proto-grpc",
 ]
 dev = [
     "pytest",

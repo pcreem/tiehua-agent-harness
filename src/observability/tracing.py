@@ -1,21 +1,69 @@
-"""OpenTelemetry tracing for Agent Harness."""
+"""No-op tracing for Agent Harness (OpenTelemetry removed)."""
 
-import os
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Iterator
 from contextlib import contextmanager
 from functools import wraps
 
-from opentelemetry import trace
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor, ConsoleSpanExporter
-from opentelemetry.sdk.resources import Resource
-from opentelemetry.trace import SpanKind, Status, StatusCode
-from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
-from opentelemetry.instrumentation.requests import RequestsInstrumentor
-from opentelemetry.instrumentation.logging import LoggingInstrumentor
 
-# Global tracer provider
-_tracer_provider: Optional[TracerProvider] = None
+class _NoopSpan:
+    """A no-op span that supports the same interface as OpenTelemetry Span."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        return False
+
+    def set_attribute(self, key: str, value: Any) -> None:
+        pass
+
+    def set_status(self, status: Any) -> None:
+        pass
+
+    def record_exception(self, exception: Exception) -> None:
+        pass
+
+    def add_event(self, name: str, attributes: Optional[Dict[str, Any]] = None) -> None:
+        pass
+
+    def update_name(self, name: str) -> None:
+        pass
+
+    def end(self, end_time: Optional[Any] = None) -> None:
+        pass
+
+
+class _NoopTracer:
+    """A no-op tracer that returns no-op spans."""
+
+    def start_as_current_span(
+        self,
+        name: str,
+        kind: Any = None,
+        attributes: Optional[Dict[str, Any]] = None,
+        context: Any = None,
+        record_exception: bool = True,
+        set_status_on_exception: bool = True,
+    ) -> _NoopSpan:
+        return _NoopSpan()
+
+    def start_span(
+        self,
+        name: str,
+        kind: Any = None,
+        attributes: Optional[Dict[str, Any]] = None,
+        context: Any = None,
+        record_exception: bool = True,
+        set_status_on_exception: bool = True,
+    ) -> _NoopSpan:
+        return _NoopSpan()
+
+    def get_span(self) -> Optional[_NoopSpan]:
+        return None
+
+
+# Global tracer provider (no-op)
+_tracer_provider: Optional[_NoopTracer] = None
 
 
 def init_tracing(
@@ -23,94 +71,65 @@ def init_tracing(
     otlp_endpoint: Optional[str] = None,
     enable_console: bool = False,
     auto_instrument: bool = True,
-) -> TracerProvider:
-    """Initialize OpenTelemetry tracing."""
+) -> Optional[_NoopTracer]:
+    """Initialize tracing (no-op)."""
     global _tracer_provider
-
-    # Create resource
-    resource = Resource.create({
-        "service.name": service_name,
-        "service.version": "1.0.0",
-    })
-
-    # Create tracer provider
-    _tracer_provider = TracerProvider(resource=resource)
-
-    # Configure exporters
-    if otlp_endpoint:
-        otlp_exporter = OTLPSpanExporter(endpoint=otlp_endpoint)
-        _tracer_provider.add_span_processor(BatchSpanProcessor(otlp_exporter))
-
-    if enable_console:
-        console_exporter = ConsoleSpanExporter()
-        _tracer_provider.add_span_processor(BatchSpanProcessor(console_exporter))
-
-    # Set as global tracer provider
-    trace.set_tracer_provider(_tracer_provider)
-
-    # Auto-instrument common libraries
-    if auto_instrument:
-        RequestsInstrumentor().instrument()
-        LoggingInstrumentor().instrument()
-
+    _tracer_provider = _NoopTracer()
     return _tracer_provider
 
 
-def get_tracer(name: str = "taiwan-tourism-agent-harness") -> trace.Tracer:
-    """Get a tracer instance."""
-    return trace.get_tracer(name)
+def get_tracer(name: str = "taiwan-tourism-agent-harness") -> Optional[_NoopTracer]:
+    """Get a tracer instance (no-op)."""
+    return _NoopTracer()
 
 
-def get_current_span() -> trace.Span:
-    """Get current active span."""
-    return trace.get_current_span()
+def get_current_span() -> Optional[_NoopSpan]:
+    """Get current active span (no-op)."""
+    return None
 
 
 @contextmanager
 def trace_span(
     name: str,
-    kind: SpanKind = SpanKind.INTERNAL,
+    kind: Any = None,
     attributes: Optional[Dict[str, Any]] = None,
-    tracer: Optional[trace.Tracer] = None,
-):
-    """Context manager for creating a span."""
-    tracer = tracer or get_tracer()
-    with tracer.start_as_current_span(name, kind=kind, attributes=attributes) as span:
-        try:
-            yield span
-            span.set_status(Status(StatusCode.OK))
-        except Exception as e:
-            span.set_status(Status(StatusCode.ERROR, str(e)))
-            span.record_exception(e)
-            raise
+    tracer: Optional[_NoopTracer] = None,
+) -> Iterator[_NoopSpan]:
+    """Context manager for creating a span (no-op)."""
+    span = _NoopSpan()
+    try:
+        yield span
+    except Exception:
+        raise
 
 
 def trace_function(
     name: Optional[str] = None,
-    kind: SpanKind = SpanKind.INTERNAL,
+    kind: Any = None,
     attributes: Optional[Dict[str, Any]] = None,
 ):
-    """Decorator for tracing a function."""
+    """Decorator for tracing a function (no-op)."""
+
     def decorator(func):
         @wraps(func)
         def wrapper(*args, **kwargs):
             span_name = name or f"{func.__module__}.{func.__qualname__}"
             with trace_span(span_name, kind=kind, attributes=attributes) as span:
-                # Add function arguments as attributes (be careful with sensitive data)
                 span.set_attribute("function.name", func.__name__)
                 return func(*args, **kwargs)
+
         return wrapper
+
     return decorator
 
 
 # Common span creation helpers
-def trace_agent_run(query: str, run_id: str) -> trace.Span:
-    """Create a span for agent run."""
+def trace_agent_run(query: str, run_id: str) -> _NoopSpan:
+    """Create a span for agent run (no-op)."""
     return trace_span(
         "agent.run",
-        kind=SpanKind.SERVER,
         attributes={
-            "agent.query": query[:200],  # Truncate long queries
+            "agent.query": query[:200],
             "agent.run_id": run_id,
         },
     )
@@ -121,11 +140,10 @@ def trace_llm_call(
     prompt_tokens: int = 0,
     completion_tokens: int = 0,
     tool_calls: int = 0,
-) -> trace.Span:
-    """Create a span for LLM call."""
+) -> _NoopSpan:
+    """Create a span for LLM call (no-op)."""
     return trace_span(
         "llm.call",
-        kind=SpanKind.CLIENT,
         attributes={
             "llm.model": model,
             "llm.prompt_tokens": prompt_tokens,
@@ -135,23 +153,21 @@ def trace_llm_call(
     )
 
 
-def trace_tool_call(tool: str, args: Dict[str, Any]) -> trace.Span:
-    """Create a span for tool execution."""
+def trace_tool_call(tool: str, args: Dict[str, Any]) -> _NoopSpan:
+    """Create a span for tool execution (no-op)."""
     return trace_span(
         "tool.call",
-        kind=SpanKind.CLIENT,
         attributes={
             "tool.name": tool,
-            "tool.args": str(args)[:500],  # Truncate long args
+            "tool.args": str(args)[:500],
         },
     )
 
 
-def trace_evaluation(query: str, status: str, score: float) -> trace.Span:
-    """Create a span for evaluation."""
+def trace_evaluation(query: str, status: str, score: float) -> _NoopSpan:
+    """Create a span for evaluation (no-op)."""
     return trace_span(
         "evaluation.run",
-        kind=SpanKind.INTERNAL,
         attributes={
             "evaluation.query": query[:200],
             "evaluation.status": status,
@@ -160,11 +176,10 @@ def trace_evaluation(query: str, status: str, score: float) -> trace.Span:
     )
 
 
-def trace_retry(attempt: int, strategy: str, run_id: str) -> trace.Span:
-    """Create a span for retry."""
+def trace_retry(attempt: int, strategy: str, run_id: str) -> _NoopSpan:
+    """Create a span for retry (no-op)."""
     return trace_span(
         "harness.retry",
-        kind=SpanKind.INTERNAL,
         attributes={
             "retry.attempt": attempt,
             "retry.strategy": strategy,
@@ -173,31 +188,29 @@ def trace_retry(attempt: int, strategy: str, run_id: str) -> trace.Span:
     )
 
 
-def set_span_attributes(span: trace.Span, attributes: Dict[str, Any]) -> None:
-    """Set multiple attributes on a span."""
-    for key, value in attributes.items():
-        if value is not None:
-            span.set_attribute(key, value)
+def set_span_attributes(span: Optional[_NoopSpan], attributes: Dict[str, Any]) -> None:
+    """Set multiple attributes on a span (no-op)."""
+    pass
 
 
-def add_event(span: trace.Span, name: str, attributes: Optional[Dict[str, Any]] = None) -> None:
-    """Add an event to the current span."""
-    span.add_event(name, attributes or {})
+def add_event(
+    span: Optional[_NoopSpan],
+    name: str,
+    attributes: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Add an event to the current span (no-op)."""
+    pass
 
 
-# Initialize tracing on import (can be called explicitly)
-def ensure_tracing_initialized() -> TracerProvider:
-    """Ensure tracing is initialized, return provider."""
+def ensure_tracing_initialized() -> Optional[_NoopTracer]:
+    """Ensure tracing is initialized, return provider (no-op)."""
     global _tracer_provider
     if _tracer_provider is None:
         return init_tracing()
     return _tracer_provider
 
 
-# Cleanup
 def shutdown_tracing() -> None:
-    """Shutdown tracer provider."""
+    """Shutdown tracer provider (no-op)."""
     global _tracer_provider
-    if _tracer_provider:
-        _tracer_provider.shutdown()
-        _tracer_provider = None
+    _tracer_provider = None
