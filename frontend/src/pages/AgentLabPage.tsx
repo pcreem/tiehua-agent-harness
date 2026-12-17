@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Activity, CheckCircle, RefreshCw, Clock } from "lucide-react";
 import { agentService } from "@/services/index";
 
@@ -13,6 +13,7 @@ export default function AgentLabPage() {
   const [runsError, setRunsError] = useState<string | null>(null);
   const [metricsError, setMetricsError] = useState<string | null>(null);
   const [copiedToolIds, setCopiedToolIds] = useState<Set<string>>(new Set());
+  const selectedRunIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     fetchMetrics();
@@ -44,46 +45,81 @@ export default function AgentLabPage() {
   const loadRunDetail = async (runId: string) => {
     setDetailLoading(true);
     setDetailError(null);
+
     try {
-      const [tRes, tlRes, eRes] = await Promise.all([
+      const results = await Promise.allSettled([
         agentService.getRunTraces(runId),
         agentService.getRunTools(runId),
         agentService.getRunEvaluation(runId),
       ]);
-      if (selectedRun?.run_id !== runId) return;
-      setSelectedRun((prev: any) => ({
-        ...prev,
-        traces: tRes.data || [],
-        tools: tlRes.data || [],
-        evaluation: eRes.data || null,
-      }));
+
+      if (selectedRunIdRef.current !== runId) return;
+
+      const [tracesResult, toolsResult, evaluationResult] = results;
+
+      setSelectedRun((prev: any) => {
+        if (prev?.run_id !== runId) return prev;
+
+        return {
+          ...prev,
+          traces:
+            tracesResult.status === "fulfilled"
+              ? tracesResult.value.data
+              : [],
+          tools:
+            toolsResult.status === "fulfilled"
+              ? toolsResult.value.data
+              : [],
+          evaluation:
+            evaluationResult.status === "fulfilled"
+              ? evaluationResult.value.data
+              : null,
+        };
+      });
+
+      const errors = results.filter((r) => r.status === "rejected");
+
+      if (errors.length > 0) {
+        console.error("詳細資料 API 錯誤：", errors);
+        setDetailError(
+          "部分詳細資料載入失敗（" + errors.length + "/3），請檢查 Network。"
+        );
+      }
+
     } catch (e) {
       console.error(e);
-      if (selectedRun?.run_id === runId) {
-        setDetailError("無法載入詳細追蹤資料，請重新選取。");
-      }
+      setDetailError("無法載入詳細追蹤資料。");
+
     } finally {
-      if (selectedRun?.run_id === runId) {
+      if (selectedRunIdRef.current === runId) {
         setDetailLoading(false);
       }
     }
   };
 
   const closeRun = () => {
+    selectedRunIdRef.current = null;
     setSelectedRun(null);
     setDetailLoading(false);
     setDetailError(null);
   };
 
   const toggleRun = async (run: any) => {
-    if (selectedRun?.run_id === run.run_id) {
+    if (selectedRunIdRef.current === run.run_id) {
       closeRun();
-    } else {
-      setSelectedRun(run);
-      if (!run.traces) {
-        await loadRunDetail(run.run_id);
-      }
+      return;
     }
+
+    selectedRunIdRef.current = run.run_id;
+
+    setSelectedRun({
+      ...run,
+      traces: undefined,
+      tools: undefined,
+      evaluation: undefined,
+    });
+
+    await loadRunDetail(run.run_id);
   };
 
   const rerunSelected = async () => {
