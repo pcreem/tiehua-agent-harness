@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 
 import httpx
 
+from src.observability.weather_normalizer import normalize_probability
+
 logger = logging.getLogger(__name__)
 
 
@@ -197,7 +199,7 @@ class WeatherAPIClient(WeatherClient):
     def __init__(self, api_key: str, timeout: int = 15):
         self.api_key = api_key
         self.timeout = timeout
-        self.base_url = "http://api.weatherapi.com/v1/forecast.json"
+        self.base_url = "https://api.weatherapi.com/v1/forecast.json"
         self._client = httpx.Client(
             timeout=self.timeout,
             headers={"User-Agent": "tiehua-agent-harness/1.0"},
@@ -258,8 +260,11 @@ class WeatherAPIClient(WeatherClient):
             "is_stale": False,
             "current": {
                 "temperature": current.get("temp_c"),
-                "precipitation_probability": current.get("precip_mm"),
-                "weather_code": condition.get("code", 1183),
+                # precip_mm is precipitation AMOUNT (mm), not probability.
+                # Current precipitation probability is not directly available
+                # in WeatherAPI current response; use daily_chance_of_rain instead.
+                "precipitation_probability": None,
+                "weather_code": condition.get("code"),
                 "weather_description": self._localize_condition(condition_text, language),
             },
             "daily": daily_forecast,
@@ -329,11 +334,20 @@ class MetNorwayWeatherClient(WeatherClient):
         current_entry = timeseries[0] if timeseries else {}
         current_data = current_entry.get("data", {}) or {}
         instant = current_data.get("instant", {}) or {}
+        next_1h = current_data.get("next_1_hours", {}) or {}
+        next_6h = current_data.get("next_6_hours", {}) or {}
 
-        temperature = instant.get("details", {}).get("air_temperature")
-        weather_symbol_code = instant.get("details", {}).get("cloud_area_fraction")
-        # MET Norway uses symbol_code for weather condition
-        symbol_code = instant.get("details", {}).get("symbol_code", "unknown")
+        instant_details = instant.get("details", {}) or {}
+        next_1h_summary = next_1h.get("summary", {}) or {}
+        next_6h_details = next_6h.get("details", {}) or {}
+
+        temperature = instant_details.get("air_temperature")
+        # symbol_code comes from next_1_hours.summary, not instant.details
+        symbol_code = next_1h_summary.get("symbol_code", "unknown")
+        # Precipitation probability from next_6_hours (0~100 percent)
+        precipitation_probability = next_6h_details.get(
+            "probability_of_precipitation"
+        )
 
         # Build daily forecast from timeseries (group by date)
         daily_map: Dict[str, Dict[str, Any]] = {}
@@ -353,14 +367,52 @@ class MetNorwayWeatherClient(WeatherClient):
                     "weather": None,
                     "weather_description": None,
                 }
-            details = entry.get("data", {}).get("instant", {}) or {}
-            temp = details.get("air_temperature")
+            entry_data = entry.get("data", {}) or {}
+            entry_instant = entry_data.get("instant", {}) or {}
+            entry_next_1h = entry_data.get("next_1_hours", {}) or {}
+            entry_next_6h = entry_data.get("next_6_hours", {}) or {}
+            entry_instant_details = entry_instant.get("details", {}) or {}
+            entry_next_6h_details = entry_next_6h.get("details", {}) or {}
+
+            temp = entry_instant_details.get("air_temperature")
             if temp is not None:
                 cur = daily_map[date]
                 if cur["temperature_max"] is None or temp > cur["temperature_max"]:
                     cur["temperature_max"] = temp
                 if cur["temperature_min"] is None or temp < cur["temperature_min"]:
                     cur["temperature_min"] = temp
+
+            # Precipitation probability from next_6_hours
+            entry_pop = entry_next_6h_details.get(
+                "probability_of_precipitation"
+            )
+            if entry_pop is not None:
+                cur = daily_map[date]
+                cur_pop = cur["precipitation_probability_max"]
+                if cur_pop is None or entry_pop > cur_pop:
+                    cur["precipitation_probability_max"] = entry_pop
+
+            # Precipitation amount from next_1_hours
+            entry_precip = entry_next_1h.get("details", {}) or {}
+            entry_precip_amount = entry_precip.get("precipitation_amount")
+            if entry_precip_amount is not None:
+                cur = daily_map[date]
+                cur_sum = cur["precipitation_sum"]
+                cur["precipitation_sum"] = (
+                    entry_precip_amount if cur_sum is None
+                    else cur_sum + entry_precip_amount
+                )
+
+            # Weather symbol from next_1_hours summary
+            entry_symbol = entry_next_1h.get("summary", {}) or {}
+            entry_sym_code = entry_symbol.get("symbol_code")
+            if entry_sym_code and not daily_map[date]["weather"]:
+                cur = daily_map[date]
+                cur["weather_code"] = None
+                cur["weather"] = entry_sym_code
+                cur["weather_description"] = self._localize_symbol(
+                    entry_sym_code, language
+                )
 
         daily_forecast = list(daily_map.values())[:forecast_days]
 
@@ -371,7 +423,9 @@ class MetNorwayWeatherClient(WeatherClient):
             "is_stale": False,
             "current": {
                 "temperature": temperature,
-                "precipitation_probability": None,
+                "precipitation_probability": normalize_probability(
+                    precipitation_probability, scale="percent"
+                ),
                 "weather_code": None,
                 "weather_description": self._localize_symbol(symbol_code, language),
             },

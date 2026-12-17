@@ -53,10 +53,10 @@ def normalize_weather_data(raw: dict, source: str) -> dict:
 
     # Normalize precipitation probability based on provider unit convention
     if source == "weatherapi":
-        # WeatherAPI returns precip_mm (float) for current, daily_chance_of_rain (int) for daily
-        precip_prob = normalize_probability(
-            current.get("precip_mm"), scale="percent"
-        )
+        # WeatherAPI current.precip_mm is precipitation AMOUNT (mm), not probability.
+        # Current precipitation probability is not directly available; set None.
+        # Daily precipitation probability uses daily_chance_of_rain (0~100 percent).
+        precip_prob = None
         daily_precip_max = None
         if daily:
             daily_precip_max = normalize_probability(

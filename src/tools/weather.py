@@ -3,7 +3,7 @@
 import requests
 import os
 import logging
-from typing import Optional, List
+from typing import Optional, List, List
 from pydantic import BaseModel, Field
 
 from src.tools.base import BaseTool, ToolResult
@@ -94,8 +94,8 @@ class DailyForecast(BaseModel):
     date: str
     temperature_max: Optional[float] = None
     temperature_min: Optional[float] = None
-    precipitation_probability_max: Optional[int] = None
-    precipitation_sum: Optional[float] = None
+    precipitation_probability_max: Optional[int] = Field(default=None, ge=0, le=100)
+    precipitation_sum: Optional[float] = Field(default=None, ge=0)
     weather_code: Optional[int] = None
     weather: Optional[str] = None
     weather_description: Optional[str] = None
@@ -107,8 +107,8 @@ class WeatherOutput(BaseModel):
     latitude: float
     longitude: float
     temperature: Optional[float] = None
-    precipitation_probability: Optional[int] = None
-    daily_precipitation_probability_max: Optional[int] = None
+    precipitation_probability: Optional[int] = Field(default=None, ge=0, le=100)
+    daily_precipitation_probability_max: Optional[int] = Field(default=None, ge=0, le=100)
     weather_code: Optional[int] = None
     weather: Optional[str] = None          # English weather code (for internal use)
     weather_description: Optional[str] = None  # Localized description
@@ -309,8 +309,8 @@ weather conditions, and daily forecast information."""
 
         # Geocode: try Open-Meteo first
         geocode_result = self._geocode_city(search_name, language)
-        latitude = 25.0392  # Taipei default fallback
-        longitude = 121.525
+        latitude: Optional[float] = None
+        longitude: Optional[float] = None
         resolved_city = city
 
         if geocode_result.get("success"):
@@ -318,8 +318,15 @@ weather conditions, and daily forecast information."""
             longitude = geocode_result["longitude"]
             resolved_city = geocode_result.get("city", city)
         else:
-            # Geocoding failed; still try providers with city name
-            logger.warning("Geocoding failed for %s, using default coordinates", city)
+            # Geocoding failed: do not silently use wrong coordinates.
+            logger.error("Geocoding failed for city=%s", city)
+            return ToolResult.fail(
+                error_type="geocoding_failed",
+                message=f"Unable to resolve city: {city}",
+                retryable=True,
+            )
+
+        assert latitude is not None and longitude is not None
 
         # Use fallback coordinator for weather data
         coordinator = _get_weather_coordinator()

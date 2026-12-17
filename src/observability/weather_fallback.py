@@ -33,12 +33,11 @@ class WeatherFallbackCoordinator:
         circuit_breaker: Optional[CircuitBreaker] = None,
     ):
         if providers is None:
-            providers = [
-                OpenMeteoWeatherClient(),
-            ]
+            providers = []
             if weatherapi_key:
                 providers.append(WeatherAPIClient(api_key=weatherapi_key))
             providers.append(MetNorwayWeatherClient())
+            providers.append(OpenMeteoWeatherClient())
 
         self.providers: List[WeatherClient] = providers
         self.circuit = circuit_breaker or CircuitBreaker()
