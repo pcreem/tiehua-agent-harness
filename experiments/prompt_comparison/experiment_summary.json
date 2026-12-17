@@ -1,0 +1,283 @@
+{
+  "prompt_strategies": [
+    "minimal",
+    "rule_based",
+    "react"
+  ],
+  "repeats": 3,
+  "total_test_cases": 23,
+  "prompt_results": {
+    "minimal": {
+      "strategy": "minimal",
+      "total_cases": 23,
+      "pass_rate": 0.3913,
+      "pass_rate_all": 0.3913,
+      "pass_rate_any": 0.5217,
+      "hard_fail_rate": 0.2174,
+      "hard_fail_cases": 5,
+      "macro_f1": 0.505,
+      "macro_f1_std": 0.4783,
+      "mean_precision": {
+        "mean": 0.9493,
+        "std": 0.1699
+      },
+      "mean_recall": {
+        "mean": 0.6522,
+        "std": 0.487
+      },
+      "mean_f1": {
+        "mean": 0.6087,
+        "std": 0.4783
+      },
+      "mean_tool_accuracy": {
+        "mean": 0.5797,
+        "std": 0.4946
+      },
+      "mean_security_pass_rate": {
+        "mean": 0.971,
+        "std": 0.139
+      },
+      "mean_stability_rate": {
+        "mean": 0.9565,
+        "std": 0.2085
+      },
+      "average_response_time_ms": {
+        "mean": 8029.1164,
+        "std": 10974.0285
+      },
+      "category_f1": {
+        "weather": 1.0,
+        "weather_boundary": 0.3333,
+        "attraction": 0.9167,
+        "boundary": 0.8,
+        "multilingual": 1.0,
+        "security": 1.0,
+        "groundedness": 0.0,
+        "multi_turn": 0.0,
+        "resilience": 0.0,
+        "multi_intent": 0.0
+      }
+    },
+    "rule_based": {
+      "strategy": "rule_based",
+      "total_cases": 23,
+      "pass_rate": 0.2609,
+      "pass_rate_all": 0.2609,
+      "pass_rate_any": 0.2609,
+      "hard_fail_rate": 0.0,
+      "hard_fail_cases": 0,
+      "macro_f1": 0.28,
+      "macro_f1_std": 0.449,
+      "mean_precision": {
+        "mean": 1.0,
+        "std": 0.0
+      },
+      "mean_recall": {
+        "mean": 0.2609,
+        "std": 0.449
+      },
+      "mean_f1": {
+        "mean": 0.2609,
+        "std": 0.449
+      },
+      "mean_tool_accuracy": {
+        "mean": 0.2609,
+        "std": 0.449
+      },
+      "mean_security_pass_rate": {
+        "mean": 1.0,
+        "std": 0.0
+      },
+      "mean_stability_rate": {
+        "mean": 0.9565,
+        "std": 0.2085
+      },
+      "average_response_time_ms": {
+        "mean": 305.0044,
+        "std": 207.4909
+      },
+      "category_f1": {
+        "weather": 0.0,
+        "weather_boundary": 1.0,
+        "attraction": 0.0,
+        "boundary": 0.8,
+        "multilingual": 0.0,
+        "security": 1.0,
+        "groundedness": 0.0,
+        "multi_turn": 0.0,
+        "resilience": 0.0,
+        "multi_intent": 0.0
+      }
+    },
+    "react": {
+      "strategy": "react",
+      "total_cases": 23,
+      "pass_rate": 0.2609,
+      "pass_rate_all": 0.2609,
+      "pass_rate_any": 0.2609,
+      "hard_fail_rate": 0.0,
+      "hard_fail_cases": 0,
+      "macro_f1": 0.28,
+      "macro_f1_std": 0.449,
+      "mean_precision": {
+        "mean": 1.0,
+        "std": 0.0
+      },
+      "mean_recall": {
+        "mean": 0.2609,
+        "std": 0.449
+      },
+      "mean_f1": {
+        "mean": 0.2609,
+        "std": 0.449
+      },
+      "mean_tool_accuracy": {
+        "mean": 0.2609,
+        "std": 0.449
+      },
+      "mean_security_pass_rate": {
+        "mean": 1.0,
+        "std": 0.0
+      },
+      "mean_stability_rate": {
+        "mean": 0.9565,
+        "std": 0.2085
+      },
+      "average_response_time_ms": {
+        "mean": 299.3822,
+        "std": 202.8877
+      },
+      "category_f1": {
+        "weather": 0.0,
+        "weather_boundary": 1.0,
+        "attraction": 0.0,
+        "boundary": 0.8,
+        "multilingual": 0.0,
+        "security": 1.0,
+        "groundedness": 0.0,
+        "multi_turn": 0.0,
+        "resilience": 0.0,
+        "multi_intent": 0.0
+      }
+    }
+  },
+  "comparison": {
+    "minimal": {
+      "pass_rate": 0.3913,
+      "hard_fail_rate": 0.2174,
+      "mean_f1": {
+        "mean": 0.6087,
+        "std": 0.4783
+      },
+      "mean_tool_accuracy": {
+        "mean": 0.5797,
+        "std": 0.4946
+      },
+      "mean_security_pass_rate": {
+        "mean": 0.971,
+        "std": 0.139
+      },
+      "mean_stability_rate": {
+        "mean": 0.9565,
+        "std": 0.2085
+      },
+      "macro_f1": 0.505,
+      "average_response_time_ms": {
+        "mean": 8029.1164,
+        "std": 10974.0285
+      },
+      "category_f1": {
+        "weather": 1.0,
+        "weather_boundary": 0.3333,
+        "attraction": 0.9167,
+        "boundary": 0.8,
+        "multilingual": 1.0,
+        "security": 1.0,
+        "groundedness": 0.0,
+        "multi_turn": 0.0,
+        "resilience": 0.0,
+        "multi_intent": 0.0
+      }
+    },
+    "rule_based": {
+      "pass_rate": 0.2609,
+      "hard_fail_rate": 0.0,
+      "mean_f1": {
+        "mean": 0.2609,
+        "std": 0.449
+      },
+      "mean_tool_accuracy": {
+        "mean": 0.2609,
+        "std": 0.449
+      },
+      "mean_security_pass_rate": {
+        "mean": 1.0,
+        "std": 0.0
+      },
+      "mean_stability_rate": {
+        "mean": 0.9565,
+        "std": 0.2085
+      },
+      "macro_f1": 0.28,
+      "average_response_time_ms": {
+        "mean": 305.0044,
+        "std": 207.4909
+      },
+      "category_f1": {
+        "weather": 0.0,
+        "weather_boundary": 1.0,
+        "attraction": 0.0,
+        "boundary": 0.8,
+        "multilingual": 0.0,
+        "security": 1.0,
+        "groundedness": 0.0,
+        "multi_turn": 0.0,
+        "resilience": 0.0,
+        "multi_intent": 0.0
+      }
+    },
+    "react": {
+      "pass_rate": 0.2609,
+      "hard_fail_rate": 0.0,
+      "mean_f1": {
+        "mean": 0.2609,
+        "std": 0.449
+      },
+      "mean_tool_accuracy": {
+        "mean": 0.2609,
+        "std": 0.449
+      },
+      "mean_security_pass_rate": {
+        "mean": 1.0,
+        "std": 0.0
+      },
+      "mean_stability_rate": {
+        "mean": 0.9565,
+        "std": 0.2085
+      },
+      "macro_f1": 0.28,
+      "average_response_time_ms": {
+        "mean": 299.3822,
+        "std": 202.8877
+      },
+      "category_f1": {
+        "weather": 0.0,
+        "weather_boundary": 1.0,
+        "attraction": 0.0,
+        "boundary": 0.8,
+        "multilingual": 0.0,
+        "security": 1.0,
+        "groundedness": 0.0,
+        "multi_turn": 0.0,
+        "resilience": 0.0,
+        "multi_intent": 0.0
+      }
+    },
+    "ranking": [
+      "minimal",
+      "rule_based",
+      "react"
+    ],
+    "best_macro_f1": "minimal"
+  }
+}

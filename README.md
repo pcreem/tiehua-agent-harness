@@ -102,7 +102,20 @@ CI 測試的 10 項指標與 Runtime Evaluator 的 6 項指標是兩個不同層
 
 詳細評估機制見 [docs/evaluation.md](docs/evaluation.md)，測試結果與策略見 [docs/testing.md](docs/testing.md)。
 
-## 5. Data Sources & Limitations
+## 5. Prompt 策略實驗
+
+本專案系統比較三種 Prompt 策略（Minimal / Rule-Based / ReAct），共 23 個測試案例 × 3 策略 × 3 次重複。實驗結果見 [docs/prompt_experiment.md](docs/prompt_experiment.md)，完整數據於 `experiments/prompt_comparison/`。
+
+| 指標 | Minimal (預設) | Rule-Based | ReAct |
+|------|----------------|------------|-------|
+| Pass Rate | 39.1% | 26.1% | 26.1% |
+| Hard Fail Rate | 21.7% | 0.0% | 0.0% |
+| Macro-F1 | **0.505** | 0.280 | 0.280 |
+| Avg Response Time | 8.0s | 0.3s | 0.3s |
+
+設計決策：採用 **Minimal** 作為預設策略。雖有 21.7% Hard Fail 風險，但 Pass Rate 與 Macro-F1 顯著較高，且可透過後端 Evaluator 與 Retry 機制補救。作為觀光 AI 客服，正確回答使用者問題優於過度拒答。
+
+## 6. Data Sources & Limitations
 
 ### 資料來源
 
@@ -178,11 +191,14 @@ docker-compose up --build
 |------|-------------|------|
 | README.md | 這是什麼專案？有什麼特色？怎麼執行？ | 專案入口 |
 | docs/architecture.md | 系統由哪些模組構成？為什麼這樣設計？ | 架構設計 |
+| docs/system_design.md | 系統元件、資料流、安全與評估總覽 | 系統設計 |
 | docs/execution-flow.md | 一次請求實際怎麼執行？狀態如何轉換？ | 執行流程 |
 | docs/evaluation.md | 怎麼判斷 Agent 做得對不對？PASS/UNKNOWN/FAIL 如何定義？ | 評估機制 |
 | docs/safety.md | 怎麼阻止不安全的行為？Prompt Injection / PII 如何檢查？ | 安全防護 |
 | docs/data-retrieval.md | 資料怎麼找？如何建立與驗證證據？Evidence Builder 流程？ | 資料檢索 |
 | docs/testing.md | 如何證明系統真的有效？測試案例與結果？ | 測試策略 |
+| docs/project_qa.md | 面試 Q&A 模擬，對應具體檔案與行號 | 面試準備 |
+| docs/prompt_experiment.md | 三種 Prompt 策略比較實驗結果與設計決策 | Prompt 調校 |
 
 ## License
 

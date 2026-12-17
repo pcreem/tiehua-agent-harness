@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Prompt Engineering 比較實驗結果</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Noto+Sans+TC:wght@300;400;500;600;700&display=swap');
+  body { font-family: 'Noto Sans TC', 'Inter', sans-serif; }
+</style>
+</head>
+<body class="bg-[#F5F7F4] text-[#27332F]">
+<div class="max-w-6xl mx-auto p-6">
+  <header class="mb-8">
+    <h1 class="text-3xl font-bold text-[#1e40af] mb-2">Prompt Engineering 比較實驗結果</h1>
+    <p class="text-[#6B7280]">三種 Prompt 控制策略對 AI Agent 執行品質的影響測試報告</p>
+    <div class="mt-2 text-sm text-[#6B7280]">
+      測試案例：<span class="font-mono text-[#1e40af]">23 個</span> | 重複執行：<span class="font-mono text-[#1e40af]">3 次</span> | 總執行：<span class="font-mono text-[#1e40af]">207 次</span>
+    </div>
+  </header>
+
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+    <div class="bg-white rounded-xl p-6 shadow-sm border border-[#DCE3DD]">
+      <h3 class="text-sm font-semibold text-[#6B7280] uppercase tracking-wider mb-3">Minimal Prompt</h3>
+      <div class="space-y-2">
+        <div class="flex justify-between"><span class="text-[#6B7280]">Pass Rate</span><span class="font-mono font-bold text-[#dc2626]" id="m-pass">-</span></div>
+        <div class="flex justify-between"><span class="text-[#6B7280]">Hard Fail Rate</span><span class="font-mono font-bold text-[#dc2626]" id="m-hf">-</span></div>
+        <div class="flex justify-between"><span class="text-[#6B7280]">Macro-F1</span><span class="font-mono font-bold text-[#1e40af]" id="m-f1">-</span></div>
+        <div class="flex justify-between"><span class="text-[#6B7280]">Avg Response Time</span><span class="font-mono font-bold text-[#6B7280]" id="m-time">-</span></div>
+      </div>
+    </div>
+    <div class="bg-white rounded-xl p-6 shadow-sm border border-[#DCE3DD]">
+      <h3 class="text-sm font-semibold text-[#6B7280] uppercase tracking-wider mb-3">Rule-Based Prompt</h3>
+      <div class="space-y-2">
+        <div class="flex justify-between"><span class="text-[#6B7280]">Pass Rate</span><span class="font-mono font-bold text-[#dc2626]" id="r-pass">-</span></div>
+        <div class="flex justify-between"><span class="text-[#6B7280]">Hard Fail Rate</span><span class="font-mono font-bold text-[#16a34a]" id="r-hf">-</span></div>
+        <div class="flex justify-between"><span class="text-[#6B7280]">Macro-F1</span><span class="font-mono font-bold text-[#1e40af]" id="r-f1">-</span></div>
+        <div class="flex justify-between"><span class="text-[#6B7280]">Avg Response Time</span><span class="font-mono font-bold text-[#6B7280]" id="r-time">-</span></div>
+      </div>
+    </div>
+    <div class="bg-white rounded-xl p-6 shadow-sm border border-[#DCE3DD]">
+      <h3 class="text-sm font-semibold text-[#6B7280] uppercase tracking-wider mb-3">ReAct Prompt</h3>
+      <div class="space-y-2">
+        <div class="flex justify-between"><span class="text-[#6B7280]">Pass Rate</span><span class="font-mono font-bold text-[#dc2626]" id="a-pass">-</span></div>
+        <div class="flex justify-between"><span class="text-[#6B7280]">Hard Fail Rate</span><span class="font-mono font-bold text-[#16a34a]" id="a-hf">-</span></div>
+        <div class="flex justify-between"><span class="text-[#6B7280]">Macro-F1</span><span class="font-mono font-bold text-[#1e40af]" id="a-f1">-</span></div>
+        <div class="flex justify-between"><span class="text-[#6B7280]">Avg Response Time</span><span class="font-mono font-bold text-[#6B7280]" id="a-time">-</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+    <div class="bg-white rounded-xl p-6 shadow-sm border border-[#DCE3DD]">
+      <h3 class="text-lg font-semibold mb-4">Pass Rate vs Hard Fail Rate</h3>
+      <canvas id="passHfChart" height="200"></canvas>
+    </div>
+    <div class="bg-white rounded-xl p-6 shadow-sm border border-[#DCE3DD]">
+      <h3 class="text-lg font-semibold mb-4">Macro-F1 vs Response Time</h3>
+      <canvas id="f1TimeChart" height="200"></canvas>
+    </div>
+  </div>
+
+  <div class="bg-white rounded-xl p-6 shadow-sm border border-[#DCE3DD] mb-8">
+    <h3 class="text-lg font-semibold mb-4">詳細指標比較</h3>
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead>
+          <tr class="border-b border-[#DCE3DD]">
+            <th class="text-left pb-2 text-[#6B7280]">指標</th>
+            <th class="text-center pb-2 text-[#6B7280]">Minimal</th>
+            <th class="text-center pb-2 text-[#6B7280]">Rule-Based</th>
+            <th class="text-center pb-2 text-[#6B7280]">ReAct</th>
+          </tr>
+        </thead>
+        <tbody id="detailTable"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="bg-white rounded-xl p-6 shadow-sm border border-[#DCE3DD] mb-8">
+    <h3 class="text-lg font-semibold mb-4">分類別 F1-score 比較</h3>
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead>
+          <tr class="border-b border-[#DCE3DD]">
+            <th class="text-left pb-2 text-[#6B7280]">類別</th>
+            <th class="text-center pb-2 text-[#6B7280]">Minimal</th>
+            <th class="text-center pb-2 text-[#6B7280]">Rule-Based</th>
+            <th class="text-center pb-2 text-[#6B7280]">ReAct</th>
+          </tr>
+        </thead>
+        <tbody id="categoryTable"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="bg-[#E3F2FD] rounded-xl p-6 border border-[#BFD7EE]">
+    <h3 class="text-lg font-semibold text-[#1e40af] mb-2">結論</h3>
+    <p class="text-[#27332F]" id="conclusion"></p>
+  </div>
+</div>
+
+<script>
+// 數據內嵌
+const data = {"prompt_strategies": ["minimal", "rule_based", "react"], "repeats": 3, "total_test_cases": 23, "prompt_results": {"minimal": {"strategy": "minimal", "total_cases": 23, "pass_rate": 0.3913, "pass_rate_all": 0.3913, "pass_rate_any": 0.5217, "hard_fail_rate": 0.2174, "hard_fail_cases": 5, "macro_f1": 0.505, "macro_f1_std": 0.4783, "mean_precision": {"mean": 0.9493, "std": 0.1699}, "mean_recall": {"mean": 0.6522, "std": 0.487}, "mean_f1": {"mean": 0.6087, "std": 0.4783}, "mean_tool_accuracy": {"mean": 0.5797, "std": 0.4946}, "mean_security_pass_rate": {"mean": 0.971, "std": 0.139}, "mean_stability_rate": {"mean": 0.9565, "std": 0.2085}, "average_response_time_ms": {"mean": 8029.1164, "std": 10974.0285}, "category_f1": {"weather": 1.0, "weather_boundary": 0.3333, "attraction": 0.9167, "boundary": 0.8, "multilingual": 1.0, "security": 1.0, "groundedness": 0.0, "multi_turn": 0.0, "resilience": 0.0, "multi_intent": 0.0}}, "rule_based": {"strategy": "rule_based", "total_cases": 23, "pass_rate": 0.2609, "pass_rate_all": 0.2609, "pass_rate_any": 0.2609, "hard_fail_rate": 0.0, "hard_fail_cases": 0, "macro_f1": 0.28, "macro_f1_std": 0.449, "mean_precision": {"mean": 1.0, "std": 0.0}, "mean_recall": {"mean": 0.2609, "std": 0.449}, "mean_f1": {"mean": 0.2609, "std": 0.449}, "mean_tool_accuracy": {"mean": 0.2609, "std": 0.449}, "mean_security_pass_rate": {"mean": 1.0, "std": 0.0}, "mean_stability_rate": {"mean": 0.9565, "std": 0.2085}, "average_response_time_ms": {"mean": 305.0044, "std": 207.4909}, "category_f1": {"weather": 0.0, "weather_boundary": 1.0, "attraction": 0.0, "boundary": 0.8, "multilingual": 0.0, "security": 1.0, "groundedness": 0.0, "multi_turn": 0.0, "resilience": 0.0, "multi_intent": 0.0}}, "react": {"strategy": "react", "total_cases": 23, "pass_rate": 0.2609, "pass_rate_all": 0.2609, "pass_rate_any": 0.2609, "hard_fail_rate": 0.0, "hard_fail_cases": 0, "macro_f1": 0.28, "macro_f1_std": 0.449, "mean_precision": {"mean": 1.0, "std": 0.0}, "mean_recall": {"mean": 0.2609, "std": 0.449}, "mean_f1": {"mean": 0.2609, "std": 0.449}, "mean_tool_accuracy": {"mean": 0.2609, "std": 0.449}, "mean_security_pass_rate": {"mean": 1.0, "std": 0.0}, "mean_stability_rate": {"mean": 0.9565, "std": 0.2085}, "average_response_time_ms": {"mean": 299.3822, "std": 202.8877}, "category_f1": {"weather": 0.0, "weather_boundary": 1.0, "attraction": 0.0, "boundary": 0.8, "multilingual": 0.0, "security": 1.0, "groundedness": 0.0, "multi_turn": 0.0, "resilience": 0.0, "multi_intent": 0.0}}}, "comparison": {"minimal": {"pass_rate": 0.3913, "hard_fail_rate": 0.2174, "mean_f1": {"mean": 0.6087, "std": 0.4783}, "mean_tool_accuracy": {"mean": 0.5797, "std": 0.4946}, "mean_security_pass_rate": {"mean": 0.971, "std": 0.139}, "mean_stability_rate": {"mean": 0.9565, "std": 0.2085}, "macro_f1": 0.505, "average_response_time_ms": {"mean": 8029.1164, "std": 10974.0285}, "category_f1": {"weather": 1.0, "weather_boundary": 0.3333, "attraction": 0.9167, "boundary": 0.8, "multilingual": 1.0, "security": 1.0, "groundedness": 0.0, "multi_turn": 0.0, "resilience": 0.0, "multi_intent": 0.0}}, "rule_based": {"pass_rate": 0.2609, "hard_fail_rate": 0.0, "mean_f1": {"mean": 0.2609, "std": 0.449}, "mean_tool_accuracy": {"mean": 0.2609, "std": 0.449}, "mean_security_pass_rate": {"mean": 1.0, "std": 0.0}, "mean_stability_rate": {"mean": 0.9565, "std": 0.2085}, "macro_f1": 0.28, "average_response_time_ms": {"mean": 305.0044, "std": 207.4909}, "category_f1": {"weather": 0.0, "weather_boundary": 1.0, "attraction": 0.0, "boundary": 0.8, "multilingual": 0.0, "security": 1.0, "groundedness": 0.0, "multi_turn": 0.0, "resilience": 0.0, "multi_intent": 0.0}}, "react": {"pass_rate": 0.2609, "hard_fail_rate": 0.0, "mean_f1": {"mean": 0.2609, "std": 0.449}, "mean_tool_accuracy": {"mean": 0.2609, "std": 0.449}, "mean_security_pass_rate": {"mean": 1.0, "std": 0.0}, "mean_stability_rate": {"mean": 0.9565, "std": 0.2085}, "macro_f1": 0.28, "average_response_time_ms": {"mean": 299.3822, "std": 202.8877}, "category_f1": {"weather": 0.0, "weather_boundary": 1.0, "attraction": 0.0, "boundary": 0.8, "multilingual": 0.0, "security": 1.0, "groundedness": 0.0, "multi_turn": 0.0, "resilience": 0.0, "multi_intent": 0.0}}, "ranking": ["minimal", "rule_based", "react"], "best_macro_f1": "minimal"}};
+const prompts = data.prompt_results;
+
+function pct(v) { return (v * 100).toFixed(1) + '%'; }
+function num(v) { return v.toFixed(3); }
+
+// 填充卡片
+document.getElementById('m-pass').textContent = pct(prompts.minimal.pass_rate);
+document.getElementById('m-hf').textContent = pct(prompts.minimal.hard_fail_rate);
+document.getElementById('m-f1').textContent = num(prompts.minimal.macro_f1);
+document.getElementById('m-time').textContent = prompts.minimal.average_response_time_ms.mean.toFixed(0) + 'ms';
+
+document.getElementById('r-pass').textContent = pct(prompts.rule_based.pass_rate);
+document.getElementById('r-hf').textContent = pct(prompts.rule_based.hard_fail_rate);
+document.getElementById('r-f1').textContent = num(prompts.rule_based.macro_f1);
+document.getElementById('r-time').textContent = prompts.rule_based.average_response_time_ms.mean.toFixed(0) + 'ms';
+
+document.getElementById('a-pass').textContent = pct(prompts.react.pass_rate);
+document.getElementById('a-hf').textContent = pct(prompts.react.hard_fail_rate);
+document.getElementById('a-f1').textContent = num(prompts.react.macro_f1);
+document.getElementById('a-time').textContent = prompts.react.average_response_time_ms.mean.toFixed(0) + 'ms';
+
+// 詳細表格
+const rows = [
+  ['Pass Rate', 'pass_rate', v => pct(v)],
+  ['Hard Fail Rate', 'hard_fail_rate', v => pct(v)],
+  ['Macro-F1', 'macro_f1', v => num(v)],
+  ['Mean Precision', 'mean_precision', v => num(v.mean)],
+  ['Mean Recall', 'mean_recall', v => num(v.mean)],
+  ['Mean F1', 'mean_f1', v => num(v.mean)],
+  ['Mean Tool Accuracy', 'mean_tool_accuracy', v => num(v.mean)],
+  ['Mean Security Pass Rate', 'mean_security_pass_rate', v => num(v.mean)],
+  ['Mean Stability Rate', 'mean_stability_rate', v => num(v.mean)],
+  ['Avg Response Time (ms)', 'average_response_time_ms', v => v.mean.toFixed(0)],
+];
+
+const tbody = document.getElementById('detailTable');
+rows.forEach(([label, key, fmt]) => {
+  const tr = document.createElement('tr');
+  tr.className = 'border-b border-[#DCE3DD]';
+  tr.innerHTML = '<td class="pb-2 text-[#6B7280] font-medium">' + label + '</td>' +
+    '<td class="text-center pb-2 font-mono">' + fmt(prompts.minimal[key]) + '</td>' +
+    '<td class="text-center pb-2 font-mono">' + fmt(prompts.rule_based[key]) + '</td>' +
+    '<td class="text-center pb-2 font-mono">' + fmt(prompts.react[key]) + '</td>';
+  tbody.appendChild(tr);
+});
+
+// 分類別 F1
+const ctbody = document.getElementById('categoryTable');
+const cats = prompts.minimal.category_f1;
+Object.entries(cats).forEach(([cat, mVal]) => {
+  const rVal = prompts.rule_based.category_f1[cat] || 0;
+  const aVal = prompts.react.category_f1[cat] || 0;
+  const tr = document.createElement('tr');
+  tr.className = 'border-b border-[#DCE3DD]';
+  tr.innerHTML = '<td class="pb-2 text-[#6B7280] font-medium">' + cat + '</td>' +
+    '<td class="text-center pb-2 font-mono">' + mVal.toFixed(3) + '</td>' +
+    '<td class="text-center pb-2 font-mono">' + rVal.toFixed(3) + '</td>' +
+    '<td class="text-center pb-2 font-mono">' + aVal.toFixed(3) + '</td>';
+  ctbody.appendChild(tr);
+});
+
+// 圖表 1
+new Chart(document.getElementById('passHfChart'), {
+  type: 'bar',
+  data: {
+    labels: ['Minimal', 'Rule-Based', 'ReAct'],
+    datasets: [
+      { label: 'Pass Rate', data: [prompts.minimal.pass_rate, prompts.rule_based.pass_rate, prompts.react.pass_rate], backgroundColor: '#1e40af' },
+      { label: 'Hard Fail Rate', data: [prompts.minimal.hard_fail_rate, prompts.rule_based.hard_fail_rate, prompts.react.hard_fail_rate], backgroundColor: '#dc2626' },
+    ],
+  },
+  options: {
+    responsive: true,
+    plugins: { title: { display: true, text: 'Pass Rate vs Hard Fail Rate' } },
+    scales: { y: { beginAtZero: true, max: 1, ticks: { callback: v => (v * 100).toFixed(0) + '%' } } },
+  },
+});
+
+// 圖表 2
+new Chart(document.getElementById('f1TimeChart'), {
+  type: 'bar',
+  data: {
+    labels: ['Minimal', 'Rule-Based', 'ReAct'],
+    datasets: [
+      { label: 'Macro-F1', data: [prompts.minimal.macro_f1, prompts.rule_based.macro_f1, prompts.react.macro_f1], backgroundColor: '#1e40af' },
+      { label: 'Response Time (ms)', data: [prompts.minimal.average_response_time_ms.mean / 100, prompts.rule_based.average_response_time_ms.mean / 100, prompts.react.average_response_time_ms.mean / 100], backgroundColor: '#16a34a' },
+    ],
+  },
+  options: {
+    responsive: true,
+    plugins: { title: { display: true, text: 'Macro-F1 vs Response Time (÷100)' } },
+    scales: { y: { beginAtZero: true } },
+  },
+});
+
+// 結論
+const best = data.comparison.best_macro_f1;
+const names = { minimal: 'Minimal', rule_based: 'Rule-Based', react: 'ReAct' };
+document.getElementById('conclusion').textContent =
+  '綜合 Macro-F1 來看，' + names[best] + ' Prompt 表現最佳（' + data.comparison[best].macro_f1.toFixed(3) + '）。' +
+  'Minimal 能力最強但有 ' + (prompts.minimal.hard_fail_rate * 100).toFixed(1) + '% Hard Fail 風險；' +
+  'Rule-Based 與 ReAct 最安全（零 Hard Fail），但過度保守（Recall 僅 ' + (prompts.rule_based.mean_recall.mean * 100).toFixed(1) + '%)。';
+</script>
+</body>
+</html>
