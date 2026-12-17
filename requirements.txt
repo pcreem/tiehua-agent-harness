@@ -25,6 +25,8 @@ structlog
 opentelemetry-api
 opentelemetry-sdk
 opentelemetry-instrumentation
+opentelemetry-instrumentation-requests
+opentelemetry-instrumentation-httpx
 opentelemetry-exporter-otlp-proto-grpc
 
 # Dev dependencies (install with: pip install -e .[dev])
