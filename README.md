@@ -150,7 +150,7 @@ CI 測試的 10 項指標與 Runtime Evaluator 的 6 項指標是兩個不同層
 
 詳細資料檢索與證據建構見 [docs/data-retrieval.md](docs/data-retrieval.md)。
 
-## 6. Quick Start
+## 7. Quick Start
 
 ### Requirements
 
@@ -185,7 +185,7 @@ npm run dev
 docker-compose up --build
 ```
 
-## 7. Documentation
+## 8. Documentation
 
 | 文件 | 主要回答的問題 | 責任 |
 |------|-------------|------|

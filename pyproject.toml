@@ -46,10 +46,13 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["backend/tests"]
 python_files = "test_*.py"
 python_functions = "test_*"
 addopts = "-v --tb=short"
+markers = [
+    "integration: marks tests as integration tests",
+]
 
 [tool.ruff]
 line-length = 100

@@ -1,7 +1,7 @@
 """Tourism Attraction Search Tool using BaseTool interface.
 
 Provides deterministic search over a structured local dataset.
-Dataset is built from Taitung County Government Open Data.
+Dataset is built from Taiwan Tourism Bureau Open Data (377 Taipei attractions).
 
 Architecture (per review):
     Data Layer: AttractionDatasetManager  (shared dataset / corrections / cache)

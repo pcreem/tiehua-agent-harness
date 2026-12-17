@@ -155,7 +155,7 @@ def main():
     parser.add_argument(
         "--dataset",
         type=str,
-        default="evaluation/datasets/smoke.json",
+        default="evaluation/datasets/real_api_tests.json",
         help="Path to dataset JSON file"
     )
     parser.add_argument(
