@@ -135,13 +135,21 @@ class OpenMeteoWeatherClient(WeatherClient):
             self._code_to_description(weather_code), language
         )
 
-        # Get current precipitation probability from hourly (first available hour)
+        # Get current precipitation probability from hourly, matched by current.time
+        # Open-Meteo hourly array starts at 00:00 local time; current.time tells us
+        # which hour is "now", so we must match indices rather than taking [0].
         hourly_times = hourly.get("time", []) or []
         hourly_precip_probs = hourly.get("precipitation_probability", []) or []
         current_precip_prob = None
-        if hourly_times and hourly_precip_probs:
-            # Use the first hourly entry (current hour)
-            current_precip_prob = hourly_precip_probs[0]
+        current_time = current.get("time")
+        if current_time and hourly_times and hourly_precip_probs:
+            try:
+                idx = hourly_times.index(current_time)
+                current_precip_prob = hourly_precip_probs[idx]
+            except (ValueError, IndexError):
+                # current.time not found in hourly array; leave as None rather than
+                # guessing the wrong hour.
+                current_precip_prob = None
 
         daily_forecast = []
         times = daily.get("time", []) or []
@@ -163,6 +171,7 @@ class OpenMeteoWeatherClient(WeatherClient):
         return {
             "source": "open-meteo",
             "retrieved_at": datetime.now(timezone.utc).isoformat(),
+            "forecast_time": current.get("time"),
             "is_fallback": False,
             "is_stale": False,
             "current": {
@@ -271,6 +280,7 @@ class WeatherAPIClient(WeatherClient):
         return {
             "source": "weatherapi",
             "retrieved_at": datetime.now(timezone.utc).isoformat(),
+            "forecast_time": current.get("last_updated"),
             "is_fallback": True,
             "is_stale": False,
             "current": {
@@ -377,10 +387,7 @@ class MetNorwayWeatherClient(WeatherClient):
             if symbol_code == "unknown":
                 symbol_code = summary.get("symbol_code", "unknown")
 
-        # Normalize symbol_code: strip _day/_night suffix
-        if symbol_code and "_" in symbol_code:
-            symbol_code = symbol_code.split("_")[0]
-
+        # Keep original symbol_code (e.g. partlycloudy_day) — do not strip suffix.
 
         # Build daily forecast from timeseries (group by date)
         daily_map: Dict[str, Dict[str, Any]] = {}
@@ -405,47 +412,78 @@ class MetNorwayWeatherClient(WeatherClient):
             entry_instant = entry_data.get("instant", {}) or {}
             entry_next_1h = entry_data.get("next_1_hours", {}) or {}
             entry_next_6h = entry_data.get("next_6_hours", {}) or {}
+            entry_next_12h = entry_data.get("next_12_hours", {}) or {}
             entry_instant_details = entry_instant.get("details", {}) or {}
-            entry_next_6h_details = entry_next_6h.get("details", {}) or {}
 
+            # Temperature: prefer next_6_hours max/min when available,
+            # otherwise fall back to instant temperature tracking.
+            entry_next_6h_details = entry_next_6h.get("details", {}) or {}
+            temp_max = entry_next_6h_details.get("air_temperature_max")
+            temp_min = entry_next_6h_details.get("air_temperature_min")
+            cur = daily_map[date]
+            if temp_max is not None:
+                cur["temperature_max"] = temp_max
+            if temp_min is not None:
+                cur["temperature_min"] = temp_min
             temp = entry_instant_details.get("air_temperature")
             if temp is not None:
-                cur = daily_map[date]
                 if cur["temperature_max"] is None or temp > cur["temperature_max"]:
                     cur["temperature_max"] = temp
                 if cur["temperature_min"] is None or temp < cur["temperature_min"]:
                     cur["temperature_min"] = temp
 
-            # Precipitation probability from next_6_hours
-            entry_pop = entry_next_6h_details.get(
-                "probability_of_precipitation"
-            )
+            # Determine forecast interval to pick matching precipitation period.
+            period_name = None
+            try:
+                entry_idx = timeseries.index(entry)
+            except ValueError:
+                entry_idx = -1
+            if entry_idx >= 0 and entry_idx + 1 < len(timeseries):
+                try:
+                    from datetime import datetime as _dt
+                    start = _dt.fromisoformat(valid_time.replace("Z", "+00:00"))
+                    nxt = _dt.fromisoformat(timeseries[entry_idx + 1]["time"].replace("Z", "+00:00"))
+                    interval_hours = (nxt - start).total_seconds() / 3600
+                except (ValueError, KeyError):
+                    interval_hours = None
+            else:
+                interval_hours = None
+
+            if interval_hours is not None:
+                if interval_hours <= 1.01:
+                    period_name = "next_1_hours"
+                elif interval_hours <= 6.01:
+                    period_name = "next_6_hours"
+                elif interval_hours <= 12.01:
+                    period_name = "next_12_hours"
+
+            period = entry_data.get(period_name) or {}
+            period_details = period.get("details") or {}
+
+            # Precipitation probability from matching period.
+            entry_pop = period_details.get("probability_of_precipitation")
             if entry_pop is not None:
-                cur = daily_map[date]
                 cur_pop = cur["precipitation_probability_max"]
                 if cur_pop is None or entry_pop > cur_pop:
                     cur["precipitation_probability_max"] = entry_pop
 
-            # Precipitation amount from next_1_hours
-            entry_precip = entry_next_1h.get("details", {}) or {}
-            entry_precip_amount = entry_precip.get("precipitation_amount")
+            # Precipitation amount from matching period (do not double-count
+            # overlapping periods).
+            entry_precip_amount = period_details.get("precipitation_amount")
             if entry_precip_amount is not None:
-                cur = daily_map[date]
                 cur_sum = cur["precipitation_sum"]
                 cur["precipitation_sum"] = (
                     entry_precip_amount if cur_sum is None
                     else cur_sum + entry_precip_amount
                 )
 
-            # Weather symbol from next_1_hours summary
-            entry_symbol = entry_next_1h.get("summary", {}) or {}
-            entry_sym_code = entry_symbol.get("symbol_code")
-            if entry_sym_code and not daily_map[date]["weather"]:
-                cur = daily_map[date]
+            # Weather symbol from matching period summary.
+            entry_symbol = (period.get("summary") or {}).get("symbol_code")
+            if entry_symbol and not cur["weather"]:
                 cur["weather_code"] = None
-                cur["weather"] = entry_sym_code
+                cur["weather"] = entry_symbol
                 cur["weather_description"] = self._localize_symbol(
-                    entry_sym_code, language
+                    entry_symbol, language
                 )
 
         daily_forecast = list(daily_map.values())[:forecast_days]
@@ -453,6 +491,7 @@ class MetNorwayWeatherClient(WeatherClient):
         return {
             "source": "met-norway",
             "retrieved_at": datetime.now(timezone.utc).isoformat(),
+            "forecast_time": current_entry.get("time"),
             "is_fallback": True,
             "is_stale": False,
             "current": {
@@ -471,28 +510,53 @@ class MetNorwayWeatherClient(WeatherClient):
 
     def _localize_symbol(self, symbol_code: str, language: str) -> str:
         # MET Norway symbol_code may include _day/_night suffixes, e.g. clearsky_day.
-        # Strip the suffix before lookup so clearsky_day -> clearsky.
-        base_code = symbol_code.split("_")[0] if symbol_code else "unknown"
-        # Group related codes: rain_showers -> rain, heavyrain -> rain, etc.
-        code_groups = {
-            "clearsky": {"clearsky", "fair"},
-            "partlycloudy": {"partlycloudy"},
-            "cloudy": {"cloudy", "overcast"},
-            "rain": {"rain", "heavyrain", "lightrain", "rain_showers", "rain_showers_and_thunder", "sleet_showers"},
-            "snow": {"snow", "heavysnow", "lightsnow", "snow_showers", "sleet"},
-            "thunder": {"thunder", "thunderstorm"},
-        }
+        # Keep original value — stripping suffix loses day/night distinction.
         descriptions = {
-            "zh-TW": {"clearsky": "晴朗", "partlycloudy": "部分多雲", "cloudy": "多雲",
-                      "rain": "雨", "snow": "雪", "thunder": "雷暴", "unknown": "未知"},
-            "en": {"clearsky": "Clear", "partlycloudy": "Partly cloudy", "cloudy": "Cloudy",
-                   "rain": "Rain", "snow": "Snow", "thunder": "Thunderstorm", "unknown": "Unknown"},
-            "ja": {"clearsky": "快晴", "partlycloudy": "一部曇り", "cloudy": "曇り",
-                   "rain": "雨", "snow": "雪", "thunder": "雷雨", "unknown": "不明"},
+            "zh-TW": {"clearsky": "晴朗", "clearsky_day": "晴朗", "clearsky_night": "晴朗",
+                      "partlycloudy": "部分多雲", "partlycloudy_day": "部分多雲", "partlycloudy_night": "部分多雲",
+                      "cloudy": "多雲", "cloudy_day": "多雲", "cloudy_night": "多雲",
+                      "overcast": "陰天", "overcast_day": "陰天", "overcast_night": "陰天",
+                      "rain": "雨", "rain_day": "雨", "rain_night": "雨",
+                      "heavyrain": "大雨", "heavyrain_day": "大雨", "heavyrain_night": "大雨",
+                      "lightrain": "小雨", "lightrain_day": "小雨", "lightrain_night": "小雨",
+                      "rain_showers": "陣雨", "rain_showers_day": "陣雨", "rain_showers_night": "陣雨",
+                      "snow": "雪", "snow_day": "雪", "snow_night": "雪",
+                      "heavysnow": "大雪", "heavysnow_day": "大雪", "heavysnow_night": "大雪",
+                      "lightsnow": "小雪", "lightsnow_day": "小雪", "lightsnow_night": "小雪",
+                      "snow_showers": "陣雪", "snow_showers_day": "陣雪", "snow_showers_night": "陣雪",
+                      "sleet": "雨夾雪", "sleet_day": "雨夾雪", "sleet_night": "雨夾雪",
+                      "thunder": "雷暴", "thunder_day": "雷暴", "thunder_night": "雷暴",
+                      "unknown": "未知"},
+            "en": {"clearsky": "Clear", "clearsky_day": "Clear", "clearsky_night": "Clear",
+                   "partlycloudy": "Partly cloudy", "partlycloudy_day": "Partly cloudy", "partlycloudy_night": "Partly cloudy",
+                   "cloudy": "Cloudy", "cloudy_day": "Cloudy", "cloudy_night": "Cloudy",
+                   "overcast": "Overcast", "overcast_day": "Overcast", "overcast_night": "Overcast",
+                   "rain": "Rain", "rain_day": "Rain", "rain_night": "Rain",
+                   "heavyrain": "Heavy rain", "heavyrain_day": "Heavy rain", "heavyrain_night": "Heavy rain",
+                   "lightrain": "Light rain", "lightrain_day": "Light rain", "lightrain_night": "Light rain",
+                   "rain_showers": "Rain showers", "rain_showers_day": "Rain showers", "rain_showers_night": "Rain showers",
+                   "snow": "Snow", "snow_day": "Snow", "snow_night": "Snow",
+                   "heavysnow": "Heavy snow", "heavysnow_day": "Heavy snow", "heavysnow_night": "Heavy snow",
+                   "lightsnow": "Light snow", "lightsnow_day": "Light snow", "lightsnow_night": "Light snow",
+                   "snow_showers": "Snow showers", "snow_showers_day": "Snow showers", "snow_showers_night": "Snow showers",
+                   "sleet": "Sleet", "sleet_day": "Sleet", "sleet_night": "Sleet",
+                   "thunder": "Thunderstorm", "thunder_day": "Thunderstorm", "thunder_night": "Thunderstorm",
+                   "unknown": "Unknown"},
+            "ja": {"clearsky": "快晴", "clearsky_day": "快晴", "clearsky_night": "快晴",
+                   "partlycloudy": "一部曇り", "partlycloudy_day": "一部曇り", "partlycloudy_night": "一部曇り",
+                   "cloudy": "曇り", "cloudy_day": "曇り", "cloudy_night": "曇り",
+                   "overcast": "曇天", "overcast_day": "曇天", "overcast_night": "曇天",
+                   "rain": "雨", "rain_day": "雨", "rain_night": "雨",
+                   "heavyrain": "大雨", "heavyrain_day": "大雨", "heavyrain_night": "大雨",
+                   "lightrain": "小雨", "lightrain_day": "小雨", "lightrain_night": "小雨",
+                   "rain_showers": "にわか雨", "rain_showers_day": "にわか雨", "rain_showers_night": "にわか雨",
+                   "snow": "雪", "snow_day": "雪", "snow_night": "雪",
+                   "heavysnow": "大雪", "heavysnow_day": "大雪", "heavysnow_night": "大雪",
+                   "lightsnow": "小雪", "lightsnow_day": "小雪", "lightsnow_night": "小雪",
+                   "snow_showers": "にわか雪", "snow_showers_day": "にわか雪", "snow_showers_night": "にわか雪",
+                   "sleet": "みぞれ", "sleet_day": "みぞれ", "sleet_night": "みぞれ",
+                   "thunder": "雷雨", "thunder_day": "雷雨", "thunder_night": "雷雨",
+                   "unknown": "不明"},
         }
         lang_map = descriptions.get(language, descriptions["zh-TW"])
-        # Find which group the base_code belongs to
-        for group_name, codes in code_groups.items():
-            if base_code in codes:
-                return lang_map.get(group_name, lang_map["unknown"])
-        return lang_map.get(base_code, lang_map["unknown"])
+        return lang_map.get(symbol_code, lang_map["unknown"])
