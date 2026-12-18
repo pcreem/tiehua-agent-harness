@@ -36,6 +36,14 @@ def normalize_probability(
     return max(0, min(100, round(value)))
 
 
+def _safe_get(data: dict, key: str, index: int, default: Any = None) -> Any:
+    """Safely get array element by index, returning default if out of range."""
+    values = data.get(key) or []
+    if not isinstance(values, list):
+        return default
+    return values[index] if index < len(values) else default
+
+
 def _safe_str(value: Any) -> Optional[str]:
     """Safely convert value to string, returning None if not a string-like value."""
     if value is None:
@@ -149,5 +157,6 @@ def normalize_weather_data(raw: dict, source: str) -> dict:
         "daily_forecast": normalized_daily if normalized_daily else None,
         "is_fallback": raw.get("is_fallback", False),
         "is_stale": raw.get("is_stale", False),
-        "updated_at": raw.get("updated_at"),
+        # Clients return retrieved_at; map to updated_at for WeatherOutput model
+        "updated_at": raw.get("retrieved_at") or raw.get("updated_at"),
     })

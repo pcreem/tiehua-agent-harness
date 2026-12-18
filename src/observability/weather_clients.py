@@ -114,9 +114,10 @@ class OpenMeteoWeatherClient(WeatherClient):
         params = {
             "latitude": latitude,
             "longitude": longitude,
-            "current": "temperature_2m,precipitation_probability,weather_code",
+            "current": "temperature_2m,precipitation,weather_code",
+            "hourly": "precipitation_probability",
             "daily": daily_params,
-            "timezone": "auto",
+            "timezone": "Asia/Taipei",
             "forecast_days": forecast_days,
         }
 
@@ -127,11 +128,20 @@ class OpenMeteoWeatherClient(WeatherClient):
 
         current = data.get("current", {}) or {}
         daily = data.get("daily", {}) or {}
+        hourly = data.get("hourly", {}) or {}
 
         weather_code = current.get("weather_code")
         weather_desc = self._localize_weather(
             self._code_to_description(weather_code), language
         )
+
+        # Get current precipitation probability from hourly (first available hour)
+        hourly_times = hourly.get("time", []) or []
+        hourly_precip_probs = hourly.get("precipitation_probability", []) or []
+        current_precip_prob = None
+        if hourly_times and hourly_precip_probs:
+            # Use the first hourly entry (current hour)
+            current_precip_prob = hourly_precip_probs[0]
 
         daily_forecast = []
         times = daily.get("time", []) or []
@@ -152,12 +162,13 @@ class OpenMeteoWeatherClient(WeatherClient):
 
         return {
             "source": "open-meteo",
-            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "retrieved_at": datetime.now(timezone.utc).isoformat(),
             "is_fallback": False,
             "is_stale": False,
             "current": {
                 "temperature": current.get("temperature_2m"),
-                "precipitation_probability": current.get("precipitation_probability"),
+                "precipitation": current.get("precipitation"),
+                "precipitation_probability": current_precip_prob,
                 "weather_code": weather_code,
                 "weather_description": weather_desc,
             },
@@ -259,7 +270,7 @@ class WeatherAPIClient(WeatherClient):
 
         return {
             "source": "weatherapi",
-            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "retrieved_at": datetime.now(timezone.utc).isoformat(),
             "is_fallback": True,
             "is_stale": False,
             "current": {
@@ -340,20 +351,36 @@ class MetNorwayWeatherClient(WeatherClient):
         current_entry = timeseries[0] if timeseries else {}
         current_data = current_entry.get("data", {}) or {}
         instant = current_data.get("instant", {}) or {}
-        next_1h = current_data.get("next_1_hours", {}) or {}
-        next_6h = current_data.get("next_6_hours", {}) or {}
 
         instant_details = instant.get("details", {}) or {}
-        next_1h_summary = next_1h.get("summary", {}) or {}
-        next_6h_details = next_6h.get("details", {}) or {}
-
         temperature = instant_details.get("air_temperature")
-        # symbol_code comes from next_1_hours.summary, not instant.details
-        symbol_code = next_1h_summary.get("symbol_code", "unknown")
-        # Precipitation probability from next_6_hours (0~100 percent)
-        precipitation_probability = next_6h_details.get(
-            "probability_of_precipitation"
-        )
+
+        # Symbol code and precipitation probability: try each period block
+        # until we find a value. Different periods may have different fields.
+        symbol_code = "unknown"
+        precipitation_probability = None
+
+        for period_name in (
+            "next_1_hours",
+            "next_6_hours",
+            "next_12_hours",
+        ):
+            period = current_data.get(period_name) or {}
+            details = period.get("details") or {}
+            summary = period.get("summary") or {}
+
+            if precipitation_probability is None:
+                precipitation_probability = details.get(
+                    "probability_of_precipitation"
+                )
+
+            if symbol_code == "unknown":
+                symbol_code = summary.get("symbol_code", "unknown")
+
+        # Normalize symbol_code: strip _day/_night suffix
+        if symbol_code and "_" in symbol_code:
+            symbol_code = symbol_code.split("_")[0]
+
 
         # Build daily forecast from timeseries (group by date)
         daily_map: Dict[str, Dict[str, Any]] = {}
@@ -425,7 +452,7 @@ class MetNorwayWeatherClient(WeatherClient):
 
         return {
             "source": "met-norway",
-            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "retrieved_at": datetime.now(timezone.utc).isoformat(),
             "is_fallback": True,
             "is_stale": False,
             "current": {
