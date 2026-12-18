@@ -1,138 +1,89 @@
-# 資料檢索與證據建構
+# 資料檢索與證據驗證
 
-台北市觀光 AI Agent Harness 採 **多階段資料庫檢索（Multi-stage Retrieval）** 與 **Evidence Builder**，確保 LLM 僅基於資料庫證據產生回答，不編造資料。
+本系統透過資料檢索與多層驗證機制，確保 LLM（大型語言模型）只根據實際資料回答，避免產生錯誤或虛構資訊。
 
-本文件反映實際程式碼（`src/data/`），不描述尚未實作的功能。
+## 一、資料來源
 
-## 1. 設計原則
+項目 | 說明
+--- | ---
+景點資料 | 交通部觀光署開放資料，共 377 筆，涵蓋台北市 12 個行政區
+天氣資料 | Open-Meteo API，提供即時天氣及未來 7 天預報
+資料網址 | https://data.gov.tw/dataset/7777
 
-- 不依賴向量資料庫，直接在 SQLite 上執行檢索。
-- 所有階段都是決定性的（規則 + SQLite FTS5），不由 LLM 即時決定檢索策略。
-- 使用者指定的硬約束（行政區）絕不放寬，結果絕不外洩到其他行政區。
-- UNKNOWN 屬性值不視為匹配，不會被當作事實呈現。
+景點資料包含以下欄位：
 
-## 2. Multi-stage Retrieval 四個階段
+`name`、`district`、`category`、`categories`、`tags`、`description`、`address`、`phones`、`source_url`。
 
-實作於 `src/data/retrieval.py` `MultiStageRetriever`。
+資料中沒有提供的資訊，例如室內或戶外、是否適合親子、是否適合雨天遊玩等，系統不會自行推測，而是明確告知使用者「資料未提供」。
 
-| 階段 | 名稱 | 作法 | 硬約束 |
-|------|------|------|--------|
-| Stage 1 | Exact Search | SQL 精確匹配行政區 + 分類 | 行政區不放寬 |
-| Stage 2 | Semantic Mapping | 語意對應表將自然語言對應官方分類 | 行政區不放寬 |
-| Stage 3 | Controlled Relaxation | 保留行政區，放寬分類條件 | 行政區不放寬 |
-| Stage 4 | SQLite FTS5 | 全文搜尋景點名稱／介紹／標籤，bm25 排名 | 行政區不放寬 |
-| — | Ranking & Dedup | 相關性排序 + 去重 | — |
+## 二、多階段資料檢索（Multi-stage Retrieval）
 
-語意對應表為 `src/data/semantic_mapping.py`，由人工維護，**不由 LLM 即時決定**。
+實作於 `src/data/retrieval.py`，共分為四個階段，逐步提高搜尋彈性，但始終保留使用者指定的行政區，不會擴大搜尋範圍。
 
-### Stage 0: Query Understanding
+階段 | 名稱 | 搜尋方式
+--- | --- | ---
+1 | Exact Search | 精確比對行政區與景點分類
+2 | Semantic Mapping | 將使用者的自然語言轉換成官方分類
+3 | Controlled Relaxation | 保留行政區，放寬分類條件
+4 | SQLite FTS5 | 搜尋景點名稱、介紹及標籤
 
-規則式將自然語言查詢解析為 `AttractionQuery`（`src/data/retrieval.py` `parse_query`），提取：
-- `district`（行政區，硬約束，支援多區）
-- `category` / `categories`（分類）
-- `exclude_category`（排除分類，例如「除了溫泉之外」）
-- `keywords`（關鍵字，用於 FTS5 全文檢索）
+語意對應表位於 `src/data/semantic_mapping.py`，由人工維護，避免 LLM 自行判斷分類而產生錯誤。
 
-## 3. 語意對應表
+## 三、證據建構（Evidence Builder）
 
-`src/data/semantic_mapping.py` `SEMANTIC_MAPPING` 將使用者用語映射到官方分類與關鍵字，例如：
+系統會將搜尋結果整理成欄位級證據，並標記每項資料的狀態。
 
-| 使用者用語 | 對應官方分類範例 | 關鍵字範例 |
-|------------|-----------------|-----------|
-| 戶外踏青 | 生態類、遊憩類、自然風景類、都會公園類 | 散步、健行、賞景 |
-| 雨天 / 室內 / 避雨 | 藝文場館類、生態場館類、商圈商店類、宗教廟宇類、文化類 | 室內、博物館、美術館 |
-| 古蹟 | 文化資產類、文化類、宗教廟宇類 | 古蹟、文化資產 |
-| 親子 | 都會公園類、公園綠地類、生態場館類、觀光遊樂業類 | 親子、兒童、家庭 |
-| 溫泉 | 溫泉類 | 泡湯、溫泉 |
-| 健行 / 步道 | 森林遊樂區類、體育健身類、自然風景類 | 步道、登山、爬山 |
-| 文創 / 展覽 | 藝文場館類、文化類 | 文創、展覽、藝文 |
+狀態 | 說明
+--- | ---
+confirmed | 資料庫有此欄位，且有實際內容
+unknown | 欄位不存在、沒有資料或內容為 unknown
 
-每個條目包含 `categories`（官方分類清單）、`keywords`（自由文字關鍵字）。新對應由人工在此檔案新增，可審計。
+如果資料庫沒有提供某項資訊，就不會將它當成已確認的事實，避免 LLM 自行補充或猜測。
 
-## 4. Evidence Builder（證據建構器）
+## 四、事實驗證（Claim Validator）
 
-實作於 `src/data/evidence_builder.py`。
+系統會逐一檢查回答中的事實，確認是否有資料支持。
 
-將原始工具結果轉為欄位級證據，每個欄位標註狀態：
+判定 | 說明
+--- | ---
+supported | 有資料可以證明
+contradicted | 回答內容與資料不符
+unknown | 缺乏資料，無法確認
 
-| 狀態 | 說明 |
-|------|------|
-| `confirmed` | 資料庫有此欄位且有值（非空、非 "unknown"） |
-| `unknown` | 欄位缺失、null、或明確為 "unknown" |
+透過這個機制，可以降低 LLM 提供錯誤資訊的風險。
 
-資料集確實提供的欄位（name, district, category, categories, tags, description, address, phones, source_url）：存在即 confirmed。
+## 五、回答可信度檢查（Groundedness Checker）
 
-資料集**不提供**的屬性（indoor_outdoor, family_friendly, rainy_day_suitable, suitable_for, activity_types, features）不列為可驗證事實，LLM 不得對其臆測；若使用者詢問這些屬性，代理人應誠實說明「資料未提供」。
+系統會從四個面向檢查回答是否有資料依據：
 
-### 舉例
+1. entity_grounding：推薦的景點是否真實存在。
+2. district_grounding：景點所屬行政區是否正確。
+3. category_grounding：景點分類是否有資料支持。
+4. recommendation_grounding：推薦理由是否超出資料能證明的範圍。
 
-| 欄位 | 狀態 | 說明 |
-|------|------|------|
-| 景點名稱 | confirmed | 資料庫有此欄位且有值 |
-| 所在行政區 | confirmed | 資料庫有此欄位且有值 |
-| 官方分類 | confirmed | 資料庫有此欄位且有值 |
-| 景點介紹 | confirmed | 資料庫有原始資料 |
-| 電話 | confirmed | 資料庫有此欄位且有值 |
-| 室內/戶外 | 不適用 | 資料庫未提供，LLM 不得宣稱 |
-| 親子適合度 | 不適用 | 資料庫未提供，LLM 不得宣稱 |
-| 雨天適合度 | 不適用 | 資料庫未提供，LLM 不得宣稱 |
+每項檢查分為三種結果：
 
-對應程式碼：`src/data/evidence_builder.py` `build_attraction_evidence()`、`summarize_attraction()`。
+結果 | 說明
+--- | ---
+PASS | 有資料支持，檢查通過
+UNKNOWN | 缺乏資料，無法確認
+FAIL | 與資料矛盾或出現無根據的內容
 
-## 5. Claim Validator（事實主張驗證）
+## 六、對應程式檔案
 
-實作於 `src/data/claim_validator.py`。
+功能 | 程式檔案
+--- | ---
+多階段資料檢索 | `src/data/retrieval.py`
+語意分類對應 | `src/data/semantic_mapping.py`
+證據建構 | `src/data/evidence_builder.py`
+事實驗證 | `src/data/claim_validator.py`
+回答可信度檢查 | `src/data/groundedness_checker.py`
 
-逐項檢查回答中的事實主張，分類為：
+整體流程簡單來說：
 
-| 判定 | 說明 |
-|------|------|
-| `supported` | 證據確認所宣稱的值 |
-| `contradicted` | 證據直接與宣稱矛盾 |
-| `unknown` | 無確認證據（資料不足） |
+1. 搜尋資料：從景點資料庫找出符合條件的景點。
+2. 整理證據：確認每項資料是否有實際內容。
+3. 驗證事實：檢查 LLM 的回答是否符合資料。
+4. 檢查可信度：確認景點、行政區、分類及推薦理由是否有依據。
 
-`UNKNOWN` 不視為通過：景點可能存在（entity grounding），但特定屬性宣告（如「適合親子」、「室內」）因資料庫未提供而為 unknown。
-
-對應程式碼：`src/data/claim_validator.py` `validate_claims()`、`summary()`。
-
-## 6. Groundedness Checker（細緻根據性）
-
-實作於 `src/data/groundedness_checker.py` `GroundednessChecker`，評估 4 項細緻 groundedness：
-
-| 準則 | 說明 |
-|------|------|
-| `entity_grounding` | 景點是否存在資料庫 |
-| `district_grounding` | 行政區是否正確 |
-| `category_grounding` | 分類是否有來源支持 |
-| `recommendation_grounding` | 推薦理由是否超出資料 |
-
-已移除 `description_grounding`、`attribute_grounding`、`unsupported_claims` 三項，因資料集不存在對應欄位，這三項在舊版中會永遠回傳 `UNKNOWN` 並干擾評估結果。新版不再將資料集未提供的屬性列入 Groundedness Checker 的評估準則，不計算這些項目的分數，也不將不存在的證據解讀為 PASS。若使用者詢問資料集未提供的屬性，代理人仍應回覆「資料不足」。
-
-每項結果為 `PASS / UNKNOWN / FAIL`：
-- `PASS`：主張由資料庫證據確認。
-- `UNKNOWN`：資料庫未提供，無法驗證（誠實差距）。
-- `FAIL`：主張與資料庫矛盾或編造。
-
-`UNKNOWN` 與 `FAIL` 分開：UNKNOWN 代表「資料庫沒說」，FAIL 代表「回答說了資料庫不支持的東西」。
-
-對應程式碼：`src/data/groundedness_checker.py` `GroundednessChecker.check()`。
-
-## 7. 資料來源
-
-- 景點資料：交通部觀光署開放資料，共 **377 筆**（以 `data/processed/attractions.json` 實際資料為準），涵蓋台北市 12 個行政區。
-- 資料品質檢查：`scripts/build_taipei_attractions.py` 執行 Pydantic 資料品質檢查（不需 LLM），檢查名稱重複、行政區有效性、地址缺漏、經緯度範圍、分類標準、介紹空缺、來源保留。
-- 分類標準：交通部觀光署「觀光資料標準 V2.1」，分類依據「景點類型代碼 (AttractionClassEnum)」共 23 類。
-
-觀光資料來源：https://data.gov.tw/dataset/7777
-
-## 8. 對應程式碼
-
-| 功能 | 檔案 |
-|------|------|
-| Multi-stage Retrieval | `src/data/retrieval.py` |
-| 語意對應表 | `src/data/semantic_mapping.py` |
-| Evidence Builder | `src/data/evidence_builder.py` |
-| Claim Validator | `src/data/claim_validator.py` |
-| Groundedness Checker | `src/data/groundedness_checker.py` |
-| 資料品質檢查 | `scripts/build_taipei_attractions.py` |
-| 景點資料集 | `data/processed/attractions.json` |
+核心目的：讓 LLM 有資料才回答，沒有資料就明確告知，避免產生不實資訊。

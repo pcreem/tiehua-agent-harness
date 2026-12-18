@@ -277,22 +277,22 @@ class GroundednessChecker:
     def _aggregate(
         criteria: List[CriterionResult]
     ) -> tuple[str, float]:
+        # 僅計入已實作驗證邏輯的項目；description_grounding、
+        # attribute_grounding、recommendation_grounding 尚未實作，不納入總分。
         weights = {
             "entity_grounding": 0.25,
             "district_grounding": 0.15,
             "category_grounding": 0.15,
-            "description_grounding": 0.10,
-            "attribute_grounding": 0.15,
-            "recommendation_grounding": 0.10,
             "unsupported_claims": 0.10,
         }
-        total_w = 0.0
+        total_w = sum(weights.values())
         weighted = 0.0
         has_fail = False
         has_unknown = False
         for c in criteria:
-            w = weights.get(c.criterion, 0.1)
-            total_w += w
+            w = weights.get(c.criterion)
+            if w is None:
+                continue
             score_map = {
                 GroundednessResult.PASS: 1.0,
                 GroundednessResult.UNKNOWN: 0.5,
