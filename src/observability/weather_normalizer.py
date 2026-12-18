@@ -138,9 +138,11 @@ def normalize_weather_data(raw: dict, source: str) -> dict:
 
     # Safe weather description for current.
     current_weather_desc = _safe_str(current.get("weather_description"))
-    current_weather = None
-    if current_weather_desc:
-        current_weather = current_weather_desc.split()[0]
+    # Use the full description as the short weather label. The previous
+    # split()[0] was fragile: multi-word descriptions (e.g. "Partly cloudy")
+    # would lose information, and single-word localized descriptions already
+    # return the whole string. Consumers read weather_description for display.
+    current_weather = current_weather_desc
 
     return copy.deepcopy({
         "city": raw.get("city", ""),
@@ -157,6 +159,8 @@ def normalize_weather_data(raw: dict, source: str) -> dict:
         "daily_forecast": normalized_daily if normalized_daily else None,
         "is_fallback": raw.get("is_fallback", False),
         "is_stale": raw.get("is_stale", False),
-        # Clients return retrieved_at; map to updated_at for WeatherOutput model
+        # Clients return retrieved_at; map to updated_at and data_time for
+        # WeatherOutput model and frontend WeatherData.data_time compatibility.
         "updated_at": raw.get("retrieved_at") or raw.get("updated_at"),
+        "data_time": raw.get("retrieved_at") or raw.get("updated_at"),
     })

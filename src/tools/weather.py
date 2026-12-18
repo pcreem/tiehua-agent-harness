@@ -3,7 +3,7 @@
 import requests
 import os
 import logging
-from typing import Optional, List, List
+from typing import Optional, List
 from pydantic import BaseModel, Field
 
 from src.tools.base import BaseTool, ToolResult
@@ -119,6 +119,7 @@ class WeatherOutput(BaseModel):
     is_fallback: bool = False
     is_stale: bool = False
     updated_at: Optional[str] = None
+    data_time: Optional[str] = None
 
 
 # Module-level fallback coordinator so circuit breaker state persists across calls
@@ -366,6 +367,7 @@ weather conditions, and daily forecast information."""
             is_fallback=normalized.get("is_fallback", False),
             is_stale=normalized.get("is_stale", False),
             updated_at=normalized.get("updated_at"),
+            data_time=normalized.get("data_time"),
         )
 
         return ToolResult.ok(output)

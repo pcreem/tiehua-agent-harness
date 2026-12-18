@@ -1,12 +1,9 @@
 """Weather client interface and provider implementations for fallback system."""
 
-import json
 import logging
-import time
-import random
 from abc import ABC, abstractmethod
-from typing import Optional, Dict, Any
 from datetime import datetime, timezone
+from typing import Any
 
 import httpx
 
@@ -14,57 +11,25 @@ from src.observability.weather_normalizer import normalize_probability
 
 logger = logging.getLogger(__name__)
 
+# Providers are called once each; failures are not retried on the same provider.
+# The fallback coordinator switches to the next provider on any failure.
+SYNC_OK_MINUTES = 60
 
-def _retry_with_backoff(
+
+def _fetch_once(
     client: httpx.Client,
     method: str,
     url: str,
-    *,
-    max_retries: int = 3,
     **kwargs,
 ) -> httpx.Response:
-    """Execute HTTP request with exponential backoff on transient errors.
+    """Execute a single HTTP request without retrying on the same provider.
 
-    On HTTP 429 (rate limit), immediately raise without retrying so the
-    fallback coordinator can switch to the next provider.
-    On other 5xx/timeout, retry up to max_retries times with delays: 2s, 5s, 15s.
+    Any failure (429, 5xx, timeout, connection error) is raised immediately so
+    the fallback coordinator can switch to the next provider.
     """
-    last_exc: Optional[Exception] = None
-    for attempt in range(max_retries):
-        try:
-            resp = client.request(method, url, **kwargs)
-            if resp.status_code == 429:
-                # Do not retry on rate limit; let fallback coordinator switch provider.
-                resp.raise_for_status()
-            resp.raise_for_status()
-            return resp
-        except httpx.HTTPStatusError as e:
-            last_exc = e
-            if e.response is not None and e.response.status_code == 429:
-                # Rate limited: fail fast, fallback coordinator will try next provider.
-                raise
-            if attempt == max_retries - 1:
-                raise
-            delay = min(2 ** attempt + random.random(), 10)
-            logger.warning(
-                "HTTP %s on %s %s, retry %d/%d after %.1fs",
-                e.response.status_code if e.response else "?",
-                method, url, attempt + 1, max_retries, delay,
-            )
-            time.sleep(delay)
-        except (httpx.ConnectError, httpx.ReadTimeout, httpx.ConnectTimeout) as e:
-            last_exc = e
-            if attempt == max_retries - 1:
-                raise
-            delay = min(2 ** attempt + random.random(), 10)
-            logger.warning(
-                "Connection error on %s %s, retry %d/%d after %.1fs",
-                method, url, attempt + 1, max_retries, delay,
-            )
-            time.sleep(delay)
-    if last_exc:
-        raise last_exc
-    raise RuntimeError("Unreachable: retry loop exhausted without raising")
+    resp = client.request(method, url, **kwargs)
+    resp.raise_for_status()
+    return resp
 
 
 class WeatherClient(ABC):
@@ -78,7 +43,7 @@ class WeatherClient(ABC):
         longitude: float,
         language: str = "zh-TW",
         forecast_days: int = 1,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Fetch weather data. Returns unified dict or raises on failure."""
         ...
 
@@ -104,7 +69,7 @@ class OpenMeteoWeatherClient(WeatherClient):
         longitude: float,
         language: str = "zh-TW",
         forecast_days: int = 1,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         api_lang = self._map_language(language)
 
         daily_params = (
@@ -121,7 +86,7 @@ class OpenMeteoWeatherClient(WeatherClient):
             "forecast_days": forecast_days,
         }
 
-        resp = _retry_with_backoff(
+        resp = _fetch_once(
             self._client, "GET", self.base_url, params=params
         )
         data = resp.json()
@@ -191,7 +156,7 @@ class OpenMeteoWeatherClient(WeatherClient):
         lang_map = {"zh-TW": "zh", "zh": "zh", "en": "en", "ja": "ja"}
         return lang_map.get(language, "zh")
 
-    def _code_to_description(self, code: Optional[int]) -> str:
+    def _code_to_description(self, code: int | None) -> str:
         if code is None:
             return "unknown"
         mapping = {
@@ -236,7 +201,7 @@ class WeatherAPIClient(WeatherClient):
         longitude: float,
         language: str = "zh-TW",
         forecast_days: int = 1,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         if not self.api_key:
             raise RuntimeError("WeatherAPI key not configured")
 
@@ -248,7 +213,7 @@ class WeatherAPIClient(WeatherClient):
             "alerts": "no",
         }
 
-        resp = _retry_with_backoff(
+        resp = _fetch_once(
             self._client, "GET", self.base_url, params=params
         )
         data = resp.json()
@@ -260,6 +225,15 @@ class WeatherAPIClient(WeatherClient):
 
         condition = current.get("condition", {}) or {}
         condition_text = condition.get("text", "unknown")
+
+        # Current precipitation probability: WeatherAPI current does not provide
+        # chance_of_rain directly. Fall back to the first forecast day's
+        # daily_chance_of_rain so the fallback source still reports a value.
+        current_precip_probability = current.get("precipitation_probability")
+        if current_precip_probability is None and forecast_day:
+            current_precip_probability = (
+                forecast_day[0].get("day", {}).get("daily_chance_of_rain")
+            )
 
         daily_forecast = []
         for day in forecast_day:
@@ -285,10 +259,9 @@ class WeatherAPIClient(WeatherClient):
             "is_stale": False,
             "current": {
                 "temperature": current.get("temp_c"),
-                # precip_mm is precipitation AMOUNT (mm), not probability.
-                # Current precipitation probability is not directly available
-                # in WeatherAPI current response; use daily_chance_of_rain instead.
-                "precipitation_probability": None,
+                "precipitation_probability": normalize_probability(
+                    current_precip_probability, scale="percent"
+                ),
                 "weather_code": condition.get("code"),
                 "weather_description": self._localize_condition(condition_text, language),
             },
@@ -343,13 +316,13 @@ class MetNorwayWeatherClient(WeatherClient):
         longitude: float,
         language: str = "zh-TW",
         forecast_days: int = 1,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         params = {
             "lat": round(latitude, 4),
             "lon": round(longitude, 4),
         }
 
-        resp = _retry_with_backoff(
+        resp = _fetch_once(
             self._client, "GET", self.base_url, params=params
         )
         data = resp.json()
@@ -357,13 +330,40 @@ class MetNorwayWeatherClient(WeatherClient):
         properties = data.get("properties", {}) or {}
         timeseries = properties.get("timeseries", []) or []
 
-        # Current: first timeseries entry
+        # Current: first timeseries entry, only if it is close enough to now.
+        # MET Norway provides forecasts, not observations; using a distant future
+        # first entry as "current" would misrepresent the present weather.
         current_entry = timeseries[0] if timeseries else {}
         current_data = current_entry.get("data", {}) or {}
         instant = current_data.get("instant", {}) or {}
 
         instant_details = instant.get("details", {}) or {}
+        current_time_str = current_entry.get("time", "")
+        current_dt = None
+        if current_time_str:
+            try:
+                current_dt = datetime.fromisoformat(
+                    current_time_str.replace("Z", "+00:00")
+                )
+            except ValueError:
+                current_dt = None
+
+        now_utc = datetime.now(timezone.utc)
+        forecast_time_gap_minutes = None
+        if current_dt is not None:
+            if current_dt.tzinfo is None:
+                current_dt = current_dt.replace(tzinfo=timezone.utc)
+            forecast_time_gap_minutes = abs(
+                (current_dt - now_utc).total_seconds()
+            ) / 60
+
         temperature = instant_details.get("air_temperature")
+        if (
+            forecast_time_gap_minutes is not None
+            and forecast_time_gap_minutes > SYNC_OK_MINUTES
+        ):
+            # First forecast is too far from now; do not present it as current.
+            temperature = None
 
         # Symbol code and precipitation probability: try each period block
         # until we find a value. Different periods may have different fields.
@@ -390,7 +390,7 @@ class MetNorwayWeatherClient(WeatherClient):
         # Keep original symbol_code (e.g. partlycloudy_day) — do not strip suffix.
 
         # Build daily forecast from timeseries (group by date)
-        daily_map: Dict[str, Dict[str, Any]] = {}
+        daily_map: dict[str, dict[str, Any]] = {}
         for entry in timeseries:
             # MET Norway uses "time" not "validTime"
             valid_time = entry.get("time", "")
@@ -492,6 +492,11 @@ class MetNorwayWeatherClient(WeatherClient):
             "source": "met-norway",
             "retrieved_at": datetime.now(timezone.utc).isoformat(),
             "forecast_time": current_entry.get("time"),
+            "forecast_time_gap_minutes": (
+                round(forecast_time_gap_minutes, 1)
+                if forecast_time_gap_minutes is not None
+                else None
+            ),
             "is_fallback": True,
             "is_stale": False,
             "current": {

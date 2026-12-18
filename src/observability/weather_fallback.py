@@ -2,24 +2,24 @@
 
 import copy
 import logging
-from typing import Optional, Dict, Any, List
 from datetime import datetime, timezone
+from typing import Any
 
 from src.observability.weather_cache import (
-    get_cache,
-    set_cache,
-    mark_stale,
-    get_ttl_minutes,
     _make_cache_key,
+    get_cache,
     get_stale_cache,
-)
-from src.observability.weather_clients import (
-    WeatherClient,
-    OpenMeteoWeatherClient,
-    WeatherAPIClient,
-    MetNorwayWeatherClient,
+    get_ttl_minutes,
+    mark_stale,
+    set_cache,
 )
 from src.observability.weather_circuit import CircuitBreaker
+from src.observability.weather_clients import (
+    MetNorwayWeatherClient,
+    OpenMeteoWeatherClient,
+    WeatherAPIClient,
+    WeatherClient,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -29,18 +29,20 @@ class WeatherFallbackCoordinator:
 
     def __init__(
         self,
-        weatherapi_key: Optional[str] = None,
-        providers: Optional[List[WeatherClient]] = None,
-        circuit_breaker: Optional[CircuitBreaker] = None,
+        weatherapi_key: str | None = None,
+        providers: list[WeatherClient] | None = None,
+        circuit_breaker: CircuitBreaker | None = None,
     ):
         if providers is None:
             providers = []
+            # Open-Meteo is the primary (free, no API key). MET Norway and
+            # WeatherAPI are fallbacks in that order.
+            providers.append(OpenMeteoWeatherClient())
+            providers.append(MetNorwayWeatherClient())
             if weatherapi_key:
                 providers.append(WeatherAPIClient(api_key=weatherapi_key))
-            providers.append(MetNorwayWeatherClient())
-            providers.append(OpenMeteoWeatherClient())
 
-        self.providers: List[WeatherClient] = providers
+        self.providers: list[WeatherClient] = providers
         self.circuit = circuit_breaker or CircuitBreaker()
         self._fallback_attempted: bool = False
 
@@ -51,7 +53,7 @@ class WeatherFallbackCoordinator:
         longitude: float,
         language: str = "zh-TW",
         forecast_days: int = 1,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Fetch weather with fallback chain. Returns unified dict."""
         cache_key = _make_cache_key(city, language, forecast_days)
 
@@ -66,7 +68,7 @@ class WeatherFallbackCoordinator:
             return result
 
         # 2. Try providers in order
-        last_error: Optional[str] = None
+        last_error: str | None = None
         for provider in self.providers:
             provider_name = provider.__class__.__name__
 

@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     OPEN_METEO_BASE_URL: str = "https://api.open-meteo.com"
     OSRM_BASE_URL: str = "https://router.project-osrm.org"
     REQUEST_TIMEOUT: int = 15
+    WEATHERAPI_KEY: str = ""
 
     model_config = {
         "env_file": ".env",

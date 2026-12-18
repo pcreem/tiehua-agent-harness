@@ -1,7 +1,20 @@
-"""Weather service (spec Section 6 / 7)."""
+"""Weather service (spec Section 6 / 7).
 
+Resolves a city to coordinates, then fetches weather with provider fallback:
+Open-Meteo (primary) → MET Norway → WeatherAPI. Results are cached via the
+fallback coordinator and stale cache is used when all providers fail.
+"""
+
+import asyncio
+import logging
+import os
+
+from app.integrations.base import IntegrationError
 from app.integrations.open_meteo import OpenMeteoClient
-from app.schemas.weather import WeatherData, WeatherRequest, WeatherResponse
+from app.schemas.weather import WeatherRequest, WeatherResponse
+from src.observability.weather_fallback import WeatherFallbackCoordinator
+
+logger = logging.getLogger(__name__)
 
 # Chinese city name -> English name for Open-Meteo geocoding
 CITY_NAME_MAP = {
@@ -27,48 +40,120 @@ CITY_NAME_MAP = {
     "連江": "Lienchiang", "連江縣": "Lienchiang County",
 }
 
+_WEATHER_CODE_DESC_ZH = {
+    0: "晴朗", 1: "晴朗", 2: "多雲", 3: "多雲", 45: "多雲", 48: "多雲",
+    51: "雨", 53: "雨", 55: "雨", 56: "雨", 57: "雨",
+    61: "雨", 63: "雨", 65: "雨", 66: "雨", 67: "雨",
+    71: "雪", 73: "雪", 75: "雪", 77: "雪",
+    80: "雨", 81: "雨", 82: "雨", 85: "雪", 86: "雪",
+    95: "雷暴", 96: "雷暴", 99: "雷暴",
+}
+
 
 class WeatherService:
     def __init__(self, client: OpenMeteoClient | None = None):
         self.client = client or OpenMeteoClient()
+        self._coordinator: WeatherFallbackCoordinator | None = None
 
-    async def get_weather(self, req: WeatherRequest) -> WeatherResponse:
-        """Resolve a city to coordinates, then fetch weather."""
-        city_key = req.city.strip().replace("台", "臺")
+    def _get_coordinator(self) -> WeatherFallbackCoordinator:
+        if self._coordinator is None:
+            self._coordinator = WeatherFallbackCoordinator(
+                weatherapi_key=os.environ.get("WEATHERAPI_KEY", ""),
+            )
+        return self._coordinator
+
+    def _resolve_city(self, city: str) -> str:
+        city_key = city.strip().replace("台", "臺")
         geo_city = CITY_NAME_MAP.get(city_key)
-        # Handle "City + District" inputs (e.g. "臺北市士林區") by matching the
-        # longest known city prefix before delegating to Open-Meteo geocoding.
         if geo_city is None:
             for known_city in sorted(CITY_NAME_MAP.keys(), key=len, reverse=True):
                 if city_key.startswith(known_city):
                     geo_city = CITY_NAME_MAP[known_city]
                     break
         if geo_city is None:
-            geo_city = req.city
-        geo = await self.client.geocode_city(geo_city, language=req.language)
-        data: WeatherData = await self.client.get_weather(geo["latitude"], geo["longitude"])
+            geo_city = city
+        return geo_city
 
-        desc = "未知"
-        if data.weather_code is not None:
-            code = int(data.weather_code)
-            desc = {
-                0: "晴朗", 1: "晴朗", 2: "多雲", 3: "多雲", 45: "多雲", 48: "多雲",
-                51: "雨", 53: "雨", 55: "雨", 56: "雨", 57: "雨",
-                61: "雨", 63: "雨", 65: "雨", 66: "雨", 67: "雨",
-                71: "雪", 73: "雪", 75: "雪", 77: "雪",
-                80: "雨", 81: "雨", 82: "雨", 85: "雪", 86: "雪",
-                95: "雷暴", 96: "雷暴", 99: "雷暴",
-            }.get(code, "未知")
+    def _normalize_to_response(
+        self, geo_city: str, geo: dict, result: dict, language: str
+    ) -> WeatherResponse:
+        """Normalize fallback coordinator result into WeatherResponse."""
+        current = result.get("current", {}) or {}
+        daily = result.get("daily", []) or []
 
-        daily_max = data.precipitation_probability if data.precipitation_probability is not None else 0.0
+        temperature = current.get("temperature")
+        if temperature is None:
+            temperature = 0.0
+
+        precip_prob = current.get("precipitation_probability")
+        if precip_prob is None:
+            precip_prob = 0.0
+
+        daily_max = 0.0
+        if daily:
+            first_day = daily[0]
+            if isinstance(first_day, dict):
+                val = first_day.get("precipitation_probability_max")
+                if val is not None:
+                    daily_max = float(val)
+
+        weather_code = current.get("weather_code")
+        description = current.get("weather_description") or "未知"
+        if weather_code is not None and description == "未知":
+            try:
+                description = _WEATHER_CODE_DESC_ZH.get(int(weather_code), "未知")
+            except (TypeError, ValueError):
+                pass
 
         return WeatherResponse(
-            city=geo["city"],
-            weather_description=desc,
-            temperature=data.temperature if data.temperature is not None else 0.0,
-            precipitation_probability=data.precipitation_probability if data.precipitation_probability is not None else 0.0,
+            city=geo.get("city", geo_city),
+            weather_description=description,
+            temperature=float(temperature),
+            precipitation_probability=float(precip_prob),
             daily_precipitation_probability_max=daily_max,
-            data_time=data.forecast_time or data.fetched_at,
-            language=req.language,
-            coordinates=data.coordinates if hasattr(data, "coordinates") else None,
+            data_time=result.get("retrieved_at") or result.get("updated_at", ""),
+            language=language,
+            coordinates={
+                "latitude": geo["latitude"],
+                "longitude": geo["longitude"],
+            },
         )
+
+    async def get_weather(self, req: WeatherRequest) -> WeatherResponse:
+        """Resolve a city to coordinates, then fetch weather with fallback."""
+        geo_city = self._resolve_city(req.city)
+        geo = await self.client.geocode_city(geo_city, language=req.language)
+
+        coordinator = self._get_coordinator()
+
+        # Run the synchronous fallback coordinator in a thread pool so it does
+        # not block the async event loop. Providers are tried in order:
+        # Open-Meteo → MET Norway → WeatherAPI. On any failure (429, 5xx,
+        # timeout) the coordinator immediately switches to the next provider.
+        last_error: Exception | None = None
+        try:
+            result = await asyncio.to_thread(
+                coordinator.fetch,
+                city=geo_city,
+                latitude=geo["latitude"],
+                longitude=geo["longitude"],
+                language=req.language,
+                forecast_days=1,
+            )
+        except Exception as exc:  # noqa: BLE001
+            last_error = exc
+            result = None
+
+        if result is None or result.get("error"):
+            msg = (
+                result.get("message", str(last_error))
+                if result and isinstance(result, dict)
+                else str(last_error or "unknown error")
+            )
+            logger.warning("All weather providers failed for %s: %s", geo_city, msg)
+            raise IntegrationError(
+                message=f"天氣查詢失敗：{msg}",
+                details={"city": geo_city, "providers_tried": 3},
+            ) from last_error
+
+        return self._normalize_to_response(geo_city, geo, result, req.language)
