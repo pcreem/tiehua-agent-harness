@@ -25,7 +25,7 @@ Agent 每次執行完成後，由 `DeterministicEvaluator` 評估。
 
 ## CI Integration Tests（10 項指標）
 
-`tests/test_real_api_integration.py` 驗證完整執行流程。
+`backend/tests/integration/test_real_api_integration.py` 驗證完整執行流程。
 
 | 指標 | 權重 | 說明 |
 |------|------|------|
@@ -43,7 +43,7 @@ Agent 每次執行完成後，由 `DeterministicEvaluator` 評估。
 執行命令：
 
 ```bash
-python -m pytest tests/test_real_api_integration.py -v
+python -m pytest backend/tests/integration/test_real_api_integration.py -v
 ```
 
 兩者差別：
@@ -60,4 +60,4 @@ python -m pytest tests/test_real_api_integration.py -v
 
 超出服務範圍的誠實拒答（`out_of_scope`）直接判定為 `PASS`，不視為失敗。
 
-對應程式碼：`src/evaluation/deterministic.py`、`src/evaluation/types.py`、`src/evaluation/llm_judge.py`、`tests/test_real_api_integration.py`。
+對應程式碼：`src/evaluation/deterministic.py`、`src/evaluation/types.py`、`src/evaluation/llm_judge.py`、`backend/tests/integration/test_real_api_integration.py`。

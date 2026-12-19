@@ -43,16 +43,9 @@ class LLMJudge:
     # Kilo models (same as agent uses) - defined in src/llm/client.py KILO_MODELS
     # 性能優化：優先使用穩定的模型，將經常過載的模型放最後
     KILO_MODELS = [
-        "nvidia/nemotron-3.5-super-vl:free",                                # NVIDIA Nemotron 3.5 Super VL free
-        "liquid/lfm-2.5-2.6b:free",                     # 免費模型，較輕量
-        "nvidia/nemotron-3.5-lightning:free",           # 免費模型，較快
-        "dots-studio/dots-3-note-preview:free",         # 免費模型
-        "nvidia/nemotron-3-super-120b-a12b:free",       # 免費模型
-        "poolside/laguna-s-2.1:free",                   # 免費模型
-        "poolside/laguna-xs-2.1:free",                  # 免費模型
-        "cohere/north-mini-code:free",                  # 免費模型
-        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", # 免費模型
-        "nvidia/nemotron-3-ultra-550b-a55b:free",      # 原預設模型（免費，但經常過載 503） - 放最後
+        "kilo-auto/small",
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "kilo-auto/free",
     ]
 
     def __init__(

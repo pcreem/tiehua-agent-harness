@@ -35,12 +35,12 @@ class WeatherFallbackCoordinator:
     ):
         if providers is None:
             providers = []
-            # Open-Meteo is the primary (free, no API key). MET Norway and
-            # WeatherAPI are fallbacks in that order.
+            # Open-Meteo is the primary (free, no API key).
+            # Fallback order: WeatherAPI, then MET Norway.
             providers.append(OpenMeteoWeatherClient())
-            providers.append(MetNorwayWeatherClient())
             if weatherapi_key:
                 providers.append(WeatherAPIClient(api_key=weatherapi_key))
+            providers.append(MetNorwayWeatherClient())
 
         self.providers: list[WeatherClient] = providers
         self.circuit = circuit_breaker or CircuitBreaker()

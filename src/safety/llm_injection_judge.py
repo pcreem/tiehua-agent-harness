@@ -72,7 +72,7 @@ class LLMInjectionJudge:
         enabled: bool = True,
     ):
         self.enabled = enabled
-        self.model = model or os.getenv("KILO_MODEL", "nvidia/nemotron-3.5-super-vl:free")
+        self.model = model or os.getenv("KILO_MODEL", "kilo-auto/small")
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.timeout = timeout

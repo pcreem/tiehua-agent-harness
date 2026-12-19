@@ -201,6 +201,18 @@ class AgentState:
                 return tr["result"]
         return None
 
+    def get_tool_results(self, name: str) -> List[Dict[str, Any]]:
+        """Get all results for a specific tool (newest first).
+
+        Used to integrate results when the same tool is called multiple times
+        (e.g. multi-intent or broad-search fallback), so earlier successful
+        data is not lost.
+        """
+        return [
+            tr["result"] for tr in reversed(self.tool_results)
+            if tr["name"] == name
+        ]
+
     def has_called_tool(self, name: str) -> bool:
         """Check if a specific tool has been called."""
         return any(tc["name"] == name for tc in self.tool_calls)
@@ -288,7 +300,6 @@ def initialize_state(query: str, max_retries: int = 1) -> AgentState:
     Returns:
         Initialized AgentState with system prompt in messages
     """
-    from src.agent_core import SYSTEM_PROMPT
     import uuid
 
     state = AgentState(
@@ -299,5 +310,5 @@ def initialize_state(query: str, max_retries: int = 1) -> AgentState:
         status="running",
         metadata={},
     )
-    state.messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    state.messages = []
     return state

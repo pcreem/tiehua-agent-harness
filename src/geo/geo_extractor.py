@@ -67,7 +67,7 @@ class GeoExtractor:
         if cls._client is None:
             try:
                 cls._client = create_llm_client(
-                    model="nvidia/nemotron-3.5-super-vl:free",
+                    model="kilo-auto/small",
                     temperature=0.0,
                     max_tokens=256,
                     timeout=10.0,

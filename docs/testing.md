@@ -13,7 +13,7 @@
 執行整合測試需要 Kilo API Key 與網路存取：
 
 ```bash
-python -m pytest tests/test_real_api_integration.py -v
+python -m pytest backend/tests/integration/test_real_api_integration.py -v
 ```
 
 離線單元測試（無需 API Key）：
@@ -41,7 +41,7 @@ python -m pytest backend/tests/ -q
 
 ### 整合測試
 
-`tests/test_real_api_integration.py` 針對每個測試案例：
+`backend/tests/integration/test_real_api_integration.py` 針對每個測試案例：
 
 1. 透過 `HarnessGraphRunner.run()` 執行查詢（多輪對話複用 thread_id）。
 2. 針對故障注入測試（TC019, TC020, TC023）使用子程序隔離，避免背景執行緒污染。
@@ -80,7 +80,7 @@ python -m pytest backend/tests/ -q
 
 | 功能 | 檔案 |
 |------|------|
-| 整合測試 | `tests/test_real_api_integration.py` |
+| 整合測試 | `backend/tests/integration/test_real_api_integration.py` |
 | 測試資料集 | `evaluation/datasets/real_api_tests.json` |
 | 資料集 schema | `evaluation/dataset_schema.json` |
 | API 單元測試 | `backend/tests/api/`、`backend/tests/unit/` |

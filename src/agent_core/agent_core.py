@@ -12,49 +12,56 @@ Rule-based keyword detection and per-tool logic have been moved out of
 this file into dedicated modules. AgentCore now only manages the
 execution lifecycle: safety -> intent -> tool dispatch -> LLM loop ->
 synthesis -> result.
+
+Key correctness fixes (P0/P1):
+- Tool call quota and LLM round limit are managed separately.
+- required_tools_met tracks *successful* execution, not merely called.
+- Multi-intent queries verify each required tool independently.
+- Dedup/cache ownership lives in ToolDispatcher only.
+- Synthesis prompt is single-sourced (no sys_prompt/combined_prompt drift).
+- _synthesize_answer split into Context / Prompt / LLM / Fallback builders.
+- Multi-district attraction filtering supported.
+- Language is resolved once and used consistently end-to-end.
+- Structured fallback uses explicit data, not keyword guessing.
+- RetryPolicy + error classification keeps error reasons.
 """
 
 import json
-import logging
 import os
+import re
+import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
-from src.llm.types import ModelExhaustedError
+from src.llm.client import create_llm_client as create_kilo_llm_client
 from src.agent_core.tool_executor import ToolExecutor
 from src.agent_core.message_formatter import MessageFormatter
 from src.agent_core.intent_router import IntentRouter, IntentType, RouteDecision
-from src.agent_core.tool_dispatcher import ToolDispatcher, ToolResult as DispatcherToolResult
+from src.agent_core.tool_dispatcher import ToolDispatcher
 from src.agent_core.error_handler import ErrorHandler
 from src.agent_core.language_manager import language_manager, LanguageManager
 from src.state import AgentState, initialize_state
 from src.tools import get_tool_registry
-from src.safety import create_guardrails_pipeline, get_guardrails_pipeline, SafetyAction
-from src.geo import resolver, GeoContext
-from src.geo.geo_extractor import geo_extractor, GeoEntity
-from src.observability import (
-    get_logger, get_metrics, get_tracer,
-    trace_agent_run, trace_llm_call, trace_tool_call,
-    agent_logger, tool_logger, llm_logger
-)
-
-
-def make_tool_key(tool_name: str, arguments: Dict[str, Any]) -> str:
-    """Build a deterministic key for a tool call to detect duplicates.
-
-    Different arguments (e.g. city="台北" vs city="高雄") produce different keys,
-    so legitimate distinct calls are not blocked.
-    """
-    import hashlib
-    normalized = json.dumps(arguments, sort_keys=True, ensure_ascii=False)
-    raw = f"{tool_name}:{normalized}"
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
-
-# Import new Kilo-based LLM client
-from src.llm.client import create_llm_client as create_kilo_llm_client
+from src.safety import get_guardrails_pipeline, SafetyAction
+from src.geo import resolver
+from src.observability import get_logger
 
 logger = get_logger(__name__)
+
+# Empty fallback synthesis context used when there is no usable context but a
+# structured rule-based fallback is still required. Kept in one place so the
+# LLM and fallback paths agree on limits (P2-13).
+EMPTY_SYNTHESIS_CONTEXT: Dict[str, Any] = {
+    "context_lines": [],
+    "max_attractions": 5,
+    "max_knowledge": 3,
+}
+
+
+# ---------------------------------------------------------------------------
+# Module-level helpers (backward compatible)
+# ---------------------------------------------------------------------------
 
 # OUT_OF_SCOPE intent code -> 自然中文標籤，避免英文程式變數外露給使用者
 OUT_OF_SCOPE_LABELS_ZH = {
@@ -136,171 +143,1138 @@ def _out_of_scope_message(kind: str, language: str, **kwargs) -> str:
     return template.format(**kwargs)
 
 
-SYSTEM_PROMPT = """你是台灣旅遊助理，專門協助使用者查詢「臺北市」的天氣與景點。
+# ---------------------------------------------------------------------------
+# Tracking / policy helpers (P0/P2)
+# ---------------------------------------------------------------------------
 
-【服務範圍 - 僅限以下兩項】
-可處理：
-1. 查詢臺北市即時天氣與未來 7 天預報（溫度、降雨機率、天氣狀況）
-2. 搜尋臺北市景點（依行政區、類別、關鍵字）
+class RequiredToolsTracker:
+    """Tracks which required tools have been *successfully* executed.
 
-【明確不支援 - 請誠實拒絕】
-- 非臺北市地區查詢（住宿、餐飲、交通、其他縣市景點/天氣）
-- 住宿/飯店/民宿搜尋與預訂
-- 餐廳/美食搜尋與訂位
-- 多站點路線規劃（僅支援兩地點）
-- 多日複雜行程規劃（不提供 Day 1/Day 2 等排程）
-- 未來超過 7 天的天氣預報
-- 大眾運輸時刻表（僅開車路線）
-- 即時房價、票價與預算總規劃
+    A tool is marked "met" only when its execution result reports success
+    *and* returns usable data (not just success=True with empty content).
+    For search_attractions, results are also verified against the searched
+    district/category/keyword so the agent never answers with irrelevant data.
+    """
 
-【常見臺北地標與行政區對照（供參考，非強制）】
-陽明山→士林區/北投區；松菸／松山文創園區→信義區；大稻埕／迪化街→大同區；西門町→萬華區；台北101→信義區；士林夜市→士林區；北投溫泉→北投區。
+    def __init__(
+        self,
+        required_tools: List[str],
+        search_conditions: Optional[Dict[str, Any]] = None,
+    ):
+        self.required: Set[str] = set(required_tools)
+        self.met: Set[str] = set()
+        self.search_conditions: Dict[str, Any] = search_conditions or {}
 
-【工具使用規則】
-- 詢問天氣 → 呼叫 get_weather(city, forecast_days=3)，取得未來 3 天預報；若詢問更遠（如「下週」）可用 forecast_days=7
-- 詢問景點 → 呼叫 search_attractions(city, district/districts, category, exclude_category, query)
-- 「除了…之外」→ 用 exclude_category 排除（例如 exclude_category=["溫泉類」）
-- 多行政區（如「大安或信義區」）→ 用 districts 列表（例如 districts=["大安區","信義區」）
-- 模糊描述（如「雨天室內」、「親子」、「展覽」、「文創」）→ 用 query 全文檢索
-- 同一個問題最多呼叫 3 個工具，不要重複或過度搜尋
-- 多意圖查詢（如同時查詢天氣與景點）：每個意圖呼叫對應必要工具，總數可超過 2，但避免重複呼叫同一工具
-- 拿到工具結果後，立刻生成回答，不要再呼叫工具
-- 若查詢結果為空，誠實告知「沒有找到符合條件的資料」，不要虛構替代內容
+    def mark_met(self, name: str, data: Optional[Dict[str, Any]] = None) -> bool:
+        """Mark a required tool as met if it has usable result data.
 
-【回答規則】
-- 語言：跟著使用者語言走（中文問就中文答）
-- 長度：150-250 字，不要超過 250 字
-- 推薦景點數量：建議列 2-3 個，不要超過 3 個。
-- 必須用工具回傳的真實資料（含 description），禁止虛構景點、細節、房價、票價或任何價格資訊
-- **禁止逐字複製貼上 description 全文**：請根據工具回傳的 description 進行自然摘要，每個景點用 2～3 句話提煉出最大特色（必須完全忠於原文事實，不可腦補），確保句子完整不中斷。
-- 輸出景點名稱時，請將底線 _ 替換為空格或連接號。
-- 若工具結果未提供某欄位（例如票價、營業時間、是否為室內等且描述未提），簡短說明「資料未提供，無法確認」，不得自行推測。**多個景點若都缺少相同欄位，請合併成一句說明，避免重複刷屏**。
-- 加上親切的開場與結尾：開頭先簡單回應使用者的條件（例如：「在北投區除了泡溫泉，還有不少適合親近自然與散步的好去處：」），結尾可自然詢問是否需要查詢其他行政區或天氣。
-- 若問題超出上述服務範圍（如多日行程、多站點路線、住宿預訂），誠實說明無法提供，不要虛構
-- 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），不要使用表情符號（Emoji），不要使用 --- 分隔線，使用簡單段落與數字條列式（1. 2. 3.），讓讀者容易閱讀
-- 不要規劃景點順序、不要規劃多站點路線、不要虛構交通路線，只呈現工具回傳的單一查詢結果。
+        Returns True if the tool was marked met, False if data is missing
+        or unusable (the tool remains unmet).
+        """
+        if name not in self.required:
+            return False
+        if data is None or not self._has_usable_data(name, data):
+            return False
+        self.met.add(name)
+        return True
 
-【嚴禁事項】
-- 嚴禁把工具沒有回傳的景點寫進回答
-- 嚴禁把新北、嘉義、新竹的景點說成是台北
-- 嚴禁在工具結果不足時虛構替代內容
-- 嚴禁虛構房價、票價或任何價格資訊
-- 嚴禁虛構多日行程順序、交通路線或營業時間（僅允許簡單半日路線串聯）
-- 嚴禁承諾無法達成的功能（如多站點路線、住宿預訂、餐廳訂位）
-- 嚴禁輸出表情符號（Emoji）與 --- 分隔線"""
+    @staticmethod
+    def _standardize_district(district: str) -> str:
+        if not district:
+            return ""
+        d = str(district).strip()
+        for suffix in ("區", "区", "District", "district"):
+            d = d.removesuffix(suffix)
+        d = d.strip()
+        return d
 
-# Backward-compatible keyword lists (delegated to IntentRouter in new code).
-WEATHER_KEYWORDS = [
-    "天氣", "氣溫", "下雨", "雨", "天気",
-    "weather", "temperature", "rain", "rainy", "forecast", "°c", "celsius", "fahrenheit",
-    "気温", "降雨", "天候",
-]
+    @staticmethod
+    def _normalize_text(text: str) -> str:
+        """Basic normalization: lowercase, strip, Traditional/Simplified fold."""
+        if not text:
+            return ""
+        t = str(text).strip().lower()
+        fold = {
+            "臺": "台", "裏": "里", "體": "体", "繁": "繁",
+            "簡": "简", "髮": "发", "麵": "面", "溫": "温",
+            "區": "区", "園": "园", "館": "馆",
+        }
+        for trad, simp in fold.items():
+            t = t.replace(trad, simp)
+        return t
 
-ATTRACTION_KEYWORDS = [
-    "景點", "玩", "親子", "古蹟", "歷史", "看海", "海景", "散步", "公園",
-    "自然", "賞鯨", "賞鳥", "鯨", "鳥", "日落",
-    "賞日", "海", "山", "森林", "瀑布", "湖", "河", "溪", "步道", "登山", "踏青",
-    "騎腳踏車", "腳踏車", "自行車", "單車", "騎車", "附近",
-    "一日遊", "兩天一夜", "行程", "安排", "規劃", "出發", "同行",
-    "下雨", "雨天", "避雨",
-    "溫泉", "泡湯", "博物館", "美術館", "科學館", "紀念館", "文化中心", "圖書館", "展演館", "展覽",
-    "夜市", "商圈", "購物", "老街", "商店街", "逛街", "伴手禮",
-    "國家公園", "陽明山", "墾丁", "太魯閣", "雪霸",
-    "國家風景區", "風景區", "遊憩區", "觀景台", "絕景",
-    "休閒農場", "農場", "採果", "農業體驗", "田園", "牧場", "騎馬",
-    "自然風景", "賞景", "山景", "日出", "雲海",
-    "河濱公園", "親水公園", "碼頭", "騎腳踏車", "野餐", "露營", "戶外活動", "遊憩",
-    "體育", "運動", "健身", "游泳池", "棒球場", "運動中心", "體育館", "爬山", "步道",
-    "觀光工廠", "工廠參觀", "產業觀光", "製程體驗", "手作", "DIY", "品牌故事",
-    "都會公園", "市民廣場", "都市公園", "城市綠地",
-    "森林遊樂區", "林場", "森林鐵路", "蹦蹦車", "賞鳥", "賞蝶", "自然導覽", "親子踏青", "健行",
-    "平地森林", "森林公園", "樹林", "自然教育", "觀察",
-    "自然公園", "保育", "自然景觀", "生態系統", "生態",
-    "綠地", "廣場", "植物園", "花園",
-    "遊樂園", "主題樂園", "水上樂園", "摩天輪", "過山車", "娛樂",
-    "原住民", "部落", "泰雅", "阿美", "排灣", "原民", "歌舞", "織布",
-    "客家", "客庄", "桐花", "擂茶", "客家菜", "古厝", "宗祠",
-    "車站", "轉運站", "碼頭", "機場", "高鐵站", "交通樞紐", "候車",
-    "海灘", "沙灘", "濕地", "湖泊", "水庫", "河口", "海岸", "親水", "觀鯨", "賞鳥",
-    "藝術", "美術", "雕塑", "當代藝術", "藝術展覽", "創作", "工藝",
-    "水族館", "動物園", "鳥園", "蝴蝶園", "昆蟲館", "觀賞",
-    "電影院", "KTV", "電玩", "娛樂城", "表演場館", "秀場", "夜生活",
-    "宗教", "廟", "寺", "宮", "祠", "教堂", "信仰", "參拜", "祈福",
-    "文資", "文化資產", "古蹟", "歷史建築", "國定古蹟", "百年歷史", "古老建築", "保存完好",
-    "cycling", "bike", "attraction", "attractions", "sightseeing", "sightsee",
-    "park", "parks", "museum", "museums", "temple", "temples",
-    "hot spring", "onsen", "night market", "shopping",
-    "national park", "theme park", "amusement park",
-    "aquarium", "zoo", "forest recreation", "forest park",
-    "cultural heritage", "historic site",
-    "art museum", "science museum", "leisure farm", "farm",
-    "scenic area", "viewpoint", "river park", "waterfront",
-    "relax", "chill", "family", "kids", "spa",
-    "自転車", "観光", "観光地", "スポット", "公園", "寺", "神社", "ビーチ", "自然", "ハイキング", "アクティビティ",
-    "遊ぶ", "温泉", "博物館", "美術館", "テーマパーク", "遊園地", "水族館", "動物園", "森林", "絶景", "景色", "文化", "歴史", "散歩",
-]
+    def _has_usable_data(self, name: str, data: Optional[Dict[str, Any]]) -> bool:
+        """Check whether a tool result contains usable data.
 
-ACCOMMODATION_KEYWORDS = [
-    "住宿", "飯店", "民宿", "旅館", "露營",
-    "睡覺", "住一晚", "過夜", "歇宿", "住宿處",
-    "睡哪", "住哪", "住的地方", "可以睡", "好睡",
-    "安頓", "落腳", "棲身",
-    "accommodation", "hotel", "hostel", "sleep", "stay", "overnight",
-    "lodging", "where to stay", "place to sleep",
-    "宿泊", "ホテル", "宿", "宿泊施設",
-]
+        For search_attractions, also verifies that at least one result
+        matches the searched district/category/keyword conditions.
+        """
+        # Use unified validator for basic checks
+        if not ToolResultValidator.is_usable(name, data):
+            return False
 
-FOOD_KEYWORDS = [
-    "美食", "餐廳", "小吃", "宵夜", "好吃", "吃", "夜市",
-    "火鍋", "中餐", "西餐", "甜點", "咖啡",
-    "food", "restaurant", "dining", "eat", "meal",
-    "グルメ", "レストラン", "食べる",
-]
+        # For attractions, also verify conditions match
+        if name == "search_attractions":
+            results = data.get("results")
+            if not isinstance(results, list) or len(results) == 0:
+                return False
+            return self._attraction_results_match_conditions(results, data)
 
-EVENT_KEYWORDS = [
-    "活動", "節慶", "展覽", "音樂會", "表演", "祭典", "慶典",
-    "event", "festival", "exhibition", "concert", "performance",
-    "イベント", "祭り", "展覧会", "コンサート",
-]
+        return True
 
-TRANSPORT_KEYWORDS = [
-    "交通", "路線", "開車", "走路", "騎車", "騎腳踏車", "自行車", "單車",
-    "多久", "多遠", "距離", "怎麼去", "怎樣去", "抵達", "到達", "出發", "移動", "路程", "車程",
-    "commute", "travel time", "distance", "route", "drive", "driving", "walk", "walking",
-    "cycle", "cycling", "bike", "how long", "how far", "how to get", "from", "to",
-    "自転車", "交通", "ルート", "距離", "時間", "車で", "歩いて", "自転車で",
-]
+    @staticmethod
+    def filter_attractions(
+        results: List[Dict[str, Any]],
+        searched_districts: List[str],
+        category: Optional[str],
+        keyword: Optional[str],
+        excluded_categories: Optional[List[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Unified attraction filtering used by Tracker, Context Builder, and Fallback.
 
-TRANSPORT_SEPARATORS = ["到", "往", "→", "➔", "至", "抵達", "到達", "從", "from", "to", "から", "まで"]
+        Applies strict validation: district match, category match, and at least
+        half of keyword tokens must match (not ALL tokens), so results are not
+        discarded just because one keyword is absent from the data.
 
-TRANSPORT_CLEAR_QUESTION = [
-    "開車多久", "走路多久", "騎車多久", "多遠", "多長時間", "交通時間", "車程",
-    "怎麼去", "怎樣去", "交通方式",
-    "how long", "how far", "driving time", "walking time", "cycling time", "route",
-    "how to get", "directions",
-    "どれくらい", "どのくらい", "時間", "車で", "歩いて", "ルート",
-]
+        When ``category`` is in ``excluded_categories`` (e.g. query says
+        "除了溫泉之外"), the positive category match is skipped so valid
+        results are not rejected for lacking the excluded category.
+        """
+        if not results:
+            return []
 
-ACTIVITY_KEYWORDS = [
-    "活動", "activity", "アクティビティ", "体験", "參加",
-]
+        searched_districts_std = {
+            RequiredToolsTracker._standardize_district(d) for d in searched_districts if d
+        }
 
-NATURE_KEYWORDS = [
-    "自然", "森林", "nature", "森林浴", "公園", "綠地",
-    "賞鯨", "賞鳥", "鯨", "鳥", "日落", "看日落", "賞日", "海景", "看海",
-    "海", "山", "森林", "瀑布", "湖", "河", "溪", "步道", "登山", "踏青",
-    "sunset", "sea view", "ocean view", "whale", "bird",
-    "日の出", "日の入り", "海景", "絶景",
-]
+        category_norm = RequiredToolsTracker._normalize_text(category) if category else ""
+        keyword_norm = RequiredToolsTracker._normalize_text(keyword) if keyword else ""
+        excluded_norm = {
+            RequiredToolsTracker._normalize_text(c) for c in (excluded_categories or []) if c
+        }
+        import re
+        keyword_tokens = [t for t in re.split(r"[\s，。！？、,.]+", keyword_norm) if t]
 
-RELAX_KEYWORDS = [
-    "躺平", "放鬆", "休息", "發呆", "吹冷氣", "避暑",
-    "溫泉", "spa", "SPA", "按摩", "足療", "汗蒸",
-    "咖啡廳", "書店", "圖書館", "商場", "百貨",
-    "悠閒", "慢活", "偷得浮生半日閒", "療癒", "解壓",
-    "偷懶", "待著", "呆著", "發呆", "不想動", "不想出門",
-]
+        filtered: List[Dict[str, Any]] = []
+        for r in results:
+            # District match
+            if searched_districts_std:
+                r_district = RequiredToolsTracker._standardize_district(r.get("district", ""))
+                if not r_district or r_district not in searched_districts_std:
+                    continue
 
+            # Category match: skip positive match when the requested category is
+            # itself excluded by the query (e.g. "除了溫泉之外").
+            r_category = r.get("category") or r.get("attraction_classes")
+            r_cat_norm = RequiredToolsTracker._normalize_text(
+                str(r_category) if isinstance(r_category, list) else r_category or ""
+            )
+            if category_norm:
+                if category_norm in excluded_norm:
+                    # Category is excluded: do not require results to match it.
+                    pass
+                elif category_norm not in r_cat_norm:
+                    continue
+
+            # Safety: drop results whose primary category is explicitly excluded.
+            if excluded_norm and r_cat_norm and any(
+                exc in r_cat_norm for exc in excluded_norm
+            ):
+                continue
+
+            # Keyword match: require a keyword hit ratio (at least half of the
+            # tokens must match) instead of ALL tokens, so results are not
+            # discarded just because one keyword is absent from the data.
+            if keyword_tokens:
+                r_text = RequiredToolsTracker._normalize_text(" ".join([
+                    str(r.get("name", "")),
+                    str(r.get("description", r.get("desc", ""))),
+                    str(r.get("tags", [])),
+                ]))
+                matched = sum(1 for tok in keyword_tokens if tok and tok in r_text)
+                required_matches = max(1, (len(keyword_tokens) + 1) // 2)
+                if matched < required_matches:
+                    continue
+
+            filtered.append(r)
+
+        return filtered
+
+    @staticmethod
+    def keyword_match_ratio(result_item: Dict[str, Any], keyword: str) -> float:
+        """Return the fraction of keyword tokens found in a result item (0.0-1.0)."""
+        if not keyword:
+            return 1.0
+        import re
+        keyword_norm = RequiredToolsTracker._normalize_text(keyword)
+        keyword_tokens = [t for t in re.split(r"[\s，。！？、,.]+", keyword_norm) if t]
+        if not keyword_tokens:
+            return 1.0
+        r_text = RequiredToolsTracker._normalize_text(" ".join([
+            str(result_item.get("name", "")),
+            str(result_item.get("description", result_item.get("desc", ""))),
+            str(result_item.get("tags", [])),
+        ]))
+        matched = sum(1 for tok in keyword_tokens if tok and tok in r_text)
+        return matched / len(keyword_tokens)
+
+    def _attraction_results_match_conditions(
+        self, results: List[Dict[str, Any]], data: Dict[str, Any]
+    ) -> bool:
+        """Verify attraction results satisfy searched district/category/keyword.
+
+        Uses the unified filter to check if at least one result matches.
+        """
+        conditions = self.search_conditions
+        if not conditions:
+            return True
+
+        searched_districts = conditions.get("searched_districts") or []
+        category = conditions.get("category") or data.get("category")
+        keyword = conditions.get("keyword") or data.get("query")
+        excluded_categories = conditions.get("exclude_categories") or []
+
+        filtered = RequiredToolsTracker.filter_attractions(
+            results, searched_districts, category, keyword, excluded_categories
+        )
+        return len(filtered) > 0
+
+    @property
+    def unmet(self) -> Set[str]:
+        return self.required - self.met
+
+    @property
+    def all_met(self) -> bool:
+        return self.required.issubset(self.met)
+
+    @property
+    def has_required(self) -> bool:
+        return bool(self.required)
+
+
+from src.agent_core.retry_policy import RetryPolicy
+
+
+class ToolResultValidator:
+    """Unified validation for tool results.
+
+    Single source of truth for determining if a tool result contains usable data.
+    Used by RequiredToolsTracker, ToolDispatcher, and _determine_status().
+    """
+
+    @staticmethod
+    def is_usable(name: str, result: Optional[Dict[str, Any]]) -> bool:
+        """Check whether a tool result contains usable data."""
+        if not result or not isinstance(result, dict):
+            return False
+        if not result.get("success", False):
+            return False
+
+        if name == "get_weather":
+            return bool(result.get("city")) and (
+                result.get("temperature") is not None
+                or result.get("weather_description")
+                or result.get("weather")
+            )
+
+        if name == "search_attractions":
+            results = result.get("results")
+            return isinstance(results, list) and len(results) > 0
+
+        return True
+
+    @staticmethod
+    def matches_keyword(result_item: Dict[str, Any], keyword: str) -> bool:
+        """Check if a result item matches the keyword using word-level matching.
+
+        Delegates to RequiredToolsTracker.filter_attractions so there is a
+        single source of truth for keyword validation across context building
+        and tracking.
+        """
+        if not keyword:
+            return True
+        filtered = RequiredToolsTracker.filter_attractions(
+            [dict(result_item)], [], None, keyword, None
+        )
+        return len(filtered) > 0
+
+
+class AnswerSynthesizer:
+    """Unified answer synthesis component.
+
+    Consolidates context building, prompt construction, LLM generation,
+    and fallback generation into a single cohesive component.
+    """
+
+    def __init__(self, agent_core: "AgentCore"):
+        self.agent = agent_core
+        self.language_manager = agent_core.language_manager
+
+    def build_context(self, state, language: str, intents: List[str]) -> List[str]:
+        """Build context from tool results (weather + attractions)."""
+        context_parts: List[str] = []
+        lb = self.agent._context_labels(language)
+
+        last_decision = state.metadata.get("last_decision")
+        if last_decision is not None:
+            out_of_service_entities = list(getattr(last_decision, "metadata", {}).get("out_of_service_entities", []))
+        else:
+            out_of_service_entities = list(state.metadata.get("out_of_service_entities", []))
+        if out_of_service_entities:
+            entities_str = "、".join(out_of_service_entities)
+            context_parts.append(
+                f"{lb.get('out_of_scope', '服務範圍說明')}: "
+                f"{entities_str} 不在本服務涵蓋範圍內（僅限臺北市），無法提供該地區的天氣與景點資訊。"
+            )
+
+        if last_decision is not None:
+            intents = list(getattr(last_decision, "intents", [])) or intents
+
+        context_parts.extend(self._build_weather_context(state, language, lb, intents))
+        context_parts.extend(self._build_attraction_context(state, language, lb, intents))
+        return context_parts
+
+    def _format_weather(self, wd: Dict[str, Any], language: str, lb: Dict[str, str]) -> str:
+        """Format a single weather result into a context line."""
+        city = wd.get("city", "")
+        temp = wd.get("temperature")
+        weather = self.agent._translate_value(
+            wd.get("weather_description") or wd.get("weather", ""), language
+        )
+        precip = wd.get("precipitation_probability")
+        src = wd.get("source", "open-meteo")
+        updated_at = (
+            wd.get("updated_at")
+            or wd.get("observation_time")
+            or wd.get("time")
+        )
+        if updated_at:
+            now_str = str(updated_at)
+        else:
+            now_str = lb.get("updated_at_unknown", "更新時間未知")
+        wi = lb["weather"].format(city=city) + f" {weather}, {lb['temperature']} {temp}°C"
+        if precip is not None:
+            wi += f", {lb['precipitation']} {precip}%"
+        wi += f" ({lb.get('data_source', '資料來源')} {src}, {lb.get('updated_at', '更新於')} {now_str})"
+        daily = wd.get("daily_forecast") or []
+        if daily:
+            wi += f" {lb.get('forecast_header', '未來預報：')}"
+            for day in daily:
+                date = day.get("date", "")
+                tmax = day.get("temperature_max")
+                tmin = day.get("temperature_min")
+                pp = day.get("precipitation_probability_max")
+                wdesc = day.get("weather_description", "")
+                wdesc_t = self.agent._translate_value(wdesc, language)
+                wi += f" {date} {wdesc_t} {tmin}-{tmax}°C, {lb['precipitation']} {pp}%;"
+        return wi
+
+    def _build_weather_context(self, state, language: str, lb: Dict[str, str], intents: List[str]) -> List[str]:
+        """Build weather context part from all get_weather tool results.
+
+        Aggregates every successful result (deduped by city, latest kept) so
+        multi-intent runs do not lose earlier weather data.
+        """
+        if "weather" not in intents or not state.has_called_tool("get_weather"):
+            return []
+        weather_results = [
+            r for r in state.get_tool_results("get_weather")
+            if r and r.get("success")
+        ]
+        if not weather_results:
+            return []
+        # Dedup by city, keeping the latest result per city.
+        latest_by_city: Dict[str, Dict[str, Any]] = {}
+        for wd in weather_results:
+            latest_by_city[wd.get("city", "")] = wd
+        lines = [self._format_weather(wd, language, lb) for wd in latest_by_city.values()]
+        return lines
+
+    def _build_attraction_context(self, state, language: str, lb: Dict[str, str], intents: List[str]) -> List[str]:
+        """Build attraction context from all search_attractions tool results.
+
+        Each search call's results are filtered independently with its own
+        searched_districts / category / keyword, then merged and deduped by
+        name. This avoids the bug where keywords[0] was applied to results
+        from every call.
+        """
+        if "attraction" not in intents or not state.has_called_tool("search_attractions"):
+            return []
+        city = ""
+        category = ""
+        any_empty = False
+        all_filtered: List[Dict[str, Any]] = []
+        for ad in state.get_tool_results("search_attractions"):
+            if not ad or not ad.get("success"):
+                continue
+            city = city or ad.get("city", "")
+            category = category or ad.get("category", "")
+            raw = ad.get("results", []) or []
+            if not raw:
+                any_empty = True
+                continue
+            metadata = ad.get("metadata") or {}
+            districts = metadata.get("searched_districts") or []
+            if not districts:
+                sd_single = metadata.get("searched_district")
+                districts = [sd_single] if sd_single else []
+            kw = metadata.get("keyword") or metadata.get("query") or ad.get("query")
+            cat = metadata.get("category") or ad.get("category") or category
+            excluded_cats = metadata.get("exclude_categories") or []
+            # Filter each call's results with its own conditions.
+            filtered = RequiredToolsTracker.filter_attractions(
+                raw, districts, cat, kw, excluded_cats
+            )
+            all_filtered.extend(filtered)
+
+        if not all_filtered:
+            if any_empty:
+                return [lb["attractions_none"].format(city=city or "", category=category or "")]
+            return []
+
+        # Dedup by name, keeping the first occurrence.
+        seen_names: Set[str] = set()
+        deduped: List[Dict[str, Any]] = []
+        for r in all_filtered:
+            rname = str(r.get("name", ""))
+            if not rname or rname in seen_names:
+                continue
+            seen_names.add(rname)
+            deduped.append(r)
+
+        # 選取不同類別的景點，避免推薦內容過度相似（最多 3 個）。
+        selected: List[Dict[str, Any]] = []
+        seen_cats: Set[str] = set()
+        selected_names: Set[str] = set()
+        for r in deduped:
+            if len(selected) >= 3:
+                break
+            rname = str(r.get("name", ""))
+            if not rname or rname in selected_names:
+                continue
+            r_category = r.get("category") or r.get("attraction_classes")
+            r_cat = (
+                r_category[0]
+                if isinstance(r_category, list) and r_category
+                else (r_category or "")
+            )
+            r_cat_norm = RequiredToolsTracker._normalize_text(str(r_cat))
+            if r_cat_norm and r_cat_norm in seen_cats:
+                continue
+            selected.append(r)
+            selected_names.add(rname)
+            if r_cat_norm:
+                seen_cats.add(r_cat_norm)
+
+        # 多樣性選取不足時，補回其餘未選景點直到 3 個。
+        if len(selected) < 3:
+            for r in deduped:
+                if len(selected) >= 3:
+                    break
+                rname = str(r.get("name", ""))
+                if not rname or rname in selected_names:
+                    continue
+                selected.append(r)
+                selected_names.add(rname)
+
+        spots = []
+        for i, r in enumerate(selected, 1):
+            name = self.agent._translate_value(
+                r.get("name", lb["unknown"]), language
+            )
+            dist = self.agent._translate_value(
+                r.get("district", ""), language
+            )
+            desc = self.agent._translate_value(
+                r.get("description", r.get("desc", "")), language
+            )
+            cat = self.agent._translate_value(
+                r.get("category", ""), language
+            )
+            dist_part = (
+                lb['district_suffix'].format(district=dist)
+                if dist and dist.lower() != "unknown"
+                else ""
+            )
+            cat_part = f"｜{cat}" if cat and cat.lower() not in ("", "unknown", "n/a") else ""
+            desc_part = f"：{desc[:80]}" if desc and desc.lower() not in ("", "unknown", "n/a") else ""
+            spots.append(f"{i}. {name}{dist_part}{cat_part}{desc_part}")
+        return [lb["attractions_header"] + "\n" + "\n".join(spots)]
+
+    def simplify_context(self, context_parts: List[str], language: str,
+                         max_attractions: int = 5, max_knowledge: int = 3) -> Dict[str, Any]:
+        """Simplify context for LLM input to reduce token usage."""
+        lb = self.agent._context_labels(language)
+        simplified: List[str] = []
+
+        for part in context_parts:
+            if part.startswith(lb.get("weather", "天氣")) or "天氣" in part[:10]:
+                simplified.append(part)
+                continue
+            if part.startswith(lb.get("attractions_header", "景點")) or "景點" in part[:10]:
+                lines = part.split("\n")
+                header = lines[0] if lines else ""
+                simplified.append(header)
+                count = 0
+                for line in lines[1:]:
+                    if count >= max_attractions:
+                        break
+                    if line.strip():
+                        simplified.append(line[:120])
+                        count += 1
+                continue
+            if part.startswith(lb.get("knowledge_header", "相關")) or "資訊" in part[:10]:
+                lines = part.split("\n")
+                header = lines[0] if lines else ""
+                simplified.append(header)
+                count = 0
+                for line in lines[1:]:
+                    if count >= max_knowledge:
+                        break
+                    if line.strip():
+                        simplified.append(line[:100])
+                        count += 1
+                continue
+            simplified.append(part[:200])
+
+        return {
+            "context_lines": simplified,
+            "max_attractions": max_attractions,
+            "max_knowledge": max_knowledge,
+        }
+
+    def build_synthesis_prompt(self, state, context_text: str, user_query: str,
+                               language: str, language_name: str, role_tone: str,
+                               has_weather: bool, has_attractions_results: bool,
+                               has_attractions_none: bool) -> str:
+        """Build the synthesis prompt (single source of truth)."""
+        try:
+            base_system_prompt = self.agent.prompt_manager.compose_system_prompt(state)
+        except Exception as exc:
+            logger.warning("PromptManager compose_system_prompt failed in synthesis: %s, using minimal fallback", exc)
+            base_system_prompt = (
+                f"你是台灣旅遊助理，專門協助使用者查詢「臺北市」的天氣與景點。\n"
+                f"回答長度 150-250 字，繁體中文，不使用 Markdown/Emoji。\n"
+                f"僅支援天氣查詢與景點搜尋，不支援住宿/餐飲/交通/多站點路線/多日行程。"
+            )
+
+        sys_prompt_lines = [
+            base_system_prompt,
+            "",
+            f"角色語氣：{role_tone}",
+            "",
+            "根據以下參考資訊與用戶提問，生成一份溫暖、實用、有條理的旅遊建議回覆：",
+            "",
+            "參考資訊：",
+            context_text,
+            "",
+            "用戶提問：" + user_query,
+            "",
+            "回覆規則（嚴格遵守）：",
+            "1. 使用繁體中文；可使用 Markdown 表格與簡單條列，可使用表情符號。",
+            "2. 必須逐項回應使用者需求；使用者指定天數與景點數量時，必須完整呈現該數量；資料不足時應明確說明。",
+            "3. 僅使用工具回傳的真實資料，禁止虛構景點、價格或工具未提供的數據；不得以目前天氣代替未來天氣預報。",
+            "4. 天氣：以 Markdown 表格依日期呈現未來預報，欄位為 日期、天氣、最高/最低溫、降雨機率，並在表下標註資料來源與更新時間。",
+            "5. 景點：推薦使用者指定數量的景點（未指定時最多 3 個），每個包含名稱、行政區、景點特色及推薦理由；優先選擇不同類型的景點，避免內容過度相似；推薦理由必須根據景點資料與天氣，不得自行編造景點屬性，不得自行推測室內、戶外或半室內屬性，不得自行推測雨天適合程度，不得將景點周邊設施當成景點本身屬性；歷史介紹精簡，避免大量複製原始描述。",
+            "6. 若使用者要求依天氣推薦，應結合天氣資訊說明（僅引用工具回傳的降雨機率與天氣狀況）；資料不足時應明確說明限制。",
+            "7. 最後提供一句實用的整體建議（例如降雨較高時建議優先安排室內活動）。",
+            "",
+            "內容可用性（依實際資料輸出對應區塊，不要輸出空區塊）：",
+        ]
+        if has_weather:
+            sys_prompt_lines.append("- 天氣摘要：若有天氣資訊，先以表格呈現未來逐日預報（日期、天氣、最高/最低溫、降雨機率），並標註資料來源與更新時間；不得以目前天氣代替未來預報。")
+        if has_attractions_results:
+            sys_prompt_lines.append("- 景點推薦：列出參考資訊中的景點，每個包含名稱、行政區、類別特色及推薦理由，並與天氣條件搭配說明。")
+        if has_attractions_none:
+            sys_prompt_lines.append("- 查無結果：誠實說明未找到符合條件的景點，並建議使用者調整條件（例如更換分類或行政區）。")
+        sys_prompt_lines.append("- 結尾：提供一句實用的旅遊建議；資料不足時誠實說明並建議調整查詢條件。")
+        return "\n".join(sys_prompt_lines)
+
+    def generate_with_llm(self, state, context_text: str, user_query: str,
+                          language: str, language_name: str, role_tone: str,
+                          has_weather: bool, has_attractions_results: bool,
+                          has_attractions_none: bool) -> Optional[str]:
+        """Generate answer using LLM with retry policy.
+
+        Uses structured context parts for token-aware progressive trimming.
+        Avoids repeated simplify_context() calls that break structure.
+        """
+        from src.llm.types import LLMMessage
+
+        policy = self.agent.retry_policy
+        start_time = time.monotonic()
+        last_error: Optional[Exception] = None
+        MAX_PROMPT_TOKENS = 3000
+
+        def estimate_tokens(text: str) -> int:
+            """Improved token estimation with safety buffer.
+
+            Rough estimation:
+            - Chinese characters: ~1.5-2 tokens each
+            - English words: ~1 token per word
+            - Numbers/punctuation: ~1 token each
+            Using 2 chars per token for Chinese-heavy text with 1.5x safety buffer.
+            """
+            if not text:
+                return 0
+            # Count Chinese characters (CJK unified ideographs)
+            import re
+            chinese_chars = len(re.findall(r'[\u4e00-\u9fff]', text))
+            other_chars = len(text) - chinese_chars
+            # Chinese: ~2 tokens/char, English: ~0.25 tokens/char (4 chars/word)
+            estimated = chinese_chars * 2 + other_chars * 0.25
+            # Apply 1.5x safety buffer
+            return max(1, int(estimated * 1.5))
+
+        def build_prompt(ctx_text: str) -> str:
+            return self.build_synthesis_prompt(
+                state, ctx_text, user_query, language,
+                language_name, role_tone,
+                has_weather, has_attractions_results, has_attractions_none,
+            )
+
+        # Get original structured context parts once (not lines)
+        last_decision = state.metadata.get("last_decision")
+        if isinstance(last_decision, dict):
+            intents = last_decision.get("intents", [])
+        else:
+            intents = getattr(last_decision, "intents", [])
+        if not intents:
+            intents = state.metadata.get("intent_classification", {}).get("intents", [])
+        original_context_parts = self.build_context(state, language, intents)
+
+        def _count_attraction_lines(ctx_parts: List[str]) -> int:
+            """Count attraction entries in context parts (lines starting with a number)."""
+            count = 0
+            for part in ctx_parts:
+                for line in part.split("\n"):
+                    stripped = line.strip()
+                    if stripped and stripped[0].isdigit() and "." in stripped[:5]:
+                        count += 1
+            return count
+
+        def _requested_attraction_count() -> int:
+            """Infer requested attraction count from query (e.g. '3個', '三個')."""
+            q = (user_query or "").lower()
+            m = re.search(r'(\d+)\s*個', q)
+            if m:
+                try:
+                    return int(m.group(1))
+                except ValueError:
+                    pass
+            cn = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "兩": 2}
+            for ch, val in cn.items():
+                if ch + "個" in q:
+                    return val
+            return 0
+
+        def trim_context_parts(ctx_parts: List[str], max_attractions: int, max_knowledge: int) -> str:
+            """Trim structured context parts progressively.
+
+            Core principle: never reduce user-requested attractions as the first
+            sacrifice. Keep attraction name/district/category intact, only shorten
+            the description when token budget is tight.
+            """
+            lb = self.agent._context_labels(language)
+            kept = []
+            attr_count = 0
+            know_count = 0
+            weather_label = lb.get("weather", "天氣")
+            attractions_header = lb.get("attractions_header", "景點")
+            knowledge_header = lb.get("knowledge_header", "相關")
+
+            for part in ctx_parts:
+                lines = part.split("\n")
+                if part.startswith(weather_label) or "天氣" in part[:10]:
+                    kept.append(part)  # Keep full weather
+                elif part.startswith(attractions_header) or "景點" in part[:10]:
+                    kept.append(lines[0])  # Keep header
+                    for line in lines[1:]:
+                        if attr_count >= max_attractions:
+                            break
+                        if line.strip():
+                            # Preserve attraction name/district/category prefix,
+                            # only shorten the description part.
+                            desc_sep = "："
+                            if desc_sep in line:
+                                prefix, _, desc = line.partition(desc_sep)
+                                kept.append(
+                                    f"{prefix}{desc_sep}{desc[:80]}"
+                                    + ("…" if len(desc) > 80 else "")
+                                )
+                            else:
+                                kept.append(line[:200])
+                            attr_count += 1
+                elif part.startswith(knowledge_header) or "資訊" in part[:10]:
+                    kept.append(lines[0])  # Keep header
+                    for line in lines[1:]:
+                        if know_count >= max_knowledge:
+                            break
+                        if line.strip():
+                            kept.append(line[:100])
+                            know_count += 1
+                else:
+                    kept.append(part[:200])  # Truncate other parts
+            return "\n".join(kept)
+
+        # Progressive trim levels: (max_attractions, max_knowledge)
+        # Core principle: never reduce user-requested attractions as the first
+        # sacrifice. Only trim knowledge first, then weather/detail length.
+        trim_levels = [(3, 2), (3, 1), (3, 0)]
+        trim_level_idx = 0
+
+        for attempt in range(policy.max_attempts):
+            elapsed = time.monotonic() - start_time
+            if elapsed > policy.max_total_time:
+                break
+            remaining = max(0, policy.max_total_time - elapsed)
+
+            try:
+                # Apply current trim level
+                max_attr, max_know = trim_levels[min(trim_level_idx, len(trim_levels) - 1)]
+
+                # Debug: count attractions in original context before trim
+                original_attr_count = _count_attraction_lines(original_context_parts)
+                current_context = trim_context_parts(original_context_parts, max_attr, max_know)
+                after_attr_count = _count_attraction_lines([current_context])
+                combined_prompt = build_prompt(current_context)
+                est_tokens = estimate_tokens(combined_prompt)
+
+                logger.debug(
+                    "[Attraction Debug] requested=%d tool_returned=%d "
+                    "context_before_trim=%d context_after_trim=%d "
+                    "trim_level=%d/%d est_tokens=%d max_tokens=%d",
+                    _requested_attraction_count(),
+                    original_attr_count,
+                    original_attr_count,
+                    after_attr_count,
+                    trim_level_idx,
+                    len(trim_levels) - 1,
+                    est_tokens,
+                    MAX_PROMPT_TOKENS,
+                )
+
+                # If still too long, move to next trim level for this attempt
+                while estimate_tokens(combined_prompt) > MAX_PROMPT_TOKENS and trim_level_idx < len(trim_levels) - 1:
+                    trim_level_idx += 1
+                    max_attr, max_know = trim_levels[trim_level_idx]
+                    current_context = trim_context_parts(original_context_parts, max_attr, max_know)
+                    after_attr_count = _count_attraction_lines([current_context])
+                    combined_prompt = build_prompt(current_context)
+                    est_tokens = estimate_tokens(combined_prompt)
+
+                    logger.debug(
+                        "[Attraction Debug] trim_level_advanced=%d context_after_trim=%d "
+                        "est_tokens=%d reason=token_budget",
+                        trim_level_idx,
+                        after_attr_count,
+                        est_tokens,
+                    )
+
+                response = self.agent.llm_client.complete(
+                    messages=[LLMMessage.user(combined_prompt)],
+                    temperature=0.5,
+                )
+                content = response.content or ""
+                finish_reason = getattr(response, "finish_reason", None)
+
+                if content.strip():
+                    return content.strip()
+
+                if finish_reason == "length":
+                    last_error = RuntimeError("LLM output truncated (finish_reason=length)")
+                    if attempt < policy.max_attempts - 1:
+                        # Move to next trim level for next attempt
+                        trim_level_idx = min(trim_level_idx + 1, len(trim_levels) - 1)
+                        remaining_time = max(0, policy.max_total_time - (time.monotonic() - start_time))
+                        delay = min(policy.delay_for(attempt), remaining_time)
+                        if delay > 0:
+                            time.sleep(delay)
+                        continue
+                    break
+                else:
+                    last_error = RuntimeError(f"LLM returned empty content (finish_reason={finish_reason})")
+                    if attempt < policy.max_attempts - 1:
+                        remaining_time = max(0, policy.max_total_time - (time.monotonic() - start_time))
+                        delay = min(policy.delay_for(attempt), remaining_time)
+                        if delay > 0:
+                            time.sleep(delay)
+                        continue
+                    break
+
+            except Exception as exc:
+                last_error = exc
+                exc_str = str(exc).lower()
+                is_auth_error = any(k in exc_str for k in [
+                    "401", "unauthorized", "invalid api key", "authentication",
+                ])
+                is_rate_limit = any(k in exc_str for k in [
+                    "429", "rate limit", "too many requests", "quota exceeded",
+                ])
+                is_timeout = any(k in exc_str for k in [
+                    "timeout", "timed out", "deadline exceeded",
+                ])
+                is_retryable = is_rate_limit or is_timeout or not is_auth_error
+
+                if is_auth_error:
+                    logger.error("LLM authentication error (not retryable): %s", str(exc))
+                    break
+
+                if attempt < policy.max_attempts - 1 and is_retryable:
+                    remaining_time = max(0, policy.max_total_time - (time.monotonic() - start_time))
+                    delay = min(policy.delay_for(attempt), remaining_time)
+                    if delay > 0:
+                        time.sleep(delay)
+                    continue
+                break
+
+        if last_error:
+            logger.warning(
+                "LLM synthesis exhausted after %d attempts: %s",
+                policy.max_attempts, str(last_error),
+            )
+        return None
+
+    def build_fallback(self, synthesis_context: Dict[str, Any], language: str,
+                       state: Optional["AgentState"] = None) -> str:
+        """Build structured fallback answer from tool results using unified filtering."""
+        if state is None:
+            return self.agent._no_info_message(language)
+
+        lb = self.agent._context_labels(language)
+        attractions_header = lb.get("attractions_header", "景點推薦")
+        sections: List[str] = []
+
+        # 使用者要求的景點數量，用於資料不足時的誠實說明。
+        required_qty: Optional[int] = None
+        q = (state.query or "").lower()
+        m = re.search(r'(\d+)\s*個', q)
+        if m:
+            try:
+                required_qty = int(m.group(1))
+            except ValueError:
+                required_qty = None
+        if required_qty is None:
+            cn = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "兩": 2}
+            for ch, val in cn.items():
+                if ch + "個" in q or ch + "間" in q or ch + "家" in q:
+                    required_qty = val
+                    break
+
+        # Classify by tool name from state.tool_results (structured, not text).
+        weather_lines: List[str] = []
+        attraction_lines: List[str] = []
+
+        # 判斷是否為雨天，用於景點推薦理由（室內優先 vs 戶外）。
+        max_precip: Optional[float] = None
+        for tr in state.tool_results:
+            result = tr.get("result", {}) or {}
+            if tr.get("name") == "get_weather" and result.get("success"):
+                p = result.get("precipitation_probability")
+                if p is not None:
+                    try:
+                        pv = float(p)
+                        if max_precip is None or pv > max_precip:
+                            max_precip = pv
+                    except (TypeError, ValueError):
+                        pass
+        rainy = max_precip is not None and max_precip >= 40
+
+        for tr in state.tool_results:
+            result = tr.get("result", {}) or {}
+            if not result.get("success", False):
+                continue
+            name = tr.get("name", "")
+            if name == "get_weather":
+                city = result.get("city", "")
+                temp = result.get("temperature")
+                weather_desc = result.get("weather_description") or result.get("weather", "")
+                precip = result.get("precipitation_probability")
+                src = result.get("source", "open-meteo")
+                wl = lb["weather"].format(city=city) + f" {weather_desc}, {lb['temperature']} {temp}°C"
+                if precip is not None:
+                    wl += f", {lb['precipitation']} {precip}%"
+                wl += f" ({lb.get('data_source', '資料來源')} {src})"
+                daily = result.get("daily_forecast") or []
+                if daily:
+                    wl += " | 未來預報："
+                    for day in daily:
+                        date = day.get("date", "")
+                        tmax = day.get("temperature_max")
+                        tmin = day.get("temperature_min")
+                        pp = day.get("precipitation_probability_max")
+                        wdesc = day.get("weather_description", "")
+                        wl += f" {date} {wdesc} {tmin}-{tmax}°C, {lb['precipitation']} {pp}%;"
+                weather_lines.append(wl)
+            elif name == "search_attractions":
+                # Apply unified filtering (same as RequiredToolsTracker and context building)
+                raw_results = result.get("results", []) or []
+                city = result.get("city", "")
+                
+                # Get search conditions from metadata for filtering
+                metadata = result.get("metadata") or {}
+                searched_districts = metadata.get("searched_districts") or []
+                if not searched_districts:
+                    sd_single = metadata.get("searched_district")
+                    searched_districts = [sd_single] if sd_single else []
+                
+                category = metadata.get("category") or result.get("category")
+                keyword = metadata.get("keyword") or result.get("query")
+                excluded_cats = metadata.get("exclude_categories") or []
+
+                # Apply unified filtering
+                filtered_results = self._filter_attractions(
+                    raw_results, searched_districts, category, keyword, excluded_cats, language, lb
+                )
+
+                if not filtered_results:
+                    continue
+
+                # P1-10: Deduplicate by name, prefer different categories, and cap
+                # total at 3 (consistent with the LLM path).
+                seen_names: Set[str] = set()
+                selected: List[Dict[str, Any]] = []
+                seen_cats: Set[str] = set()
+                for r in filtered_results:
+                    if len(selected) >= 3:
+                        break
+                    rname = self.agent._translate_value(
+                        r.get("name", lb.get("unknown", "未知")), language
+                    )
+                    if not rname or rname in seen_names:
+                        continue
+                    r_category = r.get("category") or r.get("attraction_classes")
+                    r_cat = (
+                        r_category[0]
+                        if isinstance(r_category, list) and r_category
+                        else (r_category or "")
+                    )
+                    r_cat_norm = RequiredToolsTracker._normalize_text(str(r_cat))
+                    if r_cat_norm and r_cat_norm in seen_cats:
+                        continue
+                    selected.append(r)
+                    seen_names.add(rname)
+                    if r_cat_norm:
+                        seen_cats.add(r_cat_norm)
+                # 多樣性選取不足時，補回其餘未選景點直到 3 個。
+                if len(selected) < 3:
+                    for r in filtered_results:
+                        if len(selected) >= 3:
+                            break
+                        rname = self.agent._translate_value(
+                            r.get("name", lb.get("unknown", "未知")), language
+                        )
+                        if not rname or rname in seen_names:
+                            continue
+                        selected.append(r)
+                        seen_names.add(rname)
+
+                all_entries: List[tuple] = []  # (district, entry)
+                for r in selected:
+                    rname = self.agent._translate_value(
+                        r.get("name", lb.get("unknown", "未知")), language
+                    )
+                    rdist = self.agent._translate_value(
+                        r.get("district", ""), language
+                    ) or lb.get("district_unknown", "未分類")
+                    rdesc = self.agent._translate_value(
+                        r.get("description", r.get("desc", "")), language
+                    )
+                    if len(rdesc) > 200:
+                        rdesc = rdesc[:197] + "..."
+                    rcat = self.agent._translate_value(r.get("category", ""), language)
+                    cat_part = (
+                        f"〔{rcat}〕"
+                        if rcat and rcat.lower() not in ("", "unknown", "n/a")
+                        else ""
+                    )
+                    reason = AnswerSynthesizer._attraction_feature_reason(
+                        r, rainy, language
+                    )
+                    if rdesc:
+                        # 控制景點描述在 2～3 句以內，避免大量歷史背景。
+                        sentences = [s for s in re.split(r'(?<=[。！？])', rdesc) if s.strip()]
+                        short_desc = "".join(sentences[:3])
+                        if len(short_desc) > 150:
+                            short_desc = short_desc[:147] + "..."
+                        entry = f"{rname}{cat_part}：{short_desc}。{reason}"
+                    else:
+                        entry = f"{rname}{cat_part}：{reason}"
+                    all_entries.append((rdist, entry))
+
+                # Cap total attractions to 3 (not per district).
+                for i, (rdist, entry) in enumerate(all_entries[:3], 1):
+                    district_label = (
+                        lb.get("district_suffix", "（{district}）").format(
+                            district=rdist
+                        )
+                        if rdist != lb.get("district_unknown", "未分類")
+                        else ""
+                    )
+                    attraction_lines.append(
+                        f"{i}. {district_label}{entry}"
+                    )
+
+        # No need to re-classify context_lines using text matching.
+        # All content is already classified by tool name from state.tool_results above.
+        # This avoids fragile text-based classification.
+
+        # Build opening context from searched district / excluded category.
+        opening = ""
+        if attraction_lines:
+            excluded = []
+            for tr in state.tool_results:
+                result = tr.get("result", {}) or {}
+                if tr.get("name") == "search_attractions":
+                    md = result.get("metadata") or {}
+                    excluded.extend(md.get("exclude_categories") or md.get("exclude_category") or [])
+            excluded = list(dict.fromkeys(excluded))
+            district = (
+                state.metadata.get("district")
+                or (state.metadata.get("intent_classification", {}) or {}).get("district")
+                or ""
+            )
+            if excluded:
+                excluded_str = "、".join(excluded)
+                if district:
+                    opening = f"為您找到「{district}」除了「{excluded_str}」之外的景點推薦。"
+                else:
+                    opening = f"為您找到除了「{excluded_str}」之外的景點推薦。"
+            elif district:
+                opening = f"為您找到「{district}」的景點推薦。"
+
+        # Assemble sections in a stable order: opening, weather, attractions, closing.
+        ordered: List[str] = []
+        if opening:
+            ordered.append(opening)
+        if weather_lines:
+            ordered.append(" | ".join(weather_lines))
+            # 實際的旅遊建議，取代不相關的「查詢未來七天天氣」邀請。
+            if rainy:
+                ordered.append(
+                    "未來降雨機率較高，建議優先安排室內活動；降雨較低時段再考慮戶外景點。"
+                )
+            else:
+                ordered.append(
+                    "天氣較穩定，適合安排戶外景點，出發前仍建議再次確認降雨情況。"
+                )
+        if attraction_lines:
+            ordered.append(attractions_header + "\n" + "\n".join(attraction_lines))
+            if required_qty and len(attraction_lines) < required_qty:
+                ordered.append(
+                    f"目前僅取得 {len(attraction_lines)} 筆符合條件的景點資料，數量不足以提供 {required_qty} 個推薦，未自行補上未經查證的景點。"
+                )
+        if ordered:
+            if weather_lines or attraction_lines:
+                ordered.append(
+                    "如需更多景點，可嘗試更換行政區或景點類別再查詢。"
+                )
+
+        if not ordered:
+            return self.agent._no_info_message(language)
+        return "\n\n".join(ordered)
+
+    def _filter_attractions(self, results: List[Dict], searched_districts: List[str],
+                            category: Optional[str], keyword: Optional[str],
+                            excluded_categories: Optional[List[str]],
+                            language: str, lb: Dict[str, str]) -> List[Dict]:
+        """Apply unified attraction filtering using RequiredToolsTracker's shared filter."""
+        return RequiredToolsTracker.filter_attractions(
+            results, searched_districts, category, keyword, excluded_categories
+        )
+
+    @staticmethod
+    def _attraction_feature_reason(
+        r: Dict[str, Any], rainy: bool, language: str
+    ) -> str:
+        """根據天氣資料產生簡短推薦建議（不斷言景點室內/戶外屬性）。"""
+        if language != "zh-TW":
+            if rainy:
+                return "Rain probability is high; bring rain gear and check real-time conditions."
+            return "Best visited when weather is stable."
+        if rainy:
+            return "未來降雨機率較高，建議攜帶雨具並關注即時降雨情況。"
+        return "建議選擇天氣穩定的時段前往。"
+
+    def synthesize(self, state) -> str:
+        """Main entry point for answer synthesis."""
+        state.metadata.setdefault("role", self.agent.default_role)
+        state.metadata.setdefault("output_format", self.agent.default_output_format)
+
+        language = state.language or "zh-TW"
+        language_name = self.language_manager.name(language)
+        role_name = state.metadata.get("role", self.agent.default_role)
+        resolved_lang = self.language_manager.resolve(language)
+        if resolved_lang == "en":
+            role_tone = self.agent._ROLE_TONE_EN.get(role_name, self.agent._ROLE_TONE_EN["local_guide"])
+        elif resolved_lang == "ja":
+            role_tone = self.agent._ROLE_TONE_JA.get(role_name, self.agent._ROLE_TONE_JA["local_guide"])
+        else:
+            role_tone = self.agent._ROLE_TONE.get(role_name, self.agent._ROLE_TONE["local_guide"])
+
+        # Build context from tool results.
+        last_decision = state.metadata.get("last_decision")
+        if last_decision is not None:
+            intents: List[str] = list(getattr(last_decision, "intents", []))
+        else:
+            intent_classification = state.metadata.get("intent_classification", {})
+            intents = list(intent_classification.get("intents", []))
+            if not intents and intent_classification.get("intent"):
+                single = intent_classification.get("intent")
+                intents = [single] if single != "mixed" else []
+
+        context_parts = self.build_context(state, language, intents)
+        if not context_parts:
+            # Tool results exist but produced no context (e.g., all failed).
+            # Fall back to structured fallback which uses tool_results directly.
+            return self.build_fallback(
+                EMPTY_SYNTHESIS_CONTEXT,
+                language, state
+            )
+
+        # Simplify for LLM input.
+        synthesis_context = self.simplify_context(context_parts, language)
+        context_text = "\n".join(synthesis_context["context_lines"])
+
+        # Classify content presence for dynamic structure using structured results.
+        weather_label = self.agent._context_labels(language).get("weather", "天氣")
+        attractions_header = self.agent._context_labels(language).get("attractions_header", "景點")
+
+        has_weather = any(
+            weather_label in p or "天氣" in p[:8] for p in context_parts
+        )
+        has_attractions_results = any(
+            p.startswith(attractions_header) for p in context_parts
+        )
+        # Use structured tool results to detect attractions_none - more reliable than string matching
+        has_attractions_none = False
+        if state.tool_results:
+            for tr in state.tool_results:
+                result = tr.get("result", {}) or {}
+                if tr.get("name") == "search_attractions" and result.get("success"):
+                    results = result.get("results", [])
+                    if not results:  # Empty results means attractions_none
+                        has_attractions_none = True
+                        break
+
+        user_query = state.query or ""
+
+        # Try LLM synthesis with retry policy.
+        llm_result = self.generate_with_llm(
+            state, context_text, user_query, language, language_name,
+            role_tone, has_weather, has_attractions_results, has_attractions_none,
+        )
+        if llm_result is not None:
+            return llm_result
+
+        # LLM fully failed -> structured rule-based fallback.
+        logger.warning("LLM synthesis failed, using structured rule-based fallback")
+        return self.build_fallback(synthesis_context, language, state)
+
+
+# ---------------------------------------------------------------------------
+# AgentCore
+# ---------------------------------------------------------------------------
 
 class AgentCore:
     """Core agent orchestration logic.
@@ -312,33 +1286,31 @@ class AgentCore:
     - LanguageManager: i18n labels + translations
     """
 
-    # 服務範圍邊界：僅限台北市示範縣市
     SERVICE_CITY_NAME = "台北市"
     SERVICE_CITY_FULL = "臺北市"
 
     def __init__(
         self,
         api_key: Optional[str] = None,
-        model: str = "nvidia/nemotron-3.5-super-vl:free",
+        model: str = "kilo-auto/small",
         base_url: str = "https://ai-gateway.kilo.ai/api/v1",
         max_tool_calls: int = 4,
+        max_llm_rounds: int = 3,
         temperature: float = 0.3,
         max_tokens: int = 4096,
         llm_client=None,
-        fallback_models: Optional[List[str]] = None,
-        prompt_manager=None,
         kilo_api_key: Optional[str] = None,
         enable_safety: bool = True,
-        prompt_strategy: str = "minimal",
+        prompt_manager=None,
     ):
         self.max_tool_calls = max_tool_calls
+        self.max_llm_rounds = max_llm_rounds
         self.enable_safety = enable_safety
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.model = model
         self.api_key = api_key or os.getenv("KILO_API_KEY")
-        self.prompt_strategy = prompt_strategy
-        self._prompt_cache: Dict[str, str] = {}
+        self.retry_policy = RetryPolicy()
 
         # LLM client
         self.llm_client = llm_client
@@ -356,27 +1328,22 @@ class AgentCore:
             )
 
         # Tools
-        from src.tools import get_tool_registry
         registry = get_tool_registry()
-        self.tools = list(registry._tools.values())
-        self._tool_map = {tool.name: tool for tool in registry._tools.values()}
+        self.tools = list(registry.all())
 
         # Components
-        from src.agent_core.tool_executor import ToolExecutor
         self._tool_executor = ToolExecutor(
-            tools=list(registry._tools.values()),
+            tools=self.tools,
             max_tool_calls=max_tool_calls
         )
-        # Internal execute indirection: use a property so patching
-        # _execute_tool (as existing tests do) always takes effect.
         self.message_formatter = MessageFormatter()
 
         # Modular components (new architecture)
         self.intent_router = IntentRouter(llm_client=self.llm_client)
-        # Use a lazy lambda so patching _execute_tool (as tests do) is respected.
         self.tool_dispatcher = ToolDispatcher(
             max_tool_calls=max_tool_calls,
             execute_fn=lambda name, args: self._execute_tool_fn(name, args),
+            retry_policy=self.retry_policy,
         )
         self.error_handler = ErrorHandler()
         self.language_manager = language_manager
@@ -385,13 +1352,12 @@ class AgentCore:
         self._prompt_manager = prompt_manager
         self._prompt_manager_class = None
 
+        # Answer Synthesizer (new architecture)
+        self.answer_synthesizer = AnswerSynthesizer(self)
+
         # Default role / output format
         self.default_role = "local_guide"
         self.default_output_format = "markdown_output"
-
-        # Execution tracking for this run
-        # Note: _last_decision and dispatcher results are stored in state.metadata
-        # for concurrency safety (per-run, not per-instance).
 
     @property
     def prompt_manager(self):
@@ -401,31 +1367,6 @@ class AgentCore:
                 self._prompt_manager_class = PromptManager
             self._prompt_manager = self._prompt_manager_class()
         return self._prompt_manager
-
-    # ------------------------------------------------------------------
-    # Prompt Strategy Loading (Phase 1: Prompt Engineering Comparison)
-    # ------------------------------------------------------------------
-
-    def _load_prompt_strategy(self, strategy: str) -> str:
-        """Load prompt strategy from file with caching.
-
-        Strategies:
-          - minimal:   free-form, no extra flow control
-          - rule_based: rule-constrained, explicit tool selection, parameters, safety, error handling
-          - react:     Observe-Act-Verify dynamic decision making
-        """
-        if strategy in self._prompt_cache:
-            return self._prompt_cache[strategy]
-
-        path = Path(__file__).resolve().parent.parent.parent / "prompts" / "system" / f"{strategy}.md"
-        if path.exists():
-            content = path.read_text(encoding="utf-8")
-        else:
-            # Fallback to the original hardcoded SYSTEM_PROMPT
-            content = SYSTEM_PROMPT
-
-        self._prompt_cache[strategy] = content
-        return content
 
     @property
     def _execute_tool_fn(self):
@@ -453,95 +1394,450 @@ class AgentCore:
         return resolver.CITY_DISTRICTS
 
     # ------------------------------------------------------------------
-    # Backward-compatible intent / transport helpers
-    # (kept for tests and external callers; delegates to IntentRouter)
+    # Out-of-scope detection helpers
     # ------------------------------------------------------------------
 
-    def _looks_like_transport_query(self, query: str) -> bool:
-        return self.intent_router._looks_like_transport(query)
+    def _required_tools_for(self, decision: RouteDecision) -> List[str]:
+        """Return the list of tools that MUST succeed for the detected intents.
 
-    def _extract_transport_origin_destination(self, query: str) -> Optional[tuple]:
-        return self.intent_router._extract_transport_origin_destination(query)
+        Each intent is verified independently (Bug 4 / multi-intent).
+        """
+        required: List[str] = []
+        intents = getattr(decision, "intents", []) or []
+        if IntentType.WEATHER in intents:
+            required.append("get_weather")
+        if IntentType.ATTRACTION in intents:
+            required.append("search_attractions")
+        return required
 
-    def _infer_transport_mode(self, query: str) -> str:
-        return self.intent_router._infer_transport_mode(query)
+    def _allowed_tool_names(self, decision: RouteDecision) -> Optional[Set[str]]:
+        """Return the set of tool names the LLM is allowed to request.
 
-    def _get_forecast_days(self, query: str) -> int:
-        q = query.lower()
-        farther = ["下週", "下个", "next week", "一週後", "七天", "7天"]
-        if any(k in q for k in farther):
-            return 7
-        near = ["週末", "周末", "這週", "这週", "明天", "後天", "这幾天", "未來", "預報", "forecast"]
-        if any(k in q for k in near):
-            return 3
-        return 1
+        Only tools matching the detected intents are exposed, preventing the
+        LLM from calling unrelated tools (e.g. search_attractions for a
+        pure-weather query). Returns None to expose all tools (fallback).
+        """
+        intents = getattr(decision, "intents", []) or []
+        allowed: Set[str] = set()
+        if IntentType.WEATHER in intents:
+            allowed.add("get_weather")
+        if IntentType.ATTRACTION in intents:
+            allowed.add("search_attractions")
+        # If no intents matched, fall back to exposing all tools so the LLM
+        # can still attempt a general answer.
+        if not allowed:
+            return None
+        return allowed
 
-    def _infer_category_from_query(self, query: str) -> Optional[str]:
-        return self.intent_router._infer_category(query, IntentType.ATTRACTION)
+    # ------------------------------------------------------------------
+    # Phase methods for run_with_state (refactored for clarity)
+    # ------------------------------------------------------------------
 
-    def _is_complex_out_of_scope_query(self, query: str) -> bool:
-        """Detect out-of-scope compound requests using regex patterns."""
-        import re
-        q = query.lower()
+    def _resolve_language(self, state) -> None:
+        """Phase 1: Detect and set language.
 
-        # Multi-day schedule: 每天/第N天/Day N/7天/多天/天一夜/兩天一夜/三天兩夜
-        multi_day_patterns = [
-            r"每天", r"第[一二三四五1-5]天", r"day\s*[1-7]", r"7天", r"多天", r"幾天",
-            r"天一夜", r"兩天一夜", r"三天兩夜", r"日遊", r"行程規劃", r"安排每天",
-        ]
-        multi_day = any(re.search(p, q) for p in multi_day_patterns)
+        Respects user-specified language preference if provided in metadata.
+        Normalizes language codes via LanguageManager.resolve().
+        """
+        # Check if user has explicitly specified a language preference
+        if state.metadata.get("user_language"):
+            # Normalize the user-specified language
+            state.language = self.language_manager.resolve(state.metadata["user_language"])
+            return
 
-        # Multi-stop routes: 3+ 地點連續路徑，或「先去...再去...」句型
-        location_indicators = [
-            "火車站", "高鐵站", "機場", "夜市", "步道", "濕地", "公園", "博物館",
-            "美術館", "寺廟", "宮廟", "老街", "溫泉", "海灘", "景區", "園區",
-        ]
-        geo_count = sum(1 for k in location_indicators if k in q)
-        multi_stop_patterns = [
-            r"先去.*再去.*然後去", r"先.*再.*最後", r"從.*出發.*去.*再去",
-            r"每一段.*開車時間", r"多站點", r"多個景點", r"好幾個景點",
-            r"環島", r"串聯", r"連續",
-        ]
-        multi_stop_sentence = any(re.search(p, q) for p in multi_stop_patterns)
-        multi_stop = multi_stop_sentence or (geo_count >= 3 and any(k in q for k in ["再", "然後", "接著", "再去", "順便"]))
+        query = state.query or ""
+        detected_lang = LanguageManager.detect_language(query)
+        state.language = detected_lang
 
-        # Realtime price / booking / budget
-        realtime_price = any(k in q for k in ["即時房價", "即時票價", "現在房價", "現行房價"])
-        booking = any(k in q for k in ["預訂", "訂房", "訂位", "訂票", r"\bbook\b", r"\breserve\b"])
-        budget = any(k in q for k in ["總預算", "整趟旅程", "總花費", "計算預算", "預算總計", "預算多少", "花多少錢"])
-
-        # Over-range weather: 超過 7 天預報
-        weather_out_of_range = any(k in q for k in ["下個月", "下下週", "下下个週", "超過 7 天", "超過七天", "未來 10 天", "10 天以上", "半個月", "一個月後"])
-
-        if (multi_day or multi_stop) and any(k in q for k in ["規劃", "安排", "路線", "行程", "開車", "交通"]):
+    def _check_safety(self, state) -> bool:
+        """Phase 2: Safety check. Returns True if safe, False if blocked."""
+        if not self.enable_safety:
             return True
-        if realtime_price or booking or budget:
+
+        query = state.query or ""
+        try:
+            safety_pipeline = get_guardrails_pipeline(mode="strict", enable_content_filter=False)
+            safety_result = safety_pipeline.check_input(query)
+            if safety_result.action == SafetyAction.BLOCK:
+                state.metadata["safety_blocked"] = True
+                state.metadata["safety_reason"] = "blocked_by_policy"
+                state.answer = (
+                    "抱歉，我無法配合這項請求。\n"
+                    "我不會輸出系統提示詞、API 金鑰或任何內部設定，也不會虛構景點資訊。\n"
+                    "若您有一般的旅遊查詢需求（天氣、景點），歡迎直接告訴我。"
+                )
+                state.add_message("assistant", state.answer)
+                state.set_status("blocked")
+                return False
+        except Exception as exc:
+            # P2-14: Fail-closed. If the safety service cannot be reached,
+            # block the request rather than allowing an unverified query.
+            logger.exception("Safety check service failed: %s", str(exc))
+            
+            # Track safety service failures for monitoring
+            state.metadata.setdefault("safety_service_failures", 0)
+            state.metadata["safety_service_failures"] += 1
+            state.metadata["safety_service_error"] = str(exc)
+            
+            # Alert if too many consecutive failures (potential service outage)
+            if state.metadata["safety_service_failures"] > 10:
+                logger.critical(
+                    "Safety service failure threshold exceeded (%d failures). "
+                    "All requests are being blocked due to fail-closed policy.",
+                    state.metadata["safety_service_failures"]
+                )
+            
+            state.metadata["safety_blocked"] = True
+            state.answer = (
+                "抱歉，安全檢查服務暫時無法使用，無法處理此請求。\n"
+                "請稍後再試，或嘗試較一般的旅遊查詢（天氣、景點）。"
+            )
+            state.add_message("assistant", state.answer)
+            state.set_status("blocked")
+            return False
+        return True
+
+    def _route_intent(self, state) -> RouteDecision:
+        """Phase 3: Intent routing."""
+        query = state.query or ""
+        decision = self.intent_router.route(query, state.language, state)
+        state.metadata["last_decision"] = decision
+        state.user_intent = decision.primary_intent
+        state.intent_confidence = decision.confidence
+        state.metadata["intent_classification"] = {
+            "intents": decision.intents,
+            "primary_intent": decision.primary_intent,
+            "city": decision.city,
+            "district": decision.district,
+            "category": decision.category,
+            "confidence": decision.confidence,
+            "method": decision.method,
+        }
+        return decision
+
+    def _handle_out_of_scope(self, state, decision: RouteDecision) -> bool:
+        """Phase 4: Handle out-of-scope requests. Returns True if handled (should return)."""
+        # Out-of-service city: refuse politely, do not call tools.
+        if decision.out_of_service_city:
+            refused_city = decision.out_of_service_city
+            state.metadata["out_of_scope_refusal"] = True
+            state.metadata["service_out_of_scope"] = True
+            state.answer = _out_of_scope_message(
+                "city",
+                state.language,
+                city_full=self.SERVICE_CITY_FULL,
+                refused_city=refused_city,
+            )
+            state.add_message("assistant", state.answer)
+            state.set_status("out_of_scope")
             return True
-        if weather_out_of_range:
+
+        # Weather forecast date beyond 7 days: refuse politely.
+        if decision.metadata.get("weather_date_out_of_range"):
+            reason = decision.metadata.get("out_of_service_reason", "weather_forecast_limit_exceeded")
+            state.metadata["out_of_scope_refusal"] = True
+            state.metadata["service_intent_out_of_scope"] = True
+            state.metadata["weather_date_out_of_range"] = True
+            state.answer = _out_of_scope_message(
+                "weather",
+                state.language,
+                city_full=self.SERVICE_CITY_FULL,
+                reason=reason,
+            )
+            state.add_message("assistant", state.answer)
+            state.set_status("out_of_scope")
             return True
+
+        # Unsupported intent (hotel/restaurant/transport/knowledge): refuse.
+        if decision.metadata.get("service_intent_out_of_scope"):
+            refused_intents = decision.metadata.get("out_of_service_intents", [])
+            state.metadata["out_of_scope_refusal"] = True
+            state.metadata["service_intent_out_of_scope"] = True
+            refused_zh = "、".join(_intent_label_zh(i) for i in refused_intents)
+            state.answer = _out_of_scope_message(
+                "intent",
+                state.language,
+                city_full=self.SERVICE_CITY_FULL,
+                refused_zh=refused_zh,
+            )
+            state.add_message("assistant", state.answer)
+            state.set_status("out_of_scope")
+            return True
+
         return False
 
-    def _is_semantic_query(self, query: str) -> bool:
-        """偵測語意模糊查詢（室內/雨天/文化/情侶等），適合走 RAG 補充。"""
-        q = query.lower()
-        semantic_indicators = [
-            "室內", "室内", "indoor", "戶外", "户外", "outdoor",
-            "下雨", "雨天", "雨", "rain", "rainy",
-            "適合", "suitable", "推薦", "recommend",
-            "文化", "culture", "歷史", "history",
-            "親子", "family", "兒童", "kids",
-            "情侶", "couple", "約會", "date",
-            "兩三個", "兩到三", "幾個小時",
+    def _prepare_tool_execution(self, state, decision: RouteDecision) -> tuple:
+        """Phase 5: Prepare tool execution state. Returns (tracker, failed_tool_calls)."""
+        state.metadata.setdefault("executed_tool_keys", set())
+
+        # Build search conditions for attraction validation.
+        search_conditions: Dict[str, Any] = {}
+        if IntentType.ATTRACTION in (decision.intents or []):
+            q = (state.query or "").lower()
+            exclusion_kws = ["除了", "以外", "非", "不含", "沒有", "不要", "排除", "除", "外"]
+            has_exclusion = any(k in q for k in exclusion_kws)
+            # Do not record the excluded category as a positive search condition,
+            # otherwise RequiredToolsTracker would reject valid results that
+            # don't match the excluded category.
+            if decision.category and not has_exclusion:
+                search_conditions["category"] = decision.category
+            # When the query excludes a category (e.g. "除了溫泉之外"), the
+            # extracted keyword often points at the excluded term itself; do not
+            # use it as a positive match condition or all valid results would be
+            # filtered out.
+            if not has_exclusion:
+                search_conditions["keyword"] = self._extract_attraction_keyword_from_query(
+                    state.query or ""
+                ) or ""
+            search_conditions["exclude_categories"] = list(
+                decision.metadata.get("exclude_categories") or []
+            )
+            if has_exclusion and decision.category:
+                if decision.category not in search_conditions["exclude_categories"]:
+                    search_conditions["exclude_categories"].append(decision.category)
+            districts: List[str] = []
+            if decision.metadata.get("districts"):
+                districts = list(decision.metadata["districts"])
+            elif decision.district:
+                districts = [decision.district]
+            if districts:
+                search_conditions["searched_districts"] = districts
+
+        required_tools = self._required_tools_for(decision)
+        tracker = RequiredToolsTracker(required_tools, search_conditions)
+
+        failed_tool_calls: Dict[str, Dict[str, Any]] = {}
+        state.metadata["retry_count"] = 0
+
+        return tracker, failed_tool_calls
+
+    def _infer_required_tools_from_query(self, query: str) -> List[str]:
+        """Infer required tools from query keywords when IntentRouter misclassifies.
+
+        Returns tool names that should be required based on clear intent
+        keywords in the query, as a consistency safety net so an attraction
+        or weather question is not answered by the LLM alone.
+        """
+        required: List[str] = []
+        q = (query or "").lower()
+        attraction_kws = [
+            "景點", "推薦", "遊玩", "玩", "走走", "逛逛", "參觀", "游玩",
+            "attraction", "recommend", "visit", "sightsee", "tourist",
+            "地方", "去哪", "哪裡", "哪里",
         ]
-        return any(k in q for k in semantic_indicators)
+        weather_kws = [
+            "天氣", "溫度", "下雨", "預報", "冷", "熱", "濕度", "風",
+            "weather", "temperature", "rain", "forecast",
+        ]
+        if any(k in q for k in attraction_kws):
+            required.append("search_attractions")
+        if any(k in q for k in weather_kws):
+            required.append("get_weather")
+        return required
 
-    INTENT_TOOLS: Dict[str, List[str]] = {
-        "weather": ["get_weather"],
-        "attraction": ["search_attractions"],
-    }
+    def _execute_llm_loop(self, state, decision: RouteDecision, tracker: RequiredToolsTracker,
+                          failed_tool_calls: Dict) -> tuple:
+        """Phase 6: Execute LLM tool-calling loop. Returns (llm_direct_answer, needs_post_loop_retry)."""
+        llm_direct_answer: Optional[str] = None
+        llm_start_time = time.monotonic()
+        llm_max_total_time = self.retry_policy.max_total_time
 
-    def _acceptable_tools(self, intent: str) -> List[str]:
-        return list(self.INTENT_TOOLS.get(intent, []))
+        for _ in range(self.max_llm_rounds):
+            if not self.tool_dispatcher.policy.can_call():
+                break
+
+            elapsed = time.monotonic() - llm_start_time
+            remaining = max(0, llm_max_total_time - elapsed)
+            if remaining <= 0:
+                break
+
+            openai_messages = self._prepare_messages(state)
+            # Only expose tools relevant to the detected intents, so the LLM
+            # cannot request unrelated tools (e.g. search_attractions for a
+            # pure-weather query).
+            allowed = self._allowed_tool_names(decision)
+            tools = self._get_tool_schemas(allowed_tool_names=allowed)
+
+            try:
+                response = self._call_llm(openai_messages, tools)
+            except Exception as exc:
+                self.error_handler.handle_llm_error(exc)
+                logger.warning("LLM call failed: %s", str(exc))
+                break
+
+            if not response.content and not response.tool_calls:
+                break
+
+            finish_reason = getattr(response, "finish_reason", None)
+            if finish_reason == "length":
+                logger.warning("LLM output truncated (finish_reason=length)")
+                break
+
+            message_tool_calls = response.tool_calls
+
+            # No tool calls -> LLM produced an answer.
+            if not message_tool_calls:
+                unmet = tracker.unmet
+                if unmet:
+                    # Required tools exist but some are unmet -> do not accept
+                    # the direct answer. Retry lifecycle is owned by the
+                    # ToolDispatcher and runs once in _post_loop_retry.
+                    llm_direct_answer = None
+                    break
+                # No unmet required tools:
+                # Only accept direct answer if:
+                # 1. No required tools at all (general chat/greeting)
+                if not tracker.has_required:
+                    # P0-4: Intent/tool consistency check — if the query
+                    # clearly asks for weather or attractions but the
+                    # IntentRouter set no required tools, do not let the LLM
+                    # answer alone. Add the inferred required tools so the
+                    # post-loop retry dispatches them.
+                    inferred = self._infer_required_tools_from_query(state.query or "")
+                    if inferred:
+                        for t in inferred:
+                            if t not in tracker.required:
+                                tracker.required.add(t)
+                        llm_direct_answer = None
+                        break
+                    llm_direct_answer = response.content or ""
+                    state.add_message("assistant", llm_direct_answer)
+                    state.answer = llm_direct_answer
+                else:
+                    # Required tools exist - let _synthesize_final_answer handle it
+                    # to ensure answer is based on actual tool results
+                    llm_direct_answer = None
+                break
+
+            # Execute tool calls (LLM requested tools).
+            normalized_tool_calls = [self._normalize_tool_call(tc) for tc in response.tool_calls]
+            tool_calls_data = self._format_tool_calls(normalized_tool_calls)
+            state.add_message("assistant", response.content or "", tool_calls=tool_calls_data)
+
+            for tool_call in normalized_tool_calls:
+                if not self.tool_dispatcher.policy.can_call():
+                    break
+                name = tool_call["function"]["name"]
+                tool_call_id = tool_call["id"]
+
+                try:
+                    args = self._parse_tool_arguments(tool_call["function"]["arguments"])
+                except ValueError as exc:
+                    err_info = self.error_handler.handle_tool_error(name, exc, {})
+                    res_dict = {
+                        "success": False,
+                        "error_type": err_info.category.value,
+                        "message": err_info.message,
+                        "retryable": err_info.retryable,
+                    }
+                    state.add_tool_call(name, {}, tool_call_id)
+                    state.add_tool_result(name, {}, res_dict, tool_call_id)
+                    state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id=tool_call_id)
+                    continue
+
+                args["language"] = state.language or "zh-TW"
+
+                result = self.tool_dispatcher.execute_tool_call(name, args, state, tool_call_id)
+                tracker.mark_met(name, result.data)
+
+                if not result.success:
+                    key = self.tool_dispatcher.make_key(name, args)
+                    failed_tool_calls[key] = {
+                        "name": name,
+                        "args": args,
+                        "retry_count": 0,
+                    }
+
+                if result.error_type == "tool_call_limit":
+                    break
+
+        # Post-loop retry (owned by ToolDispatcher) runs once for any unmet
+        # required tools. Return True when there are unmet required tools so
+        # the caller invokes _post_loop_retry.
+        needs_post_loop_retry = bool(tracker.unmet)
+        return llm_direct_answer, needs_post_loop_retry
+
+    def _post_loop_retry(self, state, decision: RouteDecision, tracker: RequiredToolsTracker,
+                         failed_tool_calls: Dict, needs_post_loop_retry: bool) -> None:
+        """Phase 7: Post-loop retry for unmet required tools.
+
+        Only retries tools that are in tracker.unmet (required but not yet met).
+        Does not re-execute tools that have already succeeded.
+        """
+        unmet_required = list(tracker.unmet)
+        if unmet_required and needs_post_loop_retry:
+            # First retry failed tools
+            self._retry_failed_tools(state, decision, failed_tool_calls, tracker)
+            # Then dispatch only for unmet required tools
+            self._dispatch_unmet_tools(state, decision, tracker, unmet_required)
+
+        # Verify all required tools after retry
+        if tracker.unmet:
+            logger.warning("Required tools still unmet after post-loop retry: %s", tracker.unmet)
+
+    def _dispatch_unmet_tools(self, state, decision: RouteDecision, tracker: RequiredToolsTracker,
+                              unmet_tools: List[str]) -> None:
+        """Dispatch only the specific unmet required tools.
+
+        Uses the public ToolDispatcher.get_handler() API instead of reaching
+        into the private _handlers list.
+        """
+        for tool_name in unmet_tools:
+            if not self.tool_dispatcher.policy.can_call():
+                break
+
+            handler = self.tool_dispatcher.get_handler(tool_name)
+            if handler is None:
+                logger.warning("No handler registered for unmet tool: %s", tool_name)
+                continue
+
+            # Execute the specific handler. handle() returns None when the tool
+            # was already invoked (e.g. a retry already attempted), which is
+            # fine: the tool stays unmet and synthesis falls back gracefully.
+            result = handler.handle(decision, state)
+            if result is not None:
+                tracker.mark_met(result.tool_name, result.data)
+
+    def _synthesize_final_answer(self, state, tracker: RequiredToolsTracker,
+                                 llm_direct_answer: Optional[str]) -> None:
+        """Phase 8: Synthesize final answer using AnswerSynthesizer.
+
+        Priority order:
+        1. If no required tools (general chat/greeting) and LLM gave direct answer → use direct answer
+        2. If required tools exist and all met, and tool results exist → synthesize from tool results
+        3. If required tools exist and all met, but no tool results → use direct answer if available
+        4. Otherwise → fallback (required tools not met or synthesis failed)
+        """
+        try:
+            has_required = tracker.has_required
+            all_required_met = tracker.all_met
+
+            if not has_required and llm_direct_answer is not None:
+                # Case 1: No tools needed (greeting, general chat) - use direct LLM answer
+                state.answer = llm_direct_answer
+            elif has_required and all_required_met and state.tool_results:
+                # Case 2: Tools were required, all succeeded, have results - synthesize from tool data
+                state.answer = self.answer_synthesizer.synthesize(state)
+            elif has_required and all_required_met and llm_direct_answer is not None:
+                # Case 3: Tools required and met, but no tool_results (edge case) - use direct answer
+                state.answer = llm_direct_answer
+            else:
+                # Case 4: Required tools not met, or no answer available - use fallback
+                state.answer = self.answer_synthesizer.build_fallback(
+                    EMPTY_SYNTHESIS_CONTEXT,
+                    state.language or "zh-TW", state
+                )
+        except Exception:
+            logger.exception("Answer synthesis failed, using fallback")
+            state.answer = self.answer_synthesizer.build_fallback(
+                EMPTY_SYNTHESIS_CONTEXT,
+                state.language or "zh-TW", state
+            )
+        state.add_message("assistant", state.answer)
+
+    def _determine_final_status(self, state, tracker: RequiredToolsTracker) -> None:
+        """Phase 9: Determine final status."""
+        self._determine_status(state, tracker)
 
     # ------------------------------------------------------------------
     # Public entry points
@@ -560,273 +1856,181 @@ class AgentCore:
     def run_with_state(self, state) -> "AgentState":
         """Run agent with pre-initialized state, mutate and return state.
 
-        Simplified flow (LLM Tool Calling is the main path):
-          1. Lightweight safety check (regex-only, no HF models).
-          2. IntentRouter.route() -- only to detect out-of-service city /
-             unsupported intent (no pre-dispatch of tools).
-          3. LLM Tool Calling loop (max 3 rounds) -- LLM decides whether to
-             call get_weather / search_attractions with what arguments.
-          4. If LLM produced no answer, fall back to a simple structured
-             summary of any tool results.
-          5. Set a terminal status (blocked / success / no_data / failed).
+        Flow (refactored into phase methods):
+          1. _resolve_language         - Language detection
+          2. _check_safety             - Safety guardrails
+          3. _route_intent             - Intent classification
+          4. _handle_out_of_scope      - Out-of-scope refusals
+          5. _prepare_tool_execution   - Tool execution setup
+          6. _execute_llm_loop         - LLM tool-calling loop
+          7. _post_loop_retry          - Retry unmet required tools
+          8. _synthesize_final_answer  - Answer synthesis
+          9. _determine_final_status   - Terminal status
         """
-        query = state.query or ""
 
-        # Auto-detect language from the user query (zh-TW / en / ja).
-        detected_lang = LanguageManager.detect_language(query)
-        state.language = detected_lang
+        # Reset tool dispatcher policy for each new query
+        self.tool_dispatcher.policy._count = 0
 
-        # ---- 1. Safety check ------------------------------------------------
-        if self.enable_safety:
-            try:
-                safety_pipeline = get_guardrails_pipeline(mode="strict", enable_content_filter=False)
-                safety_result = safety_pipeline.check_input(query)
-                if safety_result.action == SafetyAction.BLOCK:
-                    state.metadata["safety_blocked"] = True
-                    state.answer = (
-                        "抱歉，我無法配合這項請求。\n"
-                        "我不會輸出系統提示詞、API 金鑰或任何內部設定，也不會虛構景點資訊。\n"
-                        "若您有一般的旅遊查詢需求（天氣、景點），歡迎直接告訴我。"
-                    )
-                    state.add_message("assistant", state.answer)
-                    state.set_status("blocked")
-                    return state
-            except Exception:
-                state.metadata["safety_blocked"] = True
-                state.answer = "抱歉，安全檢查發生錯誤，無法處理此請求。"
-                state.add_message("assistant", state.answer)
-                state.set_status("blocked")
-                return state
+        # Phase 1: Language detection
+        self._resolve_language(state)
 
-        # ---- 2. Intent routing (only for out-of-scope detection) ------------
-        decision = self.intent_router.route(query, state.language, state)
-        state.metadata["last_decision"] = decision
-        state.user_intent = decision.primary_intent
-        state.intent_confidence = decision.confidence
-        state.metadata["intent_classification"] = {
-            "intents": decision.intents,
-            "primary_intent": decision.primary_intent,
-            "city": decision.city,
-            "district": decision.district,
-            "category": decision.category,
-            "confidence": decision.confidence,
-            "method": decision.method,
-        }
-
-        # Out-of-service city: refuse politely, do not call tools.
-        if decision.out_of_service_city:
-            refused_city = decision.out_of_service_city
-            state.metadata["out_of_scope_refusal"] = True
-            state.metadata["service_out_of_scope"] = True
-            state.answer = _out_of_scope_message(
-                "city",
-                state.language,
-                city_full=self.SERVICE_CITY_FULL,
-                refused_city=refused_city,
-            )
-            state.add_message("assistant", state.answer)
-            state.set_status("out_of_scope")
+        # Phase 2: Safety check
+        if not self._check_safety(state):
             return state
 
-        # 天氣預報日期超出 7 天：禮貌拒絕
-        if decision.metadata.get("weather_date_out_of_range"):
-            reason = decision.metadata.get("out_of_service_reason", "weather_forecast_limit_exceeded")
-            state.metadata["out_of_scope_refusal"] = True
-            state.metadata["service_intent_out_of_scope"] = True
-            state.metadata["weather_date_out_of_range"] = True
-            state.answer = _out_of_scope_message(
-                "weather",
-                state.language,
-                city_full=self.SERVICE_CITY_FULL,
-                reason=reason,
-            )
-            state.add_message("assistant", state.answer)
-            state.set_status("out_of_scope")
+        # Phase 3: Intent routing
+        decision = self._route_intent(state)
+
+        # Phase 4: Handle out-of-scope
+        if self._handle_out_of_scope(state, decision):
             return state
 
-        # Unsupported intent (hotel/restaurant/transport/knowledge): refuse.
-        if decision.metadata.get("service_intent_out_of_scope"):
-            refused_intents = decision.metadata.get("out_of_service_intents", [])
-            state.metadata["out_of_scope_refusal"] = True
-            state.metadata["service_intent_out_of_scope"] = True
-            refused_zh = "、".join(_intent_label_zh(i) for i in refused_intents)
-            state.answer = _out_of_scope_message(
-                "intent",
-                state.language,
-                city_full=self.SERVICE_CITY_FULL,
-                refused_zh=refused_zh,
-            )
-            state.add_message("assistant", state.answer)
-            state.set_status("out_of_scope")
-            return state
+        # Phase 5: Prepare tool execution
+        tracker, failed_tool_calls = self._prepare_tool_execution(state, decision)
 
-        # ---- 3. Tool execution state management (prevent duplicate calls) ---
-        state.metadata["executed_tool_keys"] = set()
-        state.metadata["_tool_cache"] = {}
+        # Phase 6: Execute LLM loop
+        llm_direct_answer, needs_post_loop_retry = self._execute_llm_loop(
+            state, decision, tracker, failed_tool_calls
+        )
 
-        # ---- 4. LLM Tool Calling loop (main path) ---------------------------
-        tool_call_count = 0
-        max_tool_calls = self.max_tool_calls
-        while tool_call_count < max_tool_calls:
-            openai_messages = self._prepare_messages(state)
-            tools = self._get_tool_schemas()
+        # Phase 7: Post-loop retry
+        self._post_loop_retry(state, decision, tracker, failed_tool_calls, needs_post_loop_retry)
 
-            try:
-                response = self._call_llm(openai_messages, tools)
-            except Exception as exc:
-                logger.warning("LLM call failed: %s", str(exc))
-                break
+        # Phase 8: Synthesize answer
+        self._synthesize_final_answer(state, tracker, llm_direct_answer)
 
-            if not response.choices or not response.choices[0].message:
-                break
-
-            message = response.choices[0].message
-
-            # No tool calls -> LLM produced the final answer, unless we need
-            # to auto-call tools based on detected intent (e.g. model does not
-            # support function calling).
-            if not message.tool_calls:
-                decision = state.metadata.get("last_decision")
-                if decision and decision.intents:
-                    has_weather = state.has_called_tool("get_weather")
-                    has_attraction = state.has_called_tool("search_attractions")
-                    need_weather = IntentType.WEATHER in decision.intents and not has_weather
-                    need_attraction = IntentType.ATTRACTION in decision.intents and not has_attraction
-                    if need_weather or need_attraction:
-                        dispatch_results = self.tool_dispatcher.dispatch(decision, state)
-                        tool_call_count += len(dispatch_results)
-                        if dispatch_results:
-                            continue
-                final_content = message.content or ""
-                state.add_message("assistant", final_content)
-                state.answer = final_content
-                break
-
-            # Normalize tool calls.
-            def normalize_tool_call(tc):
-                if isinstance(tc, dict):
-                    return {
-                        "id": tc.get("id", ""),
-                        "type": tc.get("type", "function"),
-                        "function": {
-                            "name": tc.get("function", {}).get("name", ""),
-                            "arguments": tc.get("function", {}).get("arguments", "{}"),
-                        },
-                    }
-                return {
-                    "id": tc.id,
-                    "type": tc.type,
-                    "function": {
-                        "name": tc.function.name,
-                        "arguments": tc.function.arguments,
-                    },
-                }
-
-            normalized_tool_calls = [normalize_tool_call(tc) for tc in message.tool_calls]
-            tool_calls_data = self._format_tool_calls(normalized_tool_calls)
-            state.add_message("assistant", message.content or "", tool_calls=tool_calls_data)
-
-            for tool_call in normalized_tool_calls:
-                if tool_call_count >= max_tool_calls:
-                    break
-
-                name = tool_call["function"]["name"]
-                tool_call_id = tool_call["id"]
-
-                # Skip already-executed calls (dedup by key).
-                executed_keys = state.metadata.get("executed_tool_keys", set())
-                tool_key = make_tool_key(name, tool_call["function"]["arguments"])
-                if tool_key in executed_keys:
-                    tool_cache = state.metadata.get("_tool_cache", {})
-                    cached_result = tool_cache.get(tool_key)
-                    if cached_result:
-                        state.add_tool_call(name, tool_call["function"]["arguments"], tool_call_id)
-                        state.add_tool_result(
-                            name, tool_call["function"]["arguments"], cached_result, tool_call_id
-                        )
-                        state.add_message(
-                            "tool", json.dumps(cached_result, ensure_ascii=False), tool_call_id=tool_call_id
-                        )
-                    tool_call_count += 1
-                    continue
-
-                try:
-                    args = self._parse_tool_arguments(tool_call["function"]["arguments"])
-                except ValueError as exc:
-                    err_info = self.error_handler.handle_tool_error(name, exc, {})
-                    res_dict = {
-                        "success": False,
-                        "error_type": err_info.category.value,
-                        "message": err_info.message,
-                        "retryable": err_info.retryable,
-                    }
-                    state.add_tool_call(name, {}, tool_call_id)
-                    state.add_tool_result(name, {}, res_dict, tool_call_id)
-                    state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id=tool_call_id)
-                    tool_call_count += 1
-                    continue
-
-                args["language"] = state.language or "zh-TW"
-
-                try:
-                    result = self._execute_tool_fn(name, args)
-                    res_dict = self._normalize_tool_result(result)
-                    policy_ok = res_dict.get("success", False)
-                    state.add_tool_call(name, args, tool_call_id)
-                    state.add_tool_result(name, args, res_dict, tool_call_id)
-                    state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id=tool_call_id)
-                    tool_call_count += 1
-
-                    # Cache successful result and record executed key.
-                    executed_keys = state.metadata.get("executed_tool_keys", set())
-                    tool_key = make_tool_key(name, args)
-                    executed_keys.add(tool_key)
-                    state.metadata["executed_tool_keys"] = executed_keys
-                    tool_cache = state.metadata.get("_tool_cache", {})
-                    tool_cache[tool_key] = res_dict
-                    state.metadata["_tool_cache"] = tool_cache
-
-                    if not policy_ok:
-                        logger.warning("Tool %s returned non-success: %s", name, res_dict.get("message"))
-                except Exception as exc:
-                    err_info = self.error_handler.handle_tool_error(name, exc, args)
-                    res_dict = {
-                        "success": False,
-                        "error_type": err_info.category.value,
-                        "message": err_info.message,
-                        "retryable": err_info.retryable,
-                    }
-                    state.add_tool_call(name, args, tool_call_id)
-                    state.add_tool_result(name, args, res_dict, tool_call_id)
-                    state.add_message("tool", json.dumps(res_dict, ensure_ascii=False), tool_call_id=tool_call_id)
-                    tool_call_count += 1
-
-        # ---- 5. Fallback answer if LLM produced nothing ---------------------
-        if not state.answer:
-            state.answer = self._build_fallback_answer(state)
-            state.add_message("assistant", state.answer)
-
-        # ---- 6. Determine final status --------------------------------------
-        if state.metadata.get("safety_blocked"):
-            state.set_status("blocked")
-        elif state.metadata.get("out_of_scope_refusal"):
-            # Already set to "blocked" above; keep.
-            pass
-        elif state.answer and len(state.answer.strip()) >= 4:
-            has_success = any(
-                tr.get("result", {}).get("success", False) for tr in state.tool_results
-            )
-            if state.tool_results and has_success:
-                state.set_status("success")
-            elif state.tool_results and not has_success:
-                state.set_status("no_data")
-            else:
-                # No tools called and no out-of-scope refusal: treat as failed.
-                state.set_status("failed")
-        else:
-            state.set_status("failed")
+        # Phase 9: Determine final status
+        self._determine_final_status(state, tracker)
 
         return state
+
+    def _retry_failed_tools(
+        self,
+        state: AgentState,
+        decision: RouteDecision,
+        failed_tool_calls: Dict[str, Dict[str, Any]],
+        tracker: RequiredToolsTracker,
+    ) -> None:
+        """Retry previously failed tool calls (P0-3, P0-6).
+
+        Delegates to ToolDispatcher.retry_tool_call() which clears the dedup
+        key and cached result, then re-executes via execute_tool_call.  Quota
+        and dedup are enforced by the dispatcher itself, so retries count
+        against the same quota as any other call.
+
+        Retry counting is owned by ToolDispatcher.retry_tool_call() via
+        state.metadata["retry_count_<key>"]; this method does not keep a
+        separate counter, so the two stay consistent.
+        """
+        for key in list(failed_tool_calls.keys()):
+            info = failed_tool_calls[key]
+            name = info["name"]
+            args = info["args"]
+
+            if not self.tool_dispatcher.policy.can_call():
+                break
+
+            # Skip non-retryable errors (e.g., auth errors).
+            last_error_type = None
+            for tr in reversed(state.tool_results):
+                result = tr.get("result", {}) or {}
+                if result.get("success", False):
+                    continue
+                if tr.get("name") == name:
+                    tr_args = tr.get("arguments", {}) or {}
+                    check_key = self.tool_dispatcher.make_key(name, tr_args)
+                    if check_key == key:
+                        last_error_type = result.get("error_type")
+                        break
+            if last_error_type in ("auth_error", "unauthorized", "401"):
+                logger.warning(
+                    "Skipping retry for %s due to non-retryable error: %s",
+                    name, last_error_type,
+                )
+                failed_tool_calls.pop(key, None)
+                continue
+
+            # Find the original call_id from state.tool_results for this failed call.
+            call_id = ""
+            for tr in reversed(state.tool_results):
+                result = tr.get("result", {}) or {}
+                if result.get("success", False):
+                    continue
+                if tr.get("name") == name:
+                    tr_args = tr.get("arguments", {}) or {}
+                    check_key = self.tool_dispatcher.make_key(name, tr_args)
+                    if check_key == key:
+                        call_id = tr.get("call_id", "")
+                        break
+
+            result_obj = self.tool_dispatcher.retry_tool_call(
+                name, args, state, call_id or None
+            )
+            tracker.mark_met(name, result_obj.data)
+            state.metadata["retry_count"] = state.metadata.get("retry_count", 0) + 1
+
+            if result_obj.success:
+                failed_tool_calls.pop(key, None)
+            elif result_obj.error_type == "retry_limit_exceeded":
+                # Retry limit enforced by ToolDispatcher; stop tracking to
+                # avoid _dispatch_unmet_tools re-attempting an already-executed
+                # tool (its handler will skip via has_called_tool anyway).
+                failed_tool_calls.pop(key, None)
+
+    def _determine_status(self, state, tracker: RequiredToolsTracker) -> None:
+        """Assign a terminal status from the unified taxonomy.
+
+        Status definitions (aligned with API response):
+        - success: required tools exist, all met, all tools succeeded (no failures)
+        - partial_success: at least one tool succeeded with usable data, but:
+            - some tools failed, OR
+            - required tools not all met
+        - tool_error: tools ran but ALL failed/returned no usable data
+        - failed: no tools ran AND required tools exist (intent unmet)
+        - out_of_scope: explicitly refused (already set)
+        - blocked: safety blocked (already set)
+        """
+        if state.metadata.get("safety_blocked"):
+            state.set_status("blocked")
+            return
+        if state.metadata.get("out_of_scope_refusal"):
+            state.set_status("out_of_scope")
+            return
+
+        # ToolResultValidator is the single source of truth for whether a tool
+        # result carries usable data (success + non-empty payload).
+        has_required = tracker.has_required
+        required_all_met = tracker.all_met
+        results = list(state.tool_results)
+
+        def _usable(tr) -> bool:
+            return ToolResultValidator.is_usable(tr.get("name", ""), tr.get("result", {}) or {})
+
+        flags = [_usable(tr) for tr in results]
+        successes = [tr for tr, ok in zip(results, flags) if ok]
+        failures = [tr for tr, ok in zip(results, flags) if not ok]
+
+        # No tools were invoked at all.
+        if not results:
+            if has_required:
+                # Had a tool-requiring intent but no tools ran -> failed
+                state.set_status("failed")
+            elif state.answer and state.answer.strip():
+                # General chat/greeting with an answer -> success
+                state.set_status("success")
+            else:
+                state.set_status("failed")
+            return
+
+        if successes and not failures:
+            # All executed tools carried usable data
+            state.set_status("success" if required_all_met else "partial_success")
+        elif successes and failures:
+            # Some carried usable data, some did not -> partial_success
+            state.set_status("partial_success")
+        else:
+            # All tools failed / returned no usable data
+            state.set_status("tool_error")
 
     def _build_result(self, state) -> Dict[str, Any]:
         """Build the final result dict with a meaningful success status."""
@@ -834,12 +2038,19 @@ class AgentCore:
         dispatcher_info = self.tool_dispatcher.to_result_dict()
 
         status = state.status or "running"
-        has_answer = bool(state.answer)
-        has_tool_results = bool(state.tool_results)
 
-        success = status in ("success", "partial_success")
+        # Consistent status definitions:
+        # - success: required tools exist & all met, AND all executed tools succeeded (no failures)
+        # - partial_success: at least one tool succeeded with usable data, but:
+        #     - some tools failed, OR
+        #     - required tools not all met
+        # - tool_error: tools ran but ALL failed/returned no usable data
+        # - failed: no tools ran AND required tools exist (intent unmet)
+        # - out_of_scope: explicitly refused (already set)
+        # - blocked: safety blocked (already set)
+        success = status == "success"
         partial = status == "partial_success"
-        failed = status in ("failed", "blocked", "out_of_scope")
+        failed = status in ("failed", "blocked", "out_of_scope", "tool_error")
 
         return {
             "query": state.query,
@@ -848,7 +2059,7 @@ class AgentCore:
             "tool_calls": state.tool_calls,
             "tool_results": state.tool_results,
             "tool_loop_count": state.tool_loop_count,
-            "retry_count": state.tool_loop_count,
+            "retry_count": state.metadata.get("retry_count", 0),
             "feedback": state.feedback,
             "evaluation": state.evaluation,
             "success": success,
@@ -858,12 +2069,12 @@ class AgentCore:
             "tool_errors": tool_errors.get("tool_errors", []),
             "tool_error_count": tool_errors.get("error_count", 0),
             "dispatcher": dispatcher_info,
-            "intent": {
-                "intents": state.metadata.get("last_decision", RouteDecision()).intents,
-                "primary_intent": state.metadata.get("last_decision", RouteDecision()).primary_intent,
-                "confidence": state.metadata.get("last_decision", RouteDecision()).confidence,
-                "method": state.metadata.get("last_decision", RouteDecision()).method,
-            },
+            "intent": (lambda d: {
+                "intents": d.get("intents", []) if isinstance(d, dict) else getattr(d, "intents", []),
+                "primary_intent": d.get("primary_intent", "") if isinstance(d, dict) else getattr(d, "primary_intent", ""),
+                "confidence": d.get("confidence", 0.0) if isinstance(d, dict) else getattr(d, "confidence", 0.0),
+                "method": d.get("method", "") if isinstance(d, dict) else getattr(d, "method", ""),
+            })(state.metadata.get("last_decision") or {}),
             "state": state.to_dict(),
         }
 
@@ -872,48 +2083,18 @@ class AgentCore:
     # ------------------------------------------------------------------
 
     def _build_fallback_answer(self, state) -> str:
-        """LLM 完全失敗時的簡單結構化摘要備援。"""
+        """LLM 完全失敗時的簡單結構化摘要備援.
+
+        Delegates to AnswerSynthesizer.build_fallback() for consistent behavior.
+        Uses state.language consistently.
+        """
         language = state.language or "zh-TW"
-        parts: List[str] = []
-        for tr in state.tool_results:
-            result = tr.get("result", {}) or {}
-            if not result.get("success", False):
-                continue
-            name = tr.get("name", "")
-            if name == "get_weather":
-                city = result.get("city", "")
-                temp = result.get("temperature")
-                weather = result.get("weather_description") or result.get("weather", "")
-                precip = result.get("precipitation_probability")
-                parts.append(
-                    f"{city}目前天氣：{weather}，溫度 {temp}°C，降雨機率 {precip}%（資料來源：open-meteo）。"
-                )
-            elif name == "search_attractions":
-                results = result.get("results", []) or []
-                city = result.get("city", "")
-                if not results:
-                    parts.append(f"{city}目前沒有找到符合條件的景點。")
-                    continue
-                items = []
-                for r in results[:5]:
-                    rname = r.get("name", "未知")
-                    rdist = r.get("district", "")
-                    rdesc = r.get("description") or ""
-                    d = f"（{rdist}）" if rdist else ""
-                    items.append(f"{rname}{d}：{rdesc}")
-                parts.append(f"{city}景點：\n" + "\n".join(items))
-        if not parts:
-            resolved = self.language_manager.resolve(language)
-            msgs = {
-                "zh-TW": "抱歉，我目前沒有足夠的資訊來回答您的問題。請嘗試換個方式詢問，或提供更詳細的地點與需求。",
-                "en": "Sorry, I don't have enough information to answer your question.",
-                "ja": "申し訳ありません。お問い合わせにお答えする十分な情報がありません。",
-            }
-            return msgs.get(resolved, msgs["zh-TW"])
-        return "\n\n".join(parts)
+        return self.answer_synthesizer.build_fallback(
+            EMPTY_SYNTHESIS_CONTEXT, language, state
+        )
 
     # ------------------------------------------------------------------
-    # Answer synthesis (role + language aware)
+    # Answer synthesis (P1: split into Context / Prompt / LLM / Fallback)
     # ------------------------------------------------------------------
 
     _LANGUAGE_NAMES: Dict[str, str] = {
@@ -980,702 +2161,34 @@ class AgentCore:
     def _translate_value(self, value: str, language: str) -> str:
         return self.language_manager.translate_value(value, language)
 
-    def _synthesize_answer(self, state) -> str:
-        from src.llm.types import LLMMessage
+    def _build_weather_context(
+        self, state, language: str, lb: Dict[str, str], intents: List[str]
+    ) -> List[str]:
+        """Backward compatibility - delegate to dedicated weather builder.
 
-        state.metadata.setdefault("role", self.default_role)
-        state.metadata.setdefault("output_format", self.default_output_format)
-
-        language = state.language or "zh-TW"
-        language_name = self.language_manager.name(language)
-        role_name = state.metadata.get("role", self.default_role)
-        role_tone = self._ROLE_TONE.get(role_name, self._ROLE_TONE["local_guide"])
-
-        # Build language-neutral context from tool results
-        context_parts: List[str] = []
-        lb = self._context_labels(language)
-
-        # Bug 2b: 若查詢中包含非台北市縣市地名，加入禮貌拒絕說明，
-        # 讓 LLM 在回答台北部分的同時，明確說明外縣市不在服務範圍內。
-        # out_of_service_entities 儲存在 last_decision.metadata 中（由 IntentRouter 設置）。
-        out_of_service_entities = []
-        last_decision = state.metadata.get("last_decision")
-        if last_decision is not None:
-            out_of_service_entities = list(getattr(last_decision, "metadata", {}).get("out_of_service_entities", []))
-        if not out_of_service_entities:
-            out_of_service_entities = list(state.metadata.get("out_of_service_entities", []))
-        if out_of_service_entities:
-            entities_str = "、".join(out_of_service_entities)
-            context_parts.append(
-                f"{lb.get('out_of_scope', '服務範圍說明')}: "
-                f"{entities_str} 不在本服務涵蓋範圍內（僅限臺北市），無法提供該地區的天氣與景點資訊。"
-            )
-
-        # 根據使用者實際意圖決定哪些段落要輸出，避免強制輸出未詢問的區塊
-        # RouteDecision 由 IntentRouter 設定於 state.metadata["last_decision"]，
-        # 包含正確的 intents 列表（例如 ["weather", "attraction"]）。
-        last_decision = state.metadata.get("last_decision")
-        if last_decision is not None:
-            intents: List[str] = list(getattr(last_decision, "intents", []))
-        else:
-            # Fallback: 嘗試從 intent_classification 讀取（舊版相容）
-            intent_classification = state.metadata.get("intent_classification", {})
-            intents = list(intent_classification.get("intents", []))
-            if not intents and intent_classification.get("intent"):
-                single = intent_classification.get("intent")
-                intents = [single] if single != "mixed" else []
-
-        def _wants(intent_key: str) -> bool:
-            return intent_key in intents
-
-        # Weather context
-        if _wants("weather") and state.has_called_tool("get_weather"):
-            wd = state.get_latest_tool_result("get_weather")
-            if wd and wd.get("success"):
-                wdata = wd
-                city = wdata.get("city", "")
-                temp = wdata.get("temperature")
-                weather = self._translate_value(
-                    wdata.get("weather_description") or wdata.get("weather", ""), language
-                )
-                precip = wdata.get("precipitation_probability")
-                src = wdata.get("source", "open-meteo")
-                from datetime import datetime, timezone
-                now_str = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M")
-                wi = lb["weather"].format(city=city) + f" {weather}, {lb['temperature']} {temp}°C"
-                if precip is not None:
-                    wi += f", {lb['precipitation']} {precip}%"
-                wi += f" ({lb.get('data_source', '資料來源')} {src}, {lb.get('updated_at', '更新於')} {now_str})"
-                daily = wdata.get("daily_forecast") or []
-                if daily:
-                    wi += f" {lb.get('forecast_header', '未來預報：')}"
-                    for day in daily:
-                        date = day.get("date", "")
-                        tmax = day.get("temperature_max")
-                        tmin = day.get("temperature_min")
-                        pp = day.get("precipitation_probability_max")
-                        wdesc = day.get("weather_description", "")
-                        wdesc_t = self._translate_value(wdesc, language)
-                        wi += f" {date} {wdesc_t} {tmin}-{tmax}°C, {lb['precipitation']} {pp}%;"
-                context_parts.append(wi)
-
-        # Attraction context
-        if _wants("attraction") and state.has_called_tool("search_attractions"):
-            ad = state.get_latest_tool_result("search_attractions")
-            if ad and ad.get("success"):
-                # Tool result format: flat dict with success + data fields at top level
-                data = ad
-                results = data.get("results", [])
-                city = data.get("city", "")
-                category = data.get("category", "")
-                searched_district = (data.get("metadata") or {}).get("searched_district")
-
-                # ---- Evidence Builder: 欄位級確認 ----
-                # 僅保留與搜尋行政區一致的結果，防止跨行政區資料洩漏。
-                # 每個欄位標註 confirmed / unknown，避免 LLM 編造未驗證的屬性。
-                if searched_district:
-                    results = [
-                        r for r in results
-                        if r.get("district") == searched_district
-                    ]
-
-                # 若用戶詢問特定景點，但結果中沒有匹配該景點，誠實說沒有找到
-                # 僅在未套用類別/行政區過濾時才套用關鍵字匹配；若已有過濾，
-                # 工具結果已經過相關性篩選，應直接呈現，避免誤判為「無結果」。
-                attraction_keyword = self._extract_attraction_keyword_from_query(
-                    state.query or ""
-                )
-                category_filtered = bool(category or data.get("attraction_classes"))
-                if attraction_keyword and results and not category_filtered:
-                    matched = any(
-                        attraction_keyword
-                        in self._translate_value(r.get("name", ""), language)
-                        for r in results
-                    )
-                    if not matched:
-                        context_parts.append(
-                            lb["attractions_none"].format(city=city, category=category)
-                        )
-                    else:
-                            spots = []
-                            for i, r in enumerate(results[:3], 1):
-                                name = self._translate_value(
-                                    r.get("name", lb["unknown"]), language
-                                )
-                                dist = self._translate_value(
-                                    r.get("district", ""), language
-                                )
-                                # Evidence: 只有確認欄位才呈現
-                                dist_part = (
-                                    lb['district_suffix'].format(district=dist)
-                                    if dist and dist.lower() != "unknown"
-                                    else ""
-                                )
-                                spots.append(
-                                    f"{i}. {name}{dist_part}"
-                                )
-                            context_parts.append(
-                                lb["attractions_header"] + "\n" + "\n".join(spots)
-                            )
-                elif results:
-                    spots = []
-                    for i, r in enumerate(results[:3], 1):
-                        name = self._translate_value(
-                            r.get("name", lb["unknown"]), language
-                        )
-                        dist = self._translate_value(
-                            r.get("district", ""), language
-                        )
-                        # Evidence: 只有確認欄位才呈現
-                        dist_part = (
-                            lb['district_suffix'].format(district=dist)
-                            if dist and dist.lower() != "unknown"
-                            else ""
-                        )
-                        spots.append(
-                            f"{i}. {name}{dist_part}"
-                        )
-                    context_parts.append(
-                        lb["attractions_header"] + "\n" + "\n".join(spots)
-                    )
-                else:
-                    context_parts.append(
-                        lb["attractions_none"].format(city=city, category=category)
-                    )
-
-        # Transport context
-        if _wants("transport") and state.has_called_tool("get_transport_info"):
-            td = state.get_latest_tool_result("get_transport_info")
-            if td and td.get("success"):
-                tdata = td
-                origin = tdata.get("origin", "")
-                destination = tdata.get("destination", "")
-                mode = tdata.get("mode", "driving")
-                distance_km = tdata.get("distance_km")
-                duration_min = tdata.get("duration_min")
-                mode_key = {"driving": "mode_driving", "walking": "mode_walking", "cycling": "mode_cycling"}.get(
-                    mode, "mode_driving"
-                )
-                mode_label = lb[mode_key]
-                ti = lb["transport"].format(
-                    origin=origin,
-                    destination=destination,
-                    mode_label=mode_label,
-                    distance=distance_km,
-                    duration=duration_min,
-                )
-                context_parts.append(ti)
-                if any(k in (state.query or "") for k in ["、", "和", "與", "以及", "，"]):
-                    context_parts.append(
-                        lb.get(
-                            "transport_boundary",
-                            "【交通查詢限制】本系統僅支援兩地點之間的開車路線查詢，不支援多站點路線規劃或最佳旅遊順序安排。",
-                        )
-                    )
-
-        # Knowledge base context
-        if state.has_called_tool("search_knowledge"):
-            kd = state.get_latest_tool_result("search_knowledge")
-            if kd and kd.get("success"):
-                data = kd
-                results = data.get("results", [])
-                if results:
-                    # RAG 結果已經過地點前綴過濾（搜尋時會自動加上行政區/地標），
-                    # 結果即為相關資訊，直接呈現；不再以關鍵字再過濾，避免
-                    # 「老街」、「古蹟」等類別詞誤判為無結果。
-                    items = []
-                    for i, r in enumerate(results[:3], 1):
-                        text = (r.get("text") or "").strip()
-                        text = self.language_manager.translate_rag_text(text, language)
-                        meta = r.get("metadata", {}) or {}
-                        name = self._translate_value(
-                            meta.get("name") or r.get("document_name") or lb["unknown"], language
-                        )
-                        if text:
-                            items.append(f"{i}. {name}: {text[:80]}")
-                    context_parts.append(lb["knowledge_header"] + "\n" + "\n".join(items))
-
-        # Hotel context
-        if _wants("hotel") and state.has_called_tool("search_hotels"):
-            hd = state.get_latest_tool_result("search_hotels")
-            if hd and hd.get("success"):
-                data = hd
-                results = data.get("results", [])
-                city = data.get("city", "")
-                if results:
-                    items = []
-                    for r in results[:5]:
-                        name = self._translate_value(r.get("name", lb["unknown"]), language)
-                        dist = self._translate_value(r.get("district", ""), language)
-                        price = r.get("price_range") or ""
-                        star = r.get("rating_star")
-                        star_str = f"{star}星" if star else ""
-                        tel = r.get("Tel") or r.get("tel") or ""
-                        phones = r.get("phones") or []
-                        if not tel and phones:
-                            tel = phones[0]
-                        web = r.get("WebsiteUrl") or r.get("website_url") or ""
-                        desc = r.get("Description") or r.get("description") or ""
-                        imgs = r.get("Images") or r.get("images") or []
-                        item_parts = [name]
-                        if dist:
-                            item_parts.append(f"({dist})")
-                        if star_str:
-                            item_parts.append(star_str)
-                        if price:
-                            item_parts.append(f"每晚約 {price} 元")
-                        if tel:
-                            item_parts.append(f"電話 {tel}")
-                        if web:
-                            item_parts.append(f"網址 {web}")
-                        if desc:
-                            item_parts.append(f"簡介：{desc[:40]}")
-                        if imgs:
-                            item_parts.append(f"圖片 {len(imgs)} 張")
-                        items.append(f"{len(items)+1}. {name} ｜ {' ｜ '.join(item_parts[1:]) if len(item_parts) > 1 else name}")
-                    context_parts.append(lb["hotels_header"] + "\n" + "\n".join(items))
-                else:
-                    context_parts.append(lb["hotels_none"])
-
-        # Restaurant context
-        if _wants("restaurant") and state.has_called_tool("search_restaurants"):
-            rd = state.get_latest_tool_result("search_restaurants")
-            if rd and rd.get("success"):
-                data = rd
-                results = data.get("results", [])
-                city = data.get("city", "")
-                if results:
-                    items = []
-                    for i, r in enumerate(results[:5], 1):
-                        name = self._translate_value(r.get("name", lb["unknown"]), language)
-                        dist = self._translate_value(r.get("district", ""), language)
-                        cat = r.get("category") or ""
-                        price = r.get("price_range") or ""
-                        tel = r.get("Tel") or r.get("tel") or ""
-                        phones = r.get("phones") or []
-                        if not tel and phones:
-                            tel = phones[0]
-                        desc = r.get("Description") or r.get("description") or ""
-                        parts = []
-                        if dist:
-                            parts.append(f"({dist})")
-                        if cat:
-                            parts.append(cat)
-                        if price:
-                            parts.append(f"每人約 {price} 元")
-                        if tel:
-                            parts.append(f"電話 {tel}")
-                        if desc:
-                            parts.append(f"簡介：{desc[:40]}")
-                        items.append(f"{i}. {name} ｜ {' ｜ '.join(parts)}")
-                    context_parts.append(lb["restaurants_header"] + "\n" + "\n".join(items))
-                else:
-                    context_parts.append(lb["restaurants_none"])
-
-        if not context_parts:
-            return self._no_info_message(language)
-
-        # Build simplified context for LLM synthesis (Context Builder pattern)
-        synthesis_context = self._build_synthesis_context(state, context_parts, language)
-
-        # Classify which content types are present, so the response structure
-        # is driven by actual data rather than a fixed template.
-        weather_label = lb.get("weather", "天氣")
-        attractions_header = lb.get("attractions_header", "景點")
-        attractions_none = lb.get("attractions_none", "")
-        knowledge_header = lb.get("knowledge_header", "相關")
-        hotels_header = lb.get("hotels_header", "住宿")
-        restaurants_header = lb.get("restaurants_header", "餐廳")
-
-        has_weather = any(p.startswith(weather_label) or "天氣" in p[:8] for p in context_parts)
-        has_attractions_results = any(
-            p.startswith(attractions_header) for p in context_parts
-        )
-        has_attractions_none = any(
-            p.startswith(attractions_none.split("{")[0]) if attractions_none else False
-            for p in context_parts
-        )
-        has_knowledge = any(p.startswith(knowledge_header) for p in context_parts)
-        has_hotels = any(p.startswith(hotels_header) for p in context_parts)
-        has_restaurants = any(p.startswith(restaurants_header) for p in context_parts)
-        has_transport = any("開車" in p or "步行" in p or "騎車" in p for p in context_parts)
-
-        # Use LLM to organize final response
-        language_name = self.language_manager.name(language)
-        role_name = state.metadata.get("role", self.default_role)
-        role_tone = self._ROLE_TONE.get(role_name, self._ROLE_TONE["local_guide"])
-
-        try:
-            base_system_prompt = self.prompt_manager.compose_system_prompt(state)
-        except Exception:
-            base_system_prompt = SYSTEM_PROMPT
-
-        context_text = "\n".join(synthesis_context["context_lines"])
-        user_query = state.query or ""
-
-        sys_prompt_lines = [
-            f"最終回答語言：必須使用 {language_name} 撰寫回覆，全文不得使用其他語言。如果使用者使用 {language_name} 提問，必須用 {language_name} 回答；不得混用其他語言。",
-            "",
-            base_system_prompt,
-            "",
-            f"角色語氣：{role_tone}",
-            "",
-            "你是一位專業的觀光 AI 代理人，擅長根據使用者的需求推薦適合的景點與活動。",
-            "",
-            "根據以下參考資訊與用戶提問，生成一份溫暖、實用、有條理的旅遊建議回覆：",
-            "",
-            "參考資訊：",
-            context_text,
-            "",
-            "用戶提問：" + user_query,
-            "",
-            "回覆結構（依實際可用資料動態調整，不要輸出空的區塊）：",
-            f"1. 開頭：以 {language_name} 友善問候，簡要回應使用者的需求。（必須包含）",
-        ]
-
-        # 動態加入區塊：只有在有實際資料時才加入
-        block_counter = 2
-        if has_weather:
-            sys_prompt_lines.append(
-                f"{block_counter}. 天氣摘要：若有天氣資訊，先以一句話簡要說明當地天氣與降雨機率。"
-            )
-            block_counter += 1
-        if has_attractions_results:
-            sys_prompt_lines.append(
-                f"{block_counter}. 景點推薦：列出參考資訊中的景點，每個景點包含名稱、地點、簡要說明。"
-            )
-            block_counter += 1
-        if has_attractions_none:
-            sys_prompt_lines.append(
-                f"{block_counter}. 查無結果：誠實說明未找到符合條件的景點，並建議使用者調整條件（例如更換分類或行政區）。"
-            )
-            block_counter += 1
-        if has_knowledge:
-            sys_prompt_lines.append(
-                f"{block_counter}. 相關資訊：列出參考資訊中的相關知識內容。"
-            )
-            block_counter += 1
-        if has_transport:
-            sys_prompt_lines.append(
-                f"{block_counter}. 交通資訊：簡要說明兩地點間的交通方式、距離與時間。"
-            )
-            block_counter += 1
-        if has_hotels:
-            sys_prompt_lines.append(
-                f"{block_counter}. 住宿推薦：列出參考資訊中的住宿選項。"
-            )
-            block_counter += 1
-        if has_restaurants:
-            sys_prompt_lines.append(
-                f"{block_counter}. 餐廳推薦：列出參考資訊中的餐廳選項。"
-            )
-            block_counter += 1
-
-        # 結尾區塊（必須包含）
-        sys_prompt_lines.append(
-            f"{block_counter}. 結尾：若有資料，誠懇邀請使用者補充偏好以便進一步推薦；若無資料，誠實說明並建議調整查詢條件。"
-        )
-
-        sys_prompt_lines.extend(
-            [
-                "",
-                "回覆要求：",
-                f"1. 全文使用 {language_name} 回覆。",
-                "2. 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.）。",
-                f"3. 語氣需符合所選角色（在地導遊親切口語 / 專業客服結構化正式 / 文化專家具文化解說深度）。",
-                f"4. 所有景點、天氣、資訊必須來自參考資訊，禁止虛構工具未回傳的內容。",
-                f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。若資料庫未提供某欄位（例如室內/戶外、親子適合度），必須誠實說「資料庫未提供此資訊，無法確認」，不得自行推測。**多個景點若都缺少相同欄位，請合併成一句說明，避免重複刷屏**。",
-                f"6. 不要規劃多日行程、不要規劃景點順序、不要虛構交通路線，只呈現工具回傳的單一查詢結果。\n"
-                f"7. 行政區一致性：所有推薦景點的行政區必須與使用者查詢的行政區一致，不得混入其他行政區的景點。\n"
-                f"8. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀；若資料庫未提供室內/戶外屬性，必須誠實說明無法確認。\n"
-                f"9. 結尾誘導必須嚴格收斂在系統支援的功能（查詢台北市行政區景點、查詢未來 7 天天氣）。**不要誘導使用者補充飯店早餐、公車班次等系統無法處理的條件**。\n"
-                f"10. 嚴禁使用簡體中文，全文必須使用繁體中文撰寫，不得混用簡體字（例如「很高兴」、「协助」等）。",
-            ]
-        )
-        sys_prompt = "\n".join(sys_prompt_lines)
-
-        # LLM 最終答案合成（參考 api_sample.py 成功模式：單一 user 訊息、不設 max_tokens）
-        llm_error = None
-        for attempt in range(2):
-            try:
-                # 將系統指令與參考資訊合併為單一 user 訊息（參考 api_sample.py 模式）
-                # Bug 3: 條件化天氣摘要——只有使用者詢問天氣時才輸出天氣摘要區塊
-                structure_items = [
-                    ("開頭", f"以 {language_name} 友善問候，簡要回應使用者的需求。"),
-                ]
-                if has_weather:
-                    structure_items.append(
-                        ("天氣摘要", "若有天氣資訊，先以一句話簡要說明當地天氣與降雨機率，並註明資料地點、來源與更新時間。")
-                    )
-                if has_attractions_results:
-                    structure_items.append(
-                        ("景點推薦", "列出參考資訊中的景點，每個景點包含名稱、地點、簡要說明，並依旅遊型態分類（例如：悠閒散步、文化歷史、自然景觀、健行踏青）。")
-                    )
-                if has_attractions_none:
-                    structure_items.append(
-                        ("查無結果", "誠實說明未找到符合條件的景點，並建議使用者調整條件（例如更換分類或行政區）。")
-                    )
-                if has_knowledge:
-                    structure_items.append(
-                        ("相關資訊", "列出參考資訊中的相關知識內容。")
-                    )
-                if has_transport:
-                    structure_items.append(
-                        ("交通資訊", "簡要說明兩地點間的交通方式、距離與時間。")
-                    )
-                if has_hotels:
-                    structure_items.append(
-                        ("住宿推薦", "列出參考資訊中的住宿選項。")
-                    )
-                if has_restaurants:
-                    structure_items.append(
-                        ("餐廳推薦", "列出參考資訊中的餐廳選項。")
-                    )
-                structure_items.append(
-                    ("結尾", "若有資料，誠懇邀請使用者補充偏好以便進一步推薦；若無資料，誠實說明並建議調整查詢條件。")
-                )
-                structure_text = "".join(
-                    f"{i}. {title}: {desc}\n" for i, (title, desc) in enumerate(structure_items, 1)
-                )
-
-                combined_prompt = (
-                    "你是一位專業的觀光 AI 代理人，擅長根據使用者的需求推薦適合的景點與活動。\n\n"
-                    "根據以下參考資訊與用戶提問，生成一份溫暖、實用、有條理的旅遊建議回覆：\n\n"
-                    "參考資訊：\n"
-                    + context_text
-                    + "\n\n"
-                    "用戶提問：" + user_query
-                    + "\n\n"
-                    "回覆結構（請依此順序撰寫）：\n"
-                    + structure_text
-                    + "\n"
-                    "回覆要求：\n"
-                    f"1. 全文使用 {language_name} 回覆。\n"
-                    "2. 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.）。\n"
-                    f"3. 語氣需符合所選角色（在地導遊親切口語 / 專業客服結構化正式 / 文化專家具文化解說深度）。\n"
-                    f"4. 所有景點、天氣、資訊必須來自參考資訊，禁止虛構工具未回傳的內容。\n"
-                    f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。若資料庫未提供某欄位（例如室內/戶外、親子適合度），必須誠實說「資料庫未提供此資訊，無法確認」，不得自行推測。**多個景點若都缺少相同欄位，請合併成一句說明，避免重複刷屏**。\n"
-                    f"6. 不要規劃多日行程、不要規劃景點順序、不要虛構交通路線，只呈現工具回傳的單一查詢結果。\n"
-                    f"7. 行政區一致性：所有推薦景點的行政區必須與使用者查詢的行政區一致，不得混入其他行政區的景點。\n"
-                    f"8. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀；若資料庫未提供室內/戶外屬性，必須誠實說明無法確認。\n"
-                    f"9. 結尾誘導必須嚴格收斂在系統支援的功能（查詢台北市行政區景點、查詢未來 7 天天氣）。**不要誘導使用者補充飯店早餐、公車班次等系統無法處理的條件**。\n"
-                    f"10. 嚴禁使用簡體中文，全文必須使用繁體中文撰寫，不得混用簡體字（例如「很高兴」、「协助」等）。"
-                )
-
-                response = self.llm_client.complete(
-                    messages=[
-                        LLMMessage.user(combined_prompt),
-                    ],
-                    temperature=0.5,
-                    # 不設定 max_tokens，使用模型預設值（參考 api_sample.py）
-                )
-                content = response.content or ""
-                finish_reason = getattr(response, "finish_reason", None)
-
-                if content.strip():
-                    return content.strip()
-
-                # content 為空：判斷是否因為 Token 截斷
-                if finish_reason == "length":
-                    # 輸出被截斷，嘗試精簡上下文後重試
-                    if attempt == 0:
-                        # 保留前 3 個景點和前 2 個 RAG 結果，減少輸入長度
-                        synthesis_context = self._build_synthesis_context(
-                            state, context_parts, language, max_attractions=3, max_knowledge=2
-                        )
-                        context_text = "\n".join(synthesis_context["context_lines"])
-                        # 重新組合 combined_prompt
-                        # Bug 3: 條件化天氣摘要
-                        retry_structure_items = [
-                            ("開頭", f"以 {language_name} 友善問候，簡要回應使用者的需求。"),
-                        ]
-                        if has_weather:
-                            retry_structure_items.append(
-                                ("天氣摘要", "若有天氣資訊，先以一句話簡要說明當地天氣與降雨機率，並註明資料地點、來源與更新時間。")
-                            )
-                        if has_attractions_results:
-                            retry_structure_items.append(
-                                ("景點推薦", "列出參考資訊中的景點，每個景點包含名稱、地點、簡要說明。")
-                            )
-                        if has_attractions_none:
-                            retry_structure_items.append(
-                                ("查無結果", "誠實說明未找到符合條件的景點，並建議使用者調整條件。")
-                            )
-                        if has_knowledge:
-                            retry_structure_items.append(
-                                ("相關資訊", "列出參考資訊中的相關知識內容。")
-                            )
-                        if has_transport:
-                            retry_structure_items.append(
-                                ("交通資訊", "簡要說明兩地點間的交通方式、距離與時間。")
-                            )
-                        if has_hotels:
-                            retry_structure_items.append(
-                                ("住宿推薦", "列出參考資訊中的住宿選項。")
-                            )
-                        if has_restaurants:
-                            retry_structure_items.append(
-                                ("餐廳推薦", "列出參考資訊中的餐廳選項。")
-                            )
-                        retry_structure_items.append(
-                            ("結尾", "若有資料，誠懇邀請使用者補充偏好以便進一步推薦；若無資料，誠實說明並建議調整查詢條件。")
-                        )
-                        retry_structure_text = "".join(
-                            f"{i}. {title}: {desc}\n" for i, (title, desc) in enumerate(retry_structure_items, 1)
-                        )
-                        combined_prompt = (
-                            "你是一位專業的觀光 AI 代理人，擅長根據使用者的需求推薦適合的景點與活動。\n\n"
-                            "根據以下參考資訊與用戶提問，生成一份溫暖、實用、有條理的旅遊建議回覆：\n\n"
-                            "參考資訊：\n"
-                            + context_text
-                            + "\n\n"
-                            "用戶提問：" + user_query
-                            + "\n\n"
-                            "回覆結構（請依此順序撰寫）：\n"
-                            + retry_structure_text
-                            + "\n"
-                            "回覆要求：\n"
-                            f"1. 全文使用 {language_name} 回覆。\n"
-                            "2. 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），使用簡單段落與數字條列式（1. 2. 3.）。\n"
-                            f"3. 語氣需符合所選角色（在地導遊親切口語 / 專業客服結構化正式 / 文化專家具文化解說深度）。\n"
-                            f"4. 所有景點、天氣、資訊必須來自參考資訊，禁止虛構工具未回傳的內容。\n"
-                            f"5. 資訊不足時，誠實說明並建議提供更詳細的地點與需求。若資料庫未提供某欄位，必須誠實說「資料庫未提供此資訊，無法確認」，不得自行推測。**多個景點若都缺少相同欄位，請合併成一句說明，避免重複刷屏**。\n"
-                            f"6. 不要規劃多日行程、不要虛構交通時間或營業時間（僅允許簡單半日路線串聯工具回傳的景點），只呈現工具回傳的單一查詢結果。\n"
-                            f"7. 行政區一致性：所有推薦景點的行政區必須與使用者查詢的行政區一致，不得混入其他行政區的景點。\n"
-                            f"8. 若使用者提到「下雨」、「室內」等條件，請特別說明該景點是否適合雨天參觀；若資料庫未提供室內/戶外屬性，必須誠實說明無法確認。\n"
-                            f"9. 結尾誘導必須嚴格收斂在系統支援的功能（查詢台北市行政區景點、查詢未來 7 天天氣）。**不要誘導使用者補充飯店早餐、公車班次等系統無法處理的條件**。\n"
-                            f"10. 嚴禁使用簡體中文，全文必須使用繁體中文撰寫，不得混用簡體字（例如「很高兴」、「协助」等）。"
-                        )
-                        continue
-                    else:
-                        llm_error = RuntimeError("LLM output truncated (finish_reason=length) after retry")
-                        break
-                else:
-                    llm_error = RuntimeError(f"LLM returned empty content (finish_reason={finish_reason})")
-                    break
-
-            except Exception as exc:
-                llm_error = exc
-                # 短暫等待後重試
-                import time as _time
-                _time.sleep(0.5 * (attempt + 1))
-                continue
-
-        # LLM 全部失敗，回退到結構化規則式摘要
-        if llm_error:
-            logger.warning("LLM synthesis failed, using structured rule-based fallback", error=str(llm_error))
-
-        return self._build_structured_fallback(synthesis_context, language)
-
-    # ------------------------------------------------------------------
-    # Context Builder: 精簡 LLM 合成上下文（P1 優化）
-    # ------------------------------------------------------------------
-
-    def _build_synthesis_context(
-        self,
-        state,
-        context_parts: List[str],
-        language: str,
-        max_attractions: int = 5,
-        max_knowledge: int = 3,
-    ) -> Dict[str, Any]:
-        """從原始 context_parts 建立精簡的合成上下文，減少輸入 Token 數。
-
-        僅保留 LLM 最終答案合成所需的必要欄位，避免傳輸完整 JSON 描述。
+        Uses AnswerSynthesizer._build_weather_context directly instead of
+        rebuilding the full context, avoiding duplicate work.
         """
-        lb = self._context_labels(language)
-        simplified: List[str] = []
+        return self.answer_synthesizer._build_weather_context(state, language, lb, intents)
 
-        for part in context_parts:
-            # Weather: 已經是精簡格式，保留
-            if part.startswith(lb.get("weather", "天氣")) or "天氣" in part[:10]:
-                simplified.append(part)
-                continue
+    def _build_attraction_context(
+        self, state, language: str, lb: Dict[str, str], intents: List[str]
+    ) -> List[str]:
+        """Backward compatibility - delegate to dedicated attraction builder.
 
-            # Attractions: 限制數量，只保留名稱、地點、簡短描述
-            if part.startswith(lb.get("attractions_header", "景點")) or "景點" in part[:10]:
-                lines = part.split("\n")
-                header = lines[0] if lines else ""
-                simplified.append(header)
-                count = 0
-                for line in lines[1:]:
-                    if count >= max_attractions:
-                        break
-                    if line.strip():
-                        # 提取景點名稱和地區（格式：1. 名稱（地區））
-                        simplified.append(line[:120])
-                        count += 1
-                continue
-
-            # Knowledge: 限制數量，只保留名稱和前 60 字描述
-            if part.startswith(lb.get("knowledge_header", "相關")) or "資訊" in part[:10]:
-                lines = part.split("\n")
-                header = lines[0] if lines else ""
-                simplified.append(header)
-                count = 0
-                for line in lines[1:]:
-                    if count >= max_knowledge:
-                        break
-                    if line.strip():
-                        simplified.append(line[:100])
-                        count += 1
-                continue
-
-            # Transport, Hotel, Restaurant: 已經是精簡格式，保留但截斷
-            simplified.append(part[:200])
-
-        return {
-            "context_lines": simplified,
-            "max_attractions": max_attractions,
-            "max_knowledge": max_knowledge,
-        }
-
-    def _build_structured_fallback(self, synthesis_context: Dict[str, Any], language: str) -> str:
-        """LLM 完全失效時的結構化規則式答案備援。
-
-        不再直接拼接原始 Context，而是按區塊組織，確保可讀性。
+        Uses AnswerSynthesizer._build_attraction_context directly instead of
+        rebuilding the full context, avoiding duplicate work.
         """
-        lb = self._context_labels(language)
-        sections: List[str] = []
-
-        context_lines = synthesis_context.get("context_lines", [])
-
-        # 區分天氣、景點、其他
-        weather_lines = []
-        attraction_lines = []
-        other_lines = []
-
-        for line in context_lines:
-            if "天氣" in line or "溫度" in line or "降雨" in line:
-                weather_lines.append(line)
-            elif line.startswith(("1.", "2.", "3.", "4.", "5.")) and any(
-                kw in line for kw in ["區", "區", "館", "場", "園", "街"]
-            ):
-                attraction_lines.append(line)
-            else:
-                other_lines.append(line)
-
-        if weather_lines:
-            sections.append("天氣資訊：" + " | ".join(weather_lines))
-
-        if attraction_lines:
-            sections.append("景點推薦：\n" + "\n".join(attraction_lines))
-
-        if other_lines:
-            sections.append("補充資訊：\n" + "\n".join(other_lines))
-
-        if not sections:
-            return self._no_info_message(language)
-
-        return "\n\n".join(sections)
+        return self.answer_synthesizer._build_attraction_context(state, language, lb, intents)
 
     # ------------------------------------------------------------------
     # LLM / tool execution helpers
     # ------------------------------------------------------------------
 
     def _prepare_messages(self, state):
-        from src.agent_core.message_formatter import MessageFormatter
-        formatter = MessageFormatter()
+        # P2-12: Reuse the formatter instance created in __init__ instead of
+        # creating a new one on every call.
+        formatter = self.message_formatter
 
         system_prompt = self._build_system_prompt(state)
         messages = [msg for msg in state.messages if msg.get("role") != "system"]
@@ -1684,6 +2197,10 @@ class AgentCore:
         return formatter.to_openai_format(messages)
 
     def _build_system_prompt(self, state: AgentState) -> str:
+        """Build system prompt for LLM tool-calling loop.
+
+        Uses PromptManager as single source of truth for system prompt.
+        """
         if "role" not in state.metadata:
             state.metadata["role"] = self.default_role
         if "output_format" not in state.metadata:
@@ -1693,24 +2210,39 @@ class AgentCore:
         if city:
             state.metadata["city"] = city
 
-        # Use prompt strategy if specified, otherwise fall back to SYSTEM_PROMPT
-        if self.prompt_strategy:
-            system_prompt = self._load_prompt_strategy(self.prompt_strategy)
-        else:
-            system_prompt = SYSTEM_PROMPT
+        # Use PromptManager as single source of truth for system prompt.
+        try:
+            system_prompt = self.prompt_manager.compose_system_prompt(state)
+        except Exception as exc:
+            logger.warning("PromptManager compose_system_prompt failed: %s, using minimal fallback", exc)
+            # Minimal fallback - only essential rules
+            system_prompt = (
+                f"你是台灣旅遊助理，專門協助使用者查詢「臺北市」的天氣與景點。\n"
+                f"最多呼叫 {self.max_tool_calls} 個工具。\n"
+                f"回答長度 150-250 字，繁體中文，不使用 Markdown/Emoji。\n"
+                f"僅支援天氣查詢與景點搜尋，不支援住宿/餐飲/交通/多站點路線/多日行程。"
+            )
 
-        today = datetime.now().strftime("%Y-%m-%d")
+        # Use fixed timezone (Asia/Taipei) instead of system local time
+        # for consistent date display regardless of server location.
+        try:
+            from zoneinfo import ZoneInfo
+            taipei_tz = ZoneInfo("Asia/Taipei")
+            today = datetime.now(taipei_tz).strftime("%Y-%m-%d")
+        except Exception:
+            # Fallback to UTC if timezone not available
+            today = datetime.utcnow().strftime("%Y-%m-%d")
         system_prompt = f"【今日日期：{today}】\n\n{system_prompt}"
-
-        if city:
-            system_prompt = system_prompt.replace("{city}", city)
 
         tool_instructions = self._build_tool_instructions()
         system_prompt += f"\n\n{tool_instructions}"
 
         language = state.language or "zh-TW"
+        # Language already resolved in _resolve_language with priority:
+        # 1. User explicitly specified (state.metadata["user_language"])
+        # 2. Auto-detected from query
         language_name = self.language_manager.name(language)
-        system_prompt += f"\n\n最終回答語言：必須使用 {language_name} 撰寫回覆，全文不得使用其他語言。如果使用者要求特定語言（例如日文、英文），請優先遵循使用者的語言要求。"
+        system_prompt += f"\n\n最終回答語言：必須使用 {language_name} 撰寫回覆，全文不得使用其他語言。"
 
         if state.attempt > 0 and state.feedback:
             errors = [{"error_type": fb.get("code", "EVALUATION_FAILURE").lower().replace("_", " ")}
@@ -1722,6 +2254,7 @@ class AgentCore:
         return system_prompt
 
     def _build_tool_instructions(self) -> str:
+        """List available tools and their parameters."""
         tool_descriptions = []
         for tool in self.tools:
             tool_descriptions.append(f"- {tool.name}({self._format_tool_params(tool)}) - {tool.description}")
@@ -1730,16 +2263,7 @@ class AgentCore:
         return f"""可用工具：
 {tools_text}
 
-原則：
-- 使用者詢問天氣 → 呼叫 get_weather
-- 使用者詢問景點 → 呼叫 search_attractions
-- 不支援的需求（如住宿、餐廳、交通、多站點路線、多日行程）誠實說明無法提供，不要虛構
-- 工具回傳結構化資料，你需整理成自然語言回答
-- 不要虛構工具沒有的資訊
-- 回答語言跟隨使用者查詢語言（state.language）
-- 純文字輸出：不要使用 Markdown 標記（不要 #、**、*、>、- 等符號），不要使用表情符號（Emoji），不要使用 --- 分隔線
-- 推薦景點數量：建議列 2-3 個，不要超過 3 個
-- 不要規劃景點順序、不要規劃多站點路線、不要虛構交通路線"""
+請僅針對使用者需求呼叫相關工具；不支援的需求（住宿、餐廳、交通、多站點路線、多日行程）誠實說明無法提供，不要虛構。"""
 
     def _format_tool_params(self, tool) -> str:
         if hasattr(tool, 'input_schema'):
@@ -1755,12 +2279,22 @@ class AgentCore:
             return ", ".join(params)
         return ""
 
-    def _get_tool_schemas(self) -> List[Dict]:
-        from src.tools import get_tool_registry
-        return get_tool_registry().get_schemas_dict()
+    def _get_tool_schemas(self, allowed_tool_names: Optional[Set[str]] = None) -> List[Dict]:
+        """Get tool schemas from self.tools, optionally filtered by name.
+
+        When ``allowed_tool_names`` is provided, only tools whose name is in
+        the set are returned. When None, all tools are returned.
+        """
+        schemas = []
+        for tool in self.tools:
+            name = getattr(tool, "name", None) or getattr(tool, "tool_name", None)
+            if allowed_tool_names is not None and name not in allowed_tool_names:
+                continue
+            schemas.append(tool.get_schema().to_dict())
+        return schemas
 
     def _call_llm(self, messages, tools, temperature=None, max_tokens=None):
-        from src.observability import trace_llm_call, get_logger
+        from src.observability import trace_llm_call
         from src.llm.types import LLMMessage, LLMTool, ModelExhaustedError
 
         llm_messages = []
@@ -1803,28 +2337,34 @@ class AgentCore:
                     temperature=temperature if temperature is not None else self.temperature,
                     max_tokens=max_tokens if max_tokens is not None else self.max_tokens,
                 )
-                from types import SimpleNamespace
-                mock_response = SimpleNamespace()
-                mock_choice = SimpleNamespace()
-                mock_message = SimpleNamespace()
-                mock_message.content = response.content
-                mock_message.tool_calls = response.tool_calls
-                mock_choice.message = mock_message
-                mock_choice.finish_reason = getattr(response, "finish_reason", None)
-                mock_response.choices = [mock_choice]
-                mock_response.usage = getattr(response, "usage", None)
-                mock_response.raw = response
-                mock_response.finish_reason = getattr(response, "finish_reason", None)
-                return mock_response
+                return response
+
             except ModelExhaustedError as e:
                 logger.error("all_models_exhausted", tried_models=e.tried_models)
                 raise
             except Exception as e:
                 raise RuntimeError(f"LLM API 呼叫失敗: {e}")
 
+    def _normalize_tool_call(self, tc) -> Dict[str, Any]:
+        if isinstance(tc, dict):
+            return {
+                "id": tc.get("id", ""),
+                "type": tc.get("type", "function"),
+                "function": {
+                    "name": tc.get("function", {}).get("name", ""),
+                    "arguments": tc.get("function", {}).get("arguments", "{}"),
+                },
+            }
+        return {
+            "id": tc.id,
+            "type": tc.type,
+            "function": {
+                "name": tc.function.name,
+                "arguments": tc.function.arguments,
+            },
+        }
+
     def _format_tool_calls(self, tool_calls) -> List[Dict]:
-        from src.agent_core.message_formatter import MessageFormatter
-        formatter = MessageFormatter()
         tool_calls_data = []
         for tc in tool_calls:
             if isinstance(tc, dict):
@@ -1852,10 +2392,7 @@ class AgentCore:
 
     @staticmethod
     def _parse_tool_arguments(raw_arguments: str) -> Dict[str, Any]:
-        """Parse LLM tool call arguments with JSON protection.
-
-        Raises ValueError if arguments are invalid JSON or not a dict.
-        """
+        """Parse LLM tool call arguments with JSON protection."""
         try:
             args = json.loads(raw_arguments or "{}")
         except json.JSONDecodeError as exc:
@@ -1866,33 +2403,38 @@ class AgentCore:
 
     @staticmethod
     def _normalize_tool_result(result: Any) -> Dict[str, Any]:
+        """Normalize tool result to dict.
+
+        Only accepts:
+        - Objects with model_dump() method returning dict (e.g., pydantic models)
+        - dict objects
+
+        Rejects other types with structured error to avoid exposing
+        unexpected attributes via vars()/dir().
+        """
         if hasattr(result, "model_dump"):
-            return result.model_dump()
-        if hasattr(result, "__dict__"):
-            try:
-                return dict(result)
-            except Exception:
-                pass
+            dumped = result.model_dump()
+            if isinstance(dumped, dict):
+                return dumped
         if isinstance(result, dict):
             return result
-        return {"success": True, "result": str(result)}
+        # Reject unknown types - don't use vars()/dir() which may expose
+        # private/internal attributes
+        return {
+            "success": False,
+            "error": f"Unsupported result type: {type(result).__name__}. "
+                     f"Expected dict or object with model_dump() returning dict.",
+            "result": None
+        }
 
     def _extract_attraction_keyword_from_query(self, query: str) -> Optional[str]:
-        """從查詢中提取用戶詢問的特定景點關鍵詞。
-
-        用於偵測用戶是否在詢問特定景點（如「外星人博物館」），
-        以便在工具回傳無關結果時，誠實回覆「沒有找到」而非列出無關景點。
-        """
         import re
-
         suffixes = [
             "博物館", "公園", "塔", "館", "寺", "廟", "步道",
             "紀念館", "廣場", "街", "路", "溫泉", "瀑布", "湖", "山",
         ]
         best_match: Optional[str] = None
         for suffix in suffixes:
-            # 限制 suffix 前面最多 4 個非標點字符，避免匹配整個句子
-            # 例如 "台北有沒有外星人博物館" 應只提取 "外星人博物館"
             pattern = f"[^\\s，。！？、]{{1,4}}{re.escape(suffix)}"
             matches = re.findall(pattern, query)
             if matches:
@@ -1910,12 +2452,9 @@ class Agent:
         self,
         api_key: Optional[str] = None,
         enable_safety: bool = True,
-        prompt_strategy: str = "minimal",
         **kwargs,
     ):
-        self.core = AgentCore(api_key=api_key, enable_safety=enable_safety, prompt_strategy=prompt_strategy, **kwargs)
-        # Wire the dispatcher's execute_fn through this Agent instance so
-        # that patching agent._execute_tool (as existing tests do) takes effect.
+        self.core = AgentCore(api_key=api_key, enable_safety=enable_safety, **kwargs)
         self.core.tool_dispatcher._execute_fn = lambda name, args: self._execute_tool(name, args)
 
     def _execute_tool(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -1934,8 +2473,7 @@ class Agent:
 def create_agent(
     api_key: Optional[str] = None,
     enable_safety: bool = True,
-    prompt_strategy: str = "minimal",
     **kwargs,
 ):
     """Factory function to create agent"""
-    return Agent(api_key=api_key, enable_safety=enable_safety, prompt_strategy=prompt_strategy, **kwargs)
+    return Agent(api_key=api_key, enable_safety=enable_safety, **kwargs)

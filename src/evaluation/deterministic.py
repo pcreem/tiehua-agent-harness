@@ -29,6 +29,7 @@ P0 fixes applied (per code review):
 9. Retry failures are classified as retryable / non-retryable.
 """
 
+import json
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -179,6 +180,18 @@ class DeterministicEvaluator:
         "condition": ["天氣", "晴天", "多雲", "陰天", "weather", "condition"],
         "precipitation": ["降雨機率", "降雨", "下雨", "precipitation", "rain"],
     }
+
+    # Scenery recommendation reason hints: answer should explain WHY a spot suits.
+    REASON_HINTS: List[str] = [
+        "適合", "因為", "建議", "推薦理由", "特色", "室內", "戶外", "雨天", "晴天",
+        "備選", "時段", "安排", "搭配", "review",
+    ]
+
+    # Weather-context terms: answer connects weather conditions to attractions.
+    WEATHER_CONTEXT_TERMS: List[str] = [
+        "溫度", "氣溫", "天氣", "降雨", "下雨", "晴", "多雲", "陰", "°c", "℃",
+        "機率", "室內", "戶外", "雨天", "備選", "時段", "安排", "carry", "umbrella",
+    ]
 
     # Retry classification: which failure types warrant a retry.
     RETRYABLE_FAILURES = {
@@ -892,17 +905,24 @@ class DeterministicEvaluator:
             return False, "fail", "回答未回應使用者需求"
         a = stripped.lower()
 
-        # If the tool(s) returned no results at all (honest "no matching data"),
-        # the answer already responds to the user's need by saying so; skip the
-        # intent type-hint check.
+        # Constraint hints, computed before the empty-result short-circuit so a
+        # demanded quantity/forecast is never hidden by an honest "no data" reply.
+        qty = self._extract_quantity(query)
+        forecast_days = self._extract_forecast_days(query)
+
+        # If a search tool honestly returned no matching data, the answer may
+        # simply say so. Do not short-circuit when the user demanded a specific
+        # quantity or forecast range.
         if executions:
             any_empty_success = any(
                 e.get("result") is not None
                 and e["result"].get("success", False)
+                and e["tool_name"]
+                in ("search_attractions", "search_restaurants", "search_hotels", "search_knowledge")
                 and not (e["result"].get("results") or e["result"].get("data", {}).get("results"))
                 for e in executions
             )
-            if any_empty_success:
+            if any_empty_success and not qty and not forecast_days:
                 return True, "pass", ""
 
         # Layer 1: Intent matching - answer addresses the right topic type.
@@ -918,12 +938,92 @@ class DeterministicEvaluator:
             if intent in type_hints and not any(h in a for h in type_hints[intent]):
                 return False, "fail", f"回答未回應使用者對 {intent} 的需求"
 
-        # Layer 2: Constraint matching - quantity, location.
+        # Layer 2: Constraint matching - quantity. Count distinct attraction
+        # names grounded in tool results, plus bracketed names and numbered
+        # list items, taking the larger.
         qty = self._extract_quantity(query)
         if qty:
-            mentioned = self._count_grounded_entities_from_text(a, intents)
+            entities = self._collect_result_entities(executions) if executions else []
+            mentioned_names = self._count_grounded_entities(a, entities)
+            mentioned = max(
+                mentioned_names,
+                self._count_list_items(a),
+                self._count_grounded_entities_from_text(a, intents),
+            )
             if mentioned < qty:
                 return False, "fail", f"使用者要求 {qty} 個項目，但回答僅提供 {mentioned} 個"
+
+        # Layer 2.5: Cross-verify tool-returned vs answer-presented attraction
+        # count. If the tool successfully returned N attractions but the answer
+        # only presents M (M < N), the LLM dropped valid results.
+        if executions:
+            attraction_execs = [
+                e for e in executions
+                if e.get("tool_name") == "search_attractions"
+                and e.get("result") is not None
+                and e["result"].get("success", False)
+            ]
+            if attraction_execs:
+                tool_returned = sum(
+                    len(e["result"].get("results", [])) for e in attraction_execs
+                )
+                entities = self._collect_result_entities(executions)
+                presented = self._count_grounded_entities(a, entities)
+                if tool_returned > 0 and presented < tool_returned:
+                    return (
+                        False, "fail",
+                        f"工具已回傳 {tool_returned} 個景點，但回答僅呈現 {presented} 個，"
+                        f"未完整呈現工具取得的有效資料",
+                    )
+
+        # Layer 3: Forecast days - user specified a forecast range, verify the
+        # weather tool was called for that many days and returned them.
+        forecast_days = self._extract_forecast_days(query)
+        if forecast_days and "weather" in intents and executions:
+            weather_execs = [
+                e for e in executions
+                if e["tool_name"] == "get_weather"
+                and e.get("result") is not None
+                and e["result"].get("success", False)
+            ]
+            forecast_ok = False
+            for e in weather_execs:
+                args = e.get("arguments") or {}
+                if isinstance(args, str):
+                    try:
+                        args = json.loads(args)
+                    except (ValueError, TypeError):
+                        args = {}
+                try:
+                    fdays = int(args.get("forecast_days", 0) or 0)
+                except (TypeError, ValueError):
+                    fdays = 0
+                result = e["result"] or {}
+                daily = result.get("daily_forecast") or []
+                if fdays >= forecast_days and len(daily) >= forecast_days:
+                    forecast_ok = True
+                    break
+            if not forecast_ok:
+                return (
+                    False, "fail",
+                    f"使用者要求未來 {forecast_days} 天天氣，但未查詢/回傳足夠的預報天數",
+                )
+
+        # Layer 4: Recommendation reasons - when attractions are recommended,
+        # the answer must explain why (tied to spot data / weather).
+        if "attraction" in intents:
+            has_attraction = any(h in a for h in type_hints["attraction"])
+            has_reasons = any(h in a for h in self.REASON_HINTS)
+            if has_attraction and not has_reasons:
+                return False, "fail", "回答推薦了景點，但未提供推薦理由"
+
+        # Layer 5: Weather context - when both weather and attractions are asked,
+        # the answer must connect weather conditions to the attractions.
+        if "weather" in intents and "attraction" in intents:
+            has_weather_term = any(h in a for h in self.WEATHER_CONTEXT_TERMS)
+            has_context_link = any(h in a for h in self.REASON_HINTS)
+            if not (has_weather_term and has_context_link):
+                return False, "fail", "回答未將天氣條件與景點推薦關聯（雨天/室內、晴天/戶外等）"
 
         return True, "pass", ""
 
@@ -1271,18 +1371,37 @@ class DeterministicEvaluator:
         tokens = [tok for tok in re.split(r'[\s\u3000]+', t) if len(tok) >= 2]
         return any(tok in answer_l for tok in tokens)
 
-    @staticmethod
-    def _extract_quantity(query: str) -> Optional[int]:
-        """Extract a small integer quantity from the query (e.g. '三間', '3間')."""
+    def _extract_quantity(self, query: str) -> Optional[int]:
+        """Extract a small integer quantity from the query (e.g. '三間', '3間', '3個')."""
         q = query.lower()
-        digit_match = re.search(r'(\d+)\s*間', q)
-        if digit_match:
-            return int(digit_match.group(1))
+        for unit in ("間", "家", "個"):
+            digit_match = re.search(rf'(\d+)\s*{re.escape(unit)}', q)
+            if digit_match:
+                return int(digit_match.group(1))
         cn_nums = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "兩": 2, "个": 1}
         for ch, val in cn_nums.items():
-            if ch + "間" in q or ch + "家" in q:
+            if any(ch + u in q for u in ("間", "家", "個")):
                 return val
         return None
+
+    def _extract_forecast_days(self, query: str) -> Optional[int]:
+        """Extract the number of forecast days the user asked for (e.g. '未來三天', '3天')."""
+        q = query.lower()
+        m = re.search(r'(\d+)\s*天', q)
+        if m:
+            try:
+                return int(m.group(1))
+            except ValueError:
+                pass
+        cn_nums = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "兩": 2}
+        for ch, val in cn_nums.items():
+            if ch + "天" in q:
+                return val
+        return None
+
+    def _count_list_items(self, answer_l: str) -> int:
+        """Count numbered list items (1. 2. 3.) in the answer."""
+        return len(re.findall(r'^\s*\d+\.\s+', answer_l, re.MULTILINE))
 
 
 def _norm_str(value: Any) -> str:

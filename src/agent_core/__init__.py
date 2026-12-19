@@ -1,6 +1,6 @@
 """Agent Core module - Refactored agent components."""
 
-from .agent_core import AgentCore, Agent, create_agent, SYSTEM_PROMPT
+from .agent_core import AgentCore, Agent, create_agent
 from .intent_router import IntentRouter, IntentType, RouteDecision
 from .tool_dispatcher import ToolDispatcher, ToolResult as DispatcherToolResult
 from .error_handler import ErrorHandler, ToolErrorInfo
@@ -12,7 +12,6 @@ __all__ = [
     "AgentCore",
     "Agent",
     "create_agent",
-    "SYSTEM_PROMPT",
     "IntentRouter",
     "IntentType",
     "RouteDecision",

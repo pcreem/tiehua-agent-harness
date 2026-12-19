@@ -26,11 +26,9 @@ def clear_llm_call_log():
     _LLM_CALL_LOG.clear()
 
 
-KILO_MODELS = [
-    "nvidia/nemotron-3.5-super-vl:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "kilo-auto/free",
-]
+from src.config.models import MODEL_FALLBACK_CHAIN
+
+KILO_MODELS = MODEL_FALLBACK_CHAIN
 
 
 class KiloClient(LLMClient):

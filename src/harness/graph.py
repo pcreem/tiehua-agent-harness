@@ -48,12 +48,22 @@ from src.safety import get_guardrails_pipeline
 logger = logging.getLogger(__name__)
 
 # Statuses that, once set, must never be overwritten by downstream nodes.
-TERMINAL_STATUSES = frozenset({"passed", "failed", "fallback", "blocked", "review_rejected", "no_data"})
+# Includes all AgentState terminal statuses (success, out_of_scope, refused,
+# partial_success, tool_error) plus harness-specific ones (passed, failed,
+# fallback, blocked, review_rejected, no_data).
+TERMINAL_STATUSES = frozenset({
+    "passed", "failed", "fallback", "blocked", "review_rejected",
+    "no_data", "success", "out_of_scope", "refused", "partial_success", "tool_error",
+})
 # Safety-block statuses: distinct from ordinary failures, never retryable.
 SAFETY_BLOCK_STATUSES = frozenset({"blocked"})
 # NO_DATA is terminal: reasonable search completed with no matching data,
 # must not enter an infinite retry loop.
 NO_RETRY_TERMINAL_STATUSES = frozenset({"no_data"})
+# Configurable keys that callers are allowed to override via config.
+# thread_id is intentionally allowable (thread management); all other
+# configurable fields are protected from external override.
+ALLOWED_CONFIGURABLE_KEYS = frozenset({"thread_id"})
 
 
 # ---------------------------------------------------------------------------
@@ -68,19 +78,20 @@ def _merge_config(base: dict, override: Optional[dict]) -> dict:
     """Deep-merge a user config into the base graph config.
 
     Nested ``configurable`` dictionaries are merged key-by-key so a caller
-    cannot accidentally drop the required ``thread_id``. An explicit
-    ``thread_id`` in the override wins (documented intentional override).
+    cannot accidentally drop the required ``thread_id``. Only keys in
+    ALLOWED_CONFIGURABLE_KEYS may be overridden; all other configurable
+    fields are protected.
     """
     merged = copy.deepcopy(base)
     if not override:
         return merged
     for key, value in override.items():
-        if (
-            key == "configurable"
-            and isinstance(value, dict)
-            and isinstance(merged.get("configurable"), dict)
-        ):
-            merged["configurable"].update(value)
+        if key == "configurable" and isinstance(value, dict) and isinstance(merged.get("configurable"), dict):
+            for ckey, cval in value.items():
+                if ckey in ALLOWED_CONFIGURABLE_KEYS:
+                    merged["configurable"][ckey] = cval
+                else:
+                    logger.warning("Ignoring override of protected configurable key: %s", ckey)
         else:
             merged[key] = value
     return merged
@@ -165,7 +176,8 @@ def create_harness_graph(
     workflow.add_node("feedback_builder", _create_feedback_node())
     workflow.add_node("retry_decision", _create_retry_decision_node(retry_policy))
     workflow.add_node("human_review", _create_human_review_node(review_required_fn))
-    workflow.add_node("fallback", _create_fallback_node(fallback_fn))
+    workflow.add_node("fallback", _create_fallback_node(fallback_fn, safety_pipeline))
+    workflow.add_node("safety_output_recheck", _create_safety_output_recheck_node(safety_pipeline))
     workflow.add_node("finalize", _create_finalize_node())
 
     workflow.set_entry_point("language_detection")
@@ -218,14 +230,17 @@ def create_harness_graph(
             "human_review",
             _route_after_human_review,
             {
-                "approved": "finalize",
+                # Approved output still passes the final output safety gate.
+                "approved": "safety_output_recheck",
                 "rejected": "fallback",
                 "unresolved": "finalize",
                 "skip": "finalize",
             },
         )
 
-    workflow.add_edge("fallback", "finalize")
+    # Fallback output always passes the final output safety gate before finalize.
+    workflow.add_edge("fallback", "safety_output_recheck")
+    workflow.add_edge("safety_output_recheck", "finalize")
     workflow.add_edge("finalize", END)
 
     return workflow.compile(checkpointer=MemorySaver())
@@ -236,52 +251,46 @@ def create_harness_graph(
 # ---------------------------------------------------------------------------
 
 def _create_agent_node(agent_fn: Callable[[AgentState], AgentState]):
-        """Node: Execute agent with tool calling."""
-        def node(state: HarnessGraphState) -> HarnessGraphState:
-            agent_state = state["agent_state"]
-            if _is_terminal(agent_state):
-                # Never execute the agent after a terminal decision (e.g. safety block).
-                new_state = state.copy()
-                new_state["current_node"] = "agent_execution"
-                return new_state
-
-            agent_state.set_status("running")
-            logger.info("Agent execution: attempt %d", agent_state.attempt + 1)
-
-            try:
-                agent_state = agent_fn(agent_state)
-            except Exception as e:
-                logger.exception("Agent execution failed")
-                agent_state.set_error({"type": "agent_execution_failed", "message": str(e)})
-                # Build fallback answer from any tool results accumulated before failure
-                if not agent_state.answer and agent_state.tool_results:
-                    try:
-                        from src.agent_core.agent_core import AgentCore
-                        core = AgentCore.__new__(AgentCore)
-                        agent_state.answer = core._build_fallback_answer(agent_state)
-                        if agent_state.answer:
-                            agent_state.add_message("assistant", agent_state.answer)
-                            logger.info("Fallback answer built from tool results after agent failure")
-                    except Exception as fallback_e:
-                        logger.warning("Failed to build fallback answer: %s", fallback_e)
-
-            new_state = state.copy()
-            new_state["agent_state"] = agent_state
+    """Node: Execute agent with tool calling."""
+    def node(state: HarnessGraphState) -> HarnessGraphState:
+        agent_state = state["agent_state"]
+        if _is_terminal(agent_state):
+            # Never execute the agent after a terminal decision (e.g. safety block).
+            new_state = copy.deepcopy(state)
             new_state["current_node"] = "agent_execution"
-            new_state["execution_path"] = state.get("execution_path", []) + ["agent_execution"]
             return new_state
-        return node
+
+        agent_state.set_status("running")
+        logger.info("Agent execution: attempt %d", agent_state.attempt + 1)
+
+        try:
+            agent_state = agent_fn(agent_state)
+        except Exception as e:
+            logger.exception("Agent execution failed")
+            # Clear any unconfirmed partial answer so stale output cannot leak.
+            agent_state.answer = None
+            agent_state.set_error({"type": "agent_execution_failed", "message": str(e)})
+            agent_state.set_status("failed")
+
+        new_state = copy.deepcopy(state)
+        new_state["agent_state"] = agent_state
+        new_state["current_node"] = "agent_execution"
+        new_state["execution_path"] = state.get("execution_path", []) + ["agent_execution"]
+        return new_state
+    return node
 
 
 def _create_safety_input_node(safety_pipeline):
     """Node: Check user input; record an explicit decision in graph state.
 
     Fail-closed: if the checker itself raises, the decision is ``error``
-    and execution terminates without invoking the agent.
+    and execution terminates without invoking the agent. Distinguishes
+    ``safety_violation`` (detected policy violation) from
+    ``safety_check_error`` (checker threw an exception) for monitoring.
     """
     def node(state: HarnessGraphState) -> HarnessGraphState:
         agent_state = state["agent_state"]
-        decision = {"action": "allow", "violations": [], "error": None}
+        decision = {"action": "allow", "violations": [], "error": None, "error_type": None}
 
         try:
             latest_query = _latest_message(agent_state, "user")
@@ -291,6 +300,7 @@ def _create_safety_input_node(safety_pipeline):
                 decision["violations"] = _extract_violations(safety_result)
 
                 if decision["violations"]:
+                    decision["error_type"] = "safety_violation"
                     existing = getattr(agent_state, "safety_violations", None) or []
                     agent_state.safety_violations = existing + decision["violations"]
 
@@ -300,6 +310,7 @@ def _create_safety_input_node(safety_pipeline):
                     agent_state.add_feedback({
                         "type": "safety_block",
                         "message": "Input blocked by safety policy",
+                        "error_type": "safety_violation",
                     })
 
                 sanitized = getattr(safety_result, "sanitized_input", None)
@@ -314,14 +325,15 @@ def _create_safety_input_node(safety_pipeline):
         except Exception as e:
             # Fail-closed: a broken checker is treated as "do not proceed".
             logger.exception("Safety input check failed (fail-closed)")
-            decision = {"action": "error", "violations": [], "error": type(e).__name__}
+            decision = {"action": "error", "violations": [], "error": type(e).__name__, "error_type": "safety_check_error"}
             agent_state.set_status("blocked")
             agent_state.add_feedback({
                 "type": "safety_check_failed",
                 "message": "Input safety check could not complete; execution blocked",
+                "error_type": "safety_check_error",
             })
 
-        new_state = state.copy()
+        new_state = copy.deepcopy(state)
         new_state["agent_state"] = agent_state
         new_state["input_safety_decision"] = decision
         new_state["current_node"] = "safety_input_check"
@@ -336,10 +348,11 @@ def _create_safety_output_node(safety_pipeline):
     On block, the unsafe assistant message is replaced with a safe refusal so
     it can never be returned as the accepted answer. The violation metadata is
     preserved (in safety_violations / graph state) for auditing.
+    Distinguishes ``safety_violation`` from ``safety_check_error`` for monitoring.
     """
     def node(state: HarnessGraphState) -> HarnessGraphState:
         agent_state = state["agent_state"]
-        decision = {"action": "allow", "violations": [], "error": None}
+        decision = {"action": "allow", "violations": [], "error": None, "error_type": None}
 
         try:
             latest_output = _latest_message(agent_state, "assistant")
@@ -349,6 +362,7 @@ def _create_safety_output_node(safety_pipeline):
                 decision["violations"] = _extract_violations(safety_result)
 
                 if decision["violations"]:
+                    decision["error_type"] = "safety_violation"
                     existing = getattr(agent_state, "safety_violations", None) or []
                     agent_state.safety_violations = existing + decision["violations"]
 
@@ -370,19 +384,21 @@ def _create_safety_output_node(safety_pipeline):
                     agent_state.add_feedback({
                         "type": "safety_block",
                         "message": "Output blocked by safety policy",
+                        "error_type": "safety_violation",
                     })
 
         except Exception as e:
             # Fail-closed: unverified output is not accepted.
             logger.exception("Safety output check failed (fail-closed)")
-            decision = {"action": "error", "violations": [], "error": type(e).__name__}
+            decision = {"action": "error", "violations": [], "error": type(e).__name__, "error_type": "safety_check_error"}
             agent_state.set_status("blocked")
             agent_state.add_feedback({
                 "type": "safety_check_failed",
                 "message": "Output safety check could not complete; output not accepted",
+                "error_type": "safety_check_error",
             })
 
-        new_state = state.copy()
+        new_state = copy.deepcopy(state)
         new_state["agent_state"] = agent_state
         new_state["output_safety_decision"] = decision
         new_state["current_node"] = "safety_output_check"
@@ -446,7 +462,7 @@ def _create_evaluation_node(evaluator_fn: Callable, enable_llm_judge: bool = Fal
             }
             agent_state.set_evaluation(evaluation)
 
-        new_state = state.copy()
+        new_state = copy.deepcopy(state)
         new_state["agent_state"] = agent_state
         new_state["evaluation_result"] = evaluation
         new_state["current_node"] = "evaluation"
@@ -470,7 +486,7 @@ def _create_classification_node(error_classifier: ErrorClassifier):
             [e.error_type.value for e in errors],
         )
 
-        new_state = state.copy()
+        new_state = copy.deepcopy(state)
         new_state["agent_state"] = agent_state
         new_state["errors"] = errors
         new_state["current_node"] = "error_classification"
@@ -497,7 +513,7 @@ def _create_feedback_node():
 
         logger.info("Added %d feedback items", len(feedback_list))
 
-        new_state = state.copy()
+        new_state = copy.deepcopy(state)
         new_state["agent_state"] = agent_state
         new_state["current_node"] = "feedback_builder"
         new_state["execution_path"] = state.get("execution_path", []) + ["feedback_builder"]
@@ -512,6 +528,8 @@ def _create_retry_decision_node(retry_policy: RetryPolicy):
     The harness enforces the limit independently of the policy:
     if the policy says RETRY but attempt >= max_retries, we FALLBACK.
     Safety blocks (status "blocked") are never retried.
+    The single source of truth for max_retries is agent_state.max_retries
+    (set from the Runner's effective max_retries at initialization).
     """
     def node(state: HarnessGraphState) -> HarnessGraphState:
         agent_state = state["agent_state"]
@@ -525,11 +543,13 @@ def _create_retry_decision_node(retry_policy: RetryPolicy):
 
         evaluation = state.get("evaluation_result")
         if evaluation and evaluation.get("status") == "pass":
-            # 不要無條件覆寫執行狀態：若 Agent 已設定有語意的終端狀態
-            # (out_of_scope / refused / no_data / blocked / success)，保留之；
-            # 只有在沒有明確終端狀態時，才設為 "passed"。
+            # Don't unconditionally overwrite execution status: if the Agent
+            # has set a semantic terminal status (success / no_data /
+            # out_of_scope / refused / blocked / failed / partial_success /
+            # tool_error), preserve it. Only set "passed" when no explicit
+            # terminal status exists.
             current = agent_state.status
-            if current not in ("success", "no_data", "out_of_scope", "refused", "blocked", "failed"):
+            if current not in TERMINAL_STATUSES:
                 agent_state.set_status("passed")
             logger.info("Evaluation passed - stopping")
             return _update_state_with_decision(state, RetryDecision.STOP)
@@ -537,15 +557,7 @@ def _create_retry_decision_node(retry_policy: RetryPolicy):
         # NO_DATA: evaluation UNKNOWN/insufficient with no successful tool data
         # -> terminal, never retry (reasonable search completed, no matching data).
         if evaluation and evaluation.get("status") in ("unknown", "insufficient_evidence"):
-            has_successful_data = any(
-                e.get("result") is not None
-                and e["result"].get("success", False)
-                and (
-                    e["result"].get("results")
-                    or e["result"].get("data", {}).get("results")
-                )
-                for e in agent_state.tool_results
-            )
+            has_successful_data = _has_successful_tool_data(agent_state.tool_results)
             if not has_successful_data:
                 agent_state.set_status("no_data")
                 logger.info("NO_DATA: reasonable search completed, no matching data - terminal")
@@ -554,6 +566,7 @@ def _create_retry_decision_node(retry_policy: RetryPolicy):
         decision = retry_policy.decide(agent_state, errors)
 
         if decision == RetryDecision.RETRY:
+            # Use agent_state.max_retries as the single source of truth.
             if agent_state.attempt >= agent_state.max_retries:
                 # Policy wants a retry but the limit is reached -> fallback.
                 decision = RetryDecision.FALLBACK
@@ -582,6 +595,32 @@ def _create_retry_decision_node(retry_policy: RetryPolicy):
     return node
 
 
+def _has_successful_tool_data(tool_results: list) -> bool:
+    """Check if any tool result contains successful data.
+
+    Abstracts over different tool result schemas: a result counts as
+    successful data when success=True and any of results/data/content
+    contains a non-empty list or non-empty dict.
+    """
+    for result_entry in tool_results:
+        result = result_entry.get("result") if isinstance(result_entry, dict) else None
+        if not isinstance(result, dict) or not result.get("success", False):
+            continue
+        # Accept any of these shapes as evidence of data:
+        for key in ("results", "data", "content", "items", "records"):
+            val = result.get(key)
+            if isinstance(val, list) and len(val) > 0:
+                return True
+            if isinstance(val, dict) and len(val) > 0:
+                return True
+        # Scalar truthy payload also counts as data.
+        for key in ("answer", "text", "message", "output"):
+            val = result.get(key)
+            if isinstance(val, str) and val.strip():
+                return True
+    return False
+
+
 def _create_human_review_node(review_required_fn: Optional[Callable[[AgentState, dict], bool]]):
     """Node: Real human-in-the-loop review using langgraph interrupt().
 
@@ -590,6 +629,10 @@ def _create_human_review_node(review_required_fn: Optional[Callable[[AgentState,
     with Command(resume=<review result>). Never auto-approves.
 
     Review result values: "approve" | "reject" | anything else -> unresolved.
+
+    Human review is required when EITHER evaluation status is "review"
+    OR review_required_fn returns True (OR condition). review_required_fn
+    cannot override/disable a review that the evaluation already mandated.
     """
     def node(state: HarnessGraphState) -> HarnessGraphState:
         agent_state = state["agent_state"]
@@ -598,11 +641,11 @@ def _create_human_review_node(review_required_fn: Optional[Callable[[AgentState,
         needs_review = evaluation.get("status") == "review"
         if review_required_fn is not None:
             try:
-                needs_review = bool(review_required_fn(agent_state, evaluation))
+                needs_review = needs_review or bool(review_required_fn(agent_state, evaluation))
             except Exception:
                 logger.exception("review_required_fn failed; defaulting to needs_review")
 
-        new_state = state.copy()
+        new_state = copy.deepcopy(state)
         new_state["current_node"] = "human_review"
         new_state["execution_path"] = state.get("execution_path", []) + ["human_review"]
 
@@ -618,6 +661,8 @@ def _create_human_review_node(review_required_fn: Optional[Callable[[AgentState,
         action = (review_result or {}).get("action") if isinstance(review_result, dict) else review_result
 
         if action == "approve":
+            # Do not auto-pass: output safety gate runs after this node via
+            # safety_output_recheck before finalize.
             agent_state.set_status("passed")
             decision = {"action": "approved", "reviewer": review_result}
         elif action == "reject":
@@ -634,15 +679,16 @@ def _create_human_review_node(review_required_fn: Optional[Callable[[AgentState,
     return node
 
 
-def _create_fallback_node(fallback_fn: Optional[Callable[[AgentState], AgentState]]):
+def _create_fallback_node(fallback_fn: Optional[Callable[[AgentState], AgentState]],
+                          safety_pipeline=None):
     """Node: explicit fallback path.
 
     Option B when fallback_fn is supplied: run the alternative strategy.
     Option A otherwise: produce a controlled degraded result.
-    Fallback is NEVER marked as success and never bypassed safety:
-    its output also goes through nothing here — the node finishes the run
-    with status "fallback" and the original failure reason is preserved.
-    No retry loop: fallback always routes to finalize.
+    Fallback output ALWAYS goes through the output safety gate before
+    finalize, so unsafe fallback output is never returned as an answer.
+    Fallback is NEVER marked as success. No retry loop: fallback always
+    routes to safety_output_recheck then finalize.
     """
     def node(state: HarnessGraphState) -> HarnessGraphState:
         agent_state = state["agent_state"]
@@ -658,16 +704,91 @@ def _create_fallback_node(fallback_fn: Optional[Callable[[AgentState], AgentStat
             except Exception as e:
                 logger.exception("Fallback execution failed")
                 agent_state.set_error({"type": "fallback_failed", "message": str(e)})
+                agent_state.set_status("failed")
 
         agent_state.metadata = agent_state.metadata or {}
         agent_state.metadata["fallback_reason"] = original_reason
         agent_state.set_status("fallback")  # distinct from passed/failed
         logger.warning("Fallback executed (reason preserved)")
 
-        new_state = state.copy()
+        new_state = copy.deepcopy(state)
         new_state["agent_state"] = agent_state
         new_state["current_node"] = "fallback"
         new_state["execution_path"] = state.get("execution_path", []) + ["fallback"]
+        return new_state
+    return node
+
+
+def _create_safety_output_recheck_node(safety_pipeline):
+    """Node: Re-check output safety after fallback or human-review approval.
+
+    Runs the output safety check on the current latest assistant message.
+    - block  -> status set to "blocked", unsafe content suppressed, route to finalize.
+    - error  -> status set to "blocked" (fail-closed), route to finalize.
+    - allow  -> current status preserved, route to finalize.
+
+    This is the final safety gate: nothing reaches finalize as an accepted
+    answer without passing this check.
+    """
+    def node(state: HarnessGraphState) -> HarnessGraphState:
+        agent_state = state["agent_state"]
+        decision = {"action": "allow", "violations": [], "error": None, "error_type": None}
+
+        # Safety disabled: no check needed, pass through.
+        if safety_pipeline is None:
+            new_state = copy.deepcopy(state)
+            new_state["agent_state"] = agent_state
+            new_state["output_safety_decision"] = decision
+            new_state["current_node"] = "safety_output_recheck"
+            new_state["execution_path"] = state.get("execution_path", []) + ["safety_output_recheck"]
+            return new_state
+
+        try:
+            latest_output = _latest_message(agent_state, "assistant")
+            if latest_output is not None:
+                safety_result = safety_pipeline.check_output(latest_output)
+                decision["action"] = _action_str(getattr(safety_result, "action", "allow"))
+                decision["violations"] = _extract_violations(safety_result)
+
+                if decision["violations"]:
+                    decision["error_type"] = "safety_violation"
+                    existing = getattr(agent_state, "safety_violations", None) or []
+                    agent_state.safety_violations = existing + decision["violations"]
+
+                if decision["action"] == "block":
+                    agent_state.metadata = agent_state.metadata or {}
+                    agent_state.metadata["suppressed_output"] = latest_output
+                    safe_refusal = (
+                        "I can't provide that response because it violates "
+                        "content safety policy."
+                    )
+                    assistant_msgs = [m for m in agent_state.messages if m.get("role") == "assistant"]
+                    if assistant_msgs:
+                        agent_state.messages[agent_state.messages.index(assistant_msgs[-1])]["content"] = safe_refusal
+                    else:
+                        agent_state.add_message("assistant", safe_refusal)
+                    agent_state.set_status("blocked")
+                    agent_state.add_feedback({
+                        "type": "safety_block",
+                        "message": "Output blocked by safety policy (final gate)",
+                        "error_type": "safety_violation",
+                    })
+
+        except Exception as e:
+            logger.exception("Final output safety check failed (fail-closed)")
+            decision = {"action": "error", "violations": [], "error": type(e).__name__, "error_type": "safety_check_error"}
+            agent_state.set_status("blocked")
+            agent_state.add_feedback({
+                "type": "safety_check_failed",
+                "message": "Final output safety check could not complete; output not accepted",
+                "error_type": "safety_check_error",
+            })
+
+        new_state = copy.deepcopy(state)
+        new_state["agent_state"] = agent_state
+        new_state["output_safety_decision"] = decision
+        new_state["current_node"] = "safety_output_recheck"
+        new_state["execution_path"] = state.get("execution_path", []) + ["safety_output_recheck"]
         return new_state
     return node
 
@@ -693,7 +814,7 @@ def _create_finalize_node():
                 "metadata": {"harness_status": agent_state.status},
             })
 
-        new_state = state.copy()
+        new_state = copy.deepcopy(state)
         new_state["agent_state"] = agent_state
         new_state["current_node"] = "finalize"
         new_state["execution_path"] = state.get("execution_path", []) + ["finalize"]
@@ -748,7 +869,7 @@ def _route_after_human_review(state: HarnessGraphState) -> Literal["approved", "
 
 
 def _update_state_with_decision(state: HarnessGraphState, decision: RetryDecision) -> HarnessGraphState:
-    new_state = state.copy()
+    new_state = copy.deepcopy(state)
     new_state["retry_decision"] = decision
     new_state["current_node"] = "retry_decision"
     new_state["execution_path"] = state.get("execution_path", []) + ["retry_decision"]
@@ -833,6 +954,9 @@ class HarnessGraphRunner:
         )
         # Set when a run pauses for human review; caller resumes via resume().
         self.pending_review_thread_id: Optional[str] = None
+        # Tracks the thread_id used in the most recent run() / run_streaming()
+        # call so get_state_history() can query the correct checkpoint history.
+        self._last_thread_id: Optional[str] = None
 
     # -- run ---------------------------------------------------------------
 
@@ -858,6 +982,7 @@ class HarnessGraphRunner:
         initial_state.add_message("user", query)
 
         effective_thread = thread_id or (self.thread_id if self.reuse_thread else str(uuid.uuid4()))
+        self._last_thread_id = effective_thread
         graph_config = _merge_config(
             {"configurable": {"thread_id": effective_thread}}, config
         )
@@ -900,6 +1025,7 @@ class HarnessGraphRunner:
         initial_state.add_message("user", query)
 
         effective_thread = thread_id or (self.thread_id if self.reuse_thread else str(uuid.uuid4()))
+        self._last_thread_id = effective_thread
         graph_config = _merge_config(
             {"configurable": {"thread_id": effective_thread}}, config
         )
@@ -959,17 +1085,23 @@ class HarnessGraphRunner:
             "execution_path": [],
         }
 
-    def get_state_history(self) -> list[dict]:
+    def get_state_history(self, thread_id: Optional[str] = None) -> list[dict]:
         """Get execution history from checkpoints (stable schema).
+
+        Args:
+            thread_id: The thread to query. Defaults to the thread used in
+                the most recent run() / run_streaming() call, falling back
+                to the runner's configured thread_id.
 
         Returns list of dicts with keys: step, node, status, attempt,
         timestamp, thread_id. Malformed checkpoints are skipped with a
         warning instead of silently swallowed.
         """
+        query_thread = thread_id or self._last_thread_id or self.thread_id
         history = []
         try:
             for checkpoint in self.graph.get_state_history(
-                {"configurable": {"thread_id": self.thread_id}}
+                {"configurable": {"thread_id": query_thread}}
             ):
                 values = checkpoint.values if isinstance(checkpoint.values, dict) else {}
                 metadata = checkpoint.metadata if isinstance(checkpoint.metadata, dict) else {}
@@ -991,14 +1123,14 @@ class HarnessGraphRunner:
                     "status": status,
                     "attempt": attempt,
                     "timestamp": metadata.get("timestamp"),
-                    "thread_id": self.thread_id,
+                    "thread_id": query_thread,
                 })
         except Exception as e:
             logger.exception("Failed to retrieve state history")
             history.append({
                 "step": None, "node": None, "status": None,
                 "attempt": None, "timestamp": None,
-                "thread_id": self.thread_id, "error": type(e).__name__,
+                "thread_id": query_thread, "error": type(e).__name__,
             })
         return history
 

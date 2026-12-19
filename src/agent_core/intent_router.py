@@ -492,7 +492,7 @@ class IntentRouter:
         nature_kws = ["自然", "森林", "nature", "自然景觀", "自然風光", "綠意", "景觀",
                       "森林浴", "公園", "綠地",
                       "賞鯨", "賞鳥", "鯨", "鳥", "日落", "看日落", "賞日", "海景", "看海",
-                      "海", "山", "森林", "瀑布", "湖", "河", "溪", "步道", "登山", "踏青",
+                      "海", "森林", "瀑布", "湖", "河", "溪", "步道", "登山", "踏青",
                       "sunset", "sea view", "ocean view", "whale", "bird",
                       "natural scenery", "natural landscape", "greenery", "outdoor", "park",
                       "scenic", "scenery", "landscape",

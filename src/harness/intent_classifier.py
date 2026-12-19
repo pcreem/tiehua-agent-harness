@@ -81,7 +81,7 @@ class IntentClassifier:
         "宗教": 0.9, "廟": 0.9, "寺": 0.9, "宮": 0.9, "祠": 0.8, "教堂": 0.9, "信仰": 0.8, "參拜": 0.8, "祈福": 0.8,
         "文資": 1.0, "文化資產": 1.0, "古蹟": 1.0, "歷史建築": 1.0, "國定古蹟": 1.0, "百年歷史": 0.9, "古老建築": 0.9, "保存完好": 0.8,
         # English
-        "attraction": 1.0, "sightseeing": 0.9, "park": 0.9, "museum": 0.9,
+        "attraction": 1.0, "attractions": 1.0, "sightseeing": 0.9, "park": 0.9, "museum": 0.9,
         "temple": 0.9, "temples": 0.9, "beach": 0.9, "hiking": 0.9,
         "indoor": 0.9, "cultural": 0.8,
         "day trip": 0.9, "itinerary": 0.9, "plan": 0.8, "arrange": 0.8,
@@ -321,7 +321,7 @@ class IntentClassifier:
         try:
             from src.llm.client import create_llm_client
             self._llm_client = create_llm_client(
-                model="nvidia/nemotron-3.5-super-vl:free",
+                model="kilo-auto/small",
                 temperature=0.1,
                 max_tokens=256,
                 timeout=10.0,
@@ -418,7 +418,7 @@ class IntentClassifier:
         # even if transport separators ("週一到週五") produce a comparable transport score.
         weather_score = keyword_scores.get("weather", 0.0)
         transport_score = keyword_scores.get("transport", 0.0)
-        if weather_score > 0 and self._contains_city(query):
+        if weather_score > 0 and self._contains_city(query) and keyword_intent != "mixed":
             keyword_intent = "weather"
             keyword_conf = max(keyword_conf, min(1.0, weather_score / max(sum(keyword_scores.values()), 0.1)))
             keyword_scores["weather"] = keyword_conf

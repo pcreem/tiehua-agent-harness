@@ -34,3 +34,6 @@ frontend/dist/
 *.bak
 *.bak2
 *.backup
+
+weather.py
+mode.py

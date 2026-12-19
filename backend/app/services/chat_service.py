@@ -147,7 +147,7 @@ class ChatService:
 
         run_id = str(uuid.uuid4())
 
-        agent = AgentCore(prompt_strategy=prompt_strategy)
+        agent = AgentCore()
 
         def _fallback_build_answer(state: AgentState) -> AgentState:
             """Build a non-empty, language-appropriate answer for the fallback path."""

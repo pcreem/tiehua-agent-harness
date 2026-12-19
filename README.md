@@ -110,7 +110,7 @@ CI Integration Tests
 執行測試需要 Kilo API Key 與網路存取：
 
 ```bash
-python -m pytest tests/test_real_api_integration.py -v
+python -m pytest backend/tests/integration/test_real_api_integration.py -v
 ```
 
 詳細說明：[Evaluation](docs/evaluation.md)｜[Testing](docs/testing.md)
