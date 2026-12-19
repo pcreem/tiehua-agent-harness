@@ -38,7 +38,7 @@ export const translations: Record<Language, Record<string, string>> = {
     cap3_title: "評估與自我恢復",
     cap3_desc:
       "確定性評估工具呼叫、參數準確性與根據性；失敗時依錯誤類型決定重試、Fallback 或停止，展現 Agent Harness 控制能力。",
-    cap3_query: "我想知道台北市未來三天的天氣，並推薦 3 個適合的景點。",
+    cap3_query: "我想去台北一個叫做『天空之城』的地方玩，不太確定它在哪個區，你可以幫我找找看嗎？如果找不到的話，也可以推薦台北其他類似的觀光景點給我。",
     start_chat: "開始對話 →",
     // Footer
     footer_line1: "Taipei Tourism AI Agent - 台北市觀光資料為基礎",
