@@ -304,6 +304,7 @@ export default function ChatPage() {
   const handleSendQuery = useCallback(async (query: string) => {
     setNotice(null);
     setEvaluationResult(null);
+    setSafetyBlocked(null);
     setToolExecutions([]);
     setExecutionPath([]);
     setNodeStatus(new Map());
@@ -926,9 +927,9 @@ export default function ChatPage() {
                 </div>
               </div>
             ))}
+            {renderSafetyBlock()}
           </div>
 
-          {renderSafetyBlock()}
           {pageError && (
             <div className="flex justify-center">
               <div className="bg-[#FEE2E2] border border-[#FCA5A5] text-[#dc2626] px-4 py-3 rounded-lg text-sm max-w-md mx-auto">
