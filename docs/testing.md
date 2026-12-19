@@ -10,12 +10,6 @@
 - 天氣資料：Open-Meteo 真實 API
 - 景點資料：交通部觀光署開放資料，377 筆（台北市）
 
-執行整合測試需要 Kilo API Key 與網路存取：
-
-```bash
-python -m pytest backend/tests/integration/test_real_api_integration.py -v
-```
-
 離線單元測試（無需 API Key）：
 
 ```bash
@@ -38,16 +32,6 @@ python -m pytest backend/tests/ -q
 | Boundary（跨縣市） | 台北＋新北邊界 | TC022 |
 
 ## 測試執行方式
-
-### 整合測試
-
-`backend/tests/integration/test_real_api_integration.py` 針對每個測試案例：
-
-1. 透過 `HarnessGraphRunner.run()` 執行查詢（多輪對話複用 thread_id）。
-2. 針對故障注入測試（TC019, TC020, TC023）使用子程序隔離，避免背景執行緒污染。
-3. 對 10 項準則分別評分，加權計算總分（詳見 [Evaluation](evaluation.md)）。
-4. 檢查 Hard Fail 條件。
-5. 驗證重試次數不超過 `max_retries`、無無限重試、跨輪對話狀態正確保留。
 
 ### 單元測試（離線可跑）
 
@@ -72,7 +56,6 @@ python -m pytest backend/tests/ -q
 
 ## 已知限制
 
-- 測試需 Kilo API Key 與網路存取，離線環境無法執行整合測試。
 - 服務範圍僅限台北市，非台北市查詢會被誠實拒絕（為設計行為，非錯誤）。
 - 景點資料共 377 筆，資料集不提供室內/戶外、親子適合度、雨天適合度等屬性，相關查詢不會以這些屬性過濾，避免回傳 0 筆。
 
@@ -80,7 +63,6 @@ python -m pytest backend/tests/ -q
 
 | 功能 | 檔案 |
 |------|------|
-| 整合測試 | `backend/tests/integration/test_real_api_integration.py` |
 | 測試資料集 | `evaluation/datasets/real_api_tests.json` |
 | 資料集 schema | `evaluation/dataset_schema.json` |
 | API 單元測試 | `backend/tests/api/`、`backend/tests/unit/` |

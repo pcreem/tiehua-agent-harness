@@ -13,6 +13,10 @@
 
 核心設計：LLM 負責決策，Tools 負責執行，Evaluator 負責驗證，Harness 負責控制流程與錯誤恢復。
 
+🌐 **線上 Demo**：https://tiehua-agent-harness.onrender.com/
+
+可直接在瀏覽器開啟，測試台北市天氣與景點查詢功能，並查看前端的執行監控、聊天訊息與即時資訊區塊。Demo 部署在 Render 免費層，若長時間無人訪問會進入休眠，首次開啟可能需要數十秒啟動（cold start），請耐心等候。
+
 ## 1. Features
 
 旅遊查詢
@@ -103,15 +107,9 @@ requirement_matching | 是否符合使用者需求
 - UNKNOWN：證據不足，無法判定
 - FAIL：明確不符合要求
 
-CI Integration Tests
+整合測試
 
-透過端對端測試，使用 10 項指標驗證整體執行正確性。
-
-執行測試需要 Kilo API Key 與網路存取：
-
-```bash
-python -m pytest backend/tests/integration/test_real_api_integration.py -v
-```
+透過端對端測試驗證整體執行正確性。請參考 [Testing](docs/testing.md) 查看測試案例與執行方式。
 
 詳細說明：[Evaluation](docs/evaluation.md)｜[Testing](docs/testing.md)
 
