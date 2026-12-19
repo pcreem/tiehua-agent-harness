@@ -161,12 +161,36 @@ class DeterministicEvaluator:
     }
 
     # Weather synonyms for groundedness normalization.
+    # Covers both the raw English condition text returned by weatherapi and the
+    # localized Chinese descriptions presented in answers, so cross-language
+    # condition matching (e.g. "Light rain" <-> "小雨") works in both directions.
     WEATHER_SYNONYMS: Dict[str, Set[str]] = {
-        "晴": {"晴", "晴朗", "晴天", "sunny", "clear"},
-        "多雲": {"多雲", "陰", "陰天", "cloudy", "overcast"},
-        "雨": {"雨", "下雨", "雨天", "rainy", "rain"},
+        "晴": {"晴", "晴朗", "晴天", "sunny", "clear", "Clear", "Sunny", "Fair"},
+        "多雲": {
+            "多雲", "陰", "陰天", "cloudy", "overcast",
+            "Cloudy", "Overcast", "Partly cloudy", "部分多雲",
+        },
+        "雨": {
+            "雨", "下雨", "雨天", "rainy", "rain",
+            "Rain", "Light rain", "小雨", "Moderate rain", "中雨",
+            "Showers", "陣雨", "局部陣雨", "Patchy rain possible",
+            "Heavy rain", "大雨", "Patchy light rain", "Drizzle", "毛毛雨",
+        },
         "晴到多雲": set(),
     }
+
+    # Keyword fallback for bilingual weather condition matching. Maps English
+    # weatherapi keywords found in the raw `weather` field to Chinese terms that
+    # may appear in a localized answer. This catches condition texts not listed
+    # in WEATHER_SYNONYMS (unmapped values pass through as-is).
+    _WEATHER_KEYWORD_MAP: List[Tuple[Set[str], Set[str]]] = [
+        ({"rain", "rainy", "shower", "showers", "drizzle"},
+         {"雨", "下雨", "雨天", "陣雨", "小雨", "中雨", "大雨", "局部陣雨", "毛毛雨"}),
+        ({"cloud", "cloudy", "overcast"}, {"多雲", "陰", "陰天"}),
+        ({"clear", "sunny", "fair"}, {"晴", "晴朗", "晴天"}),
+        ({"snow", "sleet"}, {"雪", "雪雨", "霙"}),
+        ({"thunder", "thunderstorm", "storm"}, {"雷", "雷雨", "雷暴"}),
+    ]
 
     # Weather field hints for requirement-driven groundedness validation.
     WEATHER_FIELD_HINTS: Dict[str, List[str]] = {
@@ -1173,11 +1197,22 @@ class DeterministicEvaluator:
     @classmethod
     def _weather_match(cls, tool_weather: str, answer_l: str) -> bool:
         tw = tool_weather.strip().lower()
+        if not tw:
+            return False
+        # Direct substring match (exact or normalized).
         if tw in answer_l:
             return True
+        # Synonym-group match: tool weather and some answer term share a group.
         for group in cls.WEATHER_SYNONYMS.values():
             if tw in group and any(s in answer_l for s in group):
                 return True
+        # Keyword fallback: map English weatherapi keywords in `tw` to Chinese
+        # terms that may appear in a localized answer. Catches condition texts
+        # not enumerated in WEATHER_SYNONYMS.
+        for en_keywords, zh_keywords in cls._WEATHER_KEYWORD_MAP:
+            if any(k in tw for k in en_keywords):
+                if any(z in answer_l for z in zh_keywords):
+                    return True
         return False
 
     @classmethod
