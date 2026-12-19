@@ -26,3 +26,13 @@ def init_db() -> None:
     import app.models  # noqa: F401  ensure all models are registered
 
     Base.metadata.create_all(bind=engine)
+
+    # Idempotent column backfill for databases created before the `answer`
+    # column was added to agent_runs (no Alembic in this project).
+    from sqlalchemy import inspect, text
+    inspector = inspect(engine)
+    if inspector.has_table("agent_runs"):
+        existing = {col["name"] for col in inspector.get_columns("agent_runs")}
+        with engine.begin() as conn:
+            if "answer" not in existing:
+                conn.execute(text('ALTER TABLE agent_runs ADD COLUMN answer TEXT NOT NULL DEFAULT ""'))

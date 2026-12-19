@@ -39,6 +39,7 @@ class AgentRunResponse(BaseModel):
     prompt_strategy: str | None = None
     test_case_id: str | None = None
     query: str
+    answer: str = ""
     tool_calls: list[dict[str, Any]] = Field(default_factory=list)
     tool_results: list[dict[str, Any]] = Field(default_factory=list)
     evaluation: EvaluationResult | None = None

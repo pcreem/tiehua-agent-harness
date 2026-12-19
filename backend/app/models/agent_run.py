@@ -29,6 +29,7 @@ class AgentRun(Base):
     prompt_strategy: Mapped[str | None] = mapped_column(String(32), nullable=True)  # minimal / rule_based / react
     test_case_id: Mapped[str | None] = mapped_column(String(64), nullable=True)     # 對應測試案例 ID
     error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    answer: Mapped[str] = mapped_column(Text, default="", nullable=False)           # 最終回答文字（供 Agent Lab 詳情檢視）
     tool_calls: Mapped[list] = mapped_column(Text, default="[]", nullable=False)
     tool_results: Mapped[list] = mapped_column(Text, default="[]", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)

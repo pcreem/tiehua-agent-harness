@@ -96,6 +96,7 @@ class ChatService:
             conversation_id=conversation_id,
             status=status,
             query=req.message,
+            answer=answer,
             started_at=__import__("datetime").datetime.utcnow(),
             completed_at=__import__("datetime").datetime.utcnow(),
             duration_ms=duration_ms,

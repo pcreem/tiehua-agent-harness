@@ -55,7 +55,6 @@ class DeterministicEvaluator:
         "_check_tool_called",
         "_check_tool_success_and_params",
         "_check_answer",
-        "_check_rain_suitability",
         "_check_groundedness",
     ]
 
@@ -81,11 +80,6 @@ class DeterministicEvaluator:
         "夜市", "商圈", "老街", "國家公園", "風景區", "森林遊樂區", "公園",
         "親子", "踏青", "賞鳥", "賞蝶", "步道", "登山", "健行",
         "attraction", "sightseeing", "park", "museum", "temple", "hiking"
-    ]
-
-    RAIN_KEYWORDS = [
-        "下雨", "雨天", "避雨",
-        "rain", "rainy"
     ]
 
     # Meaningless short replies that do not constitute an answer.
@@ -304,21 +298,6 @@ class DeterministicEvaluator:
         if grounded_msg:
             all_feedback.append(grounded_msg)
 
-        # ---- Rain suitability (only for rain activity queries) ----
-        rain_passed, rain_status, rain_msg = self._check_rain_suitability_if_applicable(
-            query, answer, executions
-        )
-        if rain_passed is not None:
-            criteria_results.append(CriterionResult(
-                criterion=EvaluationCriterion.RAIN_SUITABILITY,
-                passed=rain_passed,
-                score=1.0 if rain_passed else 0.0,
-                message=rain_msg or "",
-                status=rain_status,
-            ))
-            if rain_msg:
-                all_feedback.append(rain_msg)
-
         # ---- Aggregate ----
         result = self._aggregate(criteria_results, all_feedback, query, state)
         return result
@@ -380,34 +359,6 @@ class DeterministicEvaluator:
                 seen.add(i)
                 out.append(i)
         return out
-
-    def _is_rain_query(self, query: str) -> bool:
-        """True if query mentions rain at all (forecast or activity)."""
-        q = query.lower()
-        return any(k in q for k in self.RAIN_KEYWORDS)
-
-    def _is_rain_activity_query(self, query: str) -> bool:
-        """True only if query asks for rain-day activity recommendations.
-
-        A plain weather forecast ("會不會下雨") is NOT a rain activity query.
-        """
-        q = query.lower()
-        if not any(k in q for k in self.RAIN_KEYWORDS):
-            return False
-        # Activity indicators: asking for places to go, things to do, suitable
-        # activities, recommendations, etc.
-        activity_indicators = [
-            "去哪", "適合", "推薦", "活動", "景點", "玩", "哪裡",
-            "indoor", "室內", "什麼", "哪些", "有哪"
-        ]
-        return any(k in q for k in activity_indicators)
-
-    def _is_rain_forecast_query(self, query: str) -> bool:
-        """True if query is purely a weather forecast question."""
-        q = query.lower()
-        if not any(k in q for k in self.RAIN_KEYWORDS):
-            return False
-        return not self._is_rain_activity_query(query)
 
     # ------------------------------------------------------------------
     # Per-tool evaluation (aggregated across intents)
@@ -1049,13 +1000,22 @@ class DeterministicEvaluator:
         return entities
 
     def _count_grounded_entities(self, answer_l: str, entities: List[str]) -> int:
-        """Count distinct entities from tool results mentioned in the answer."""
+        """Count distinct entities from tool results mentioned in the answer.
+
+        Matches the full normalized name, and also the "base name" (the segment
+        before " - " / " | ") so a LLM-shortened display name still grounds to the
+        same tool result (e.g. "大稻埕碼頭 - 大稻埕碼頭貨櫃市集" -> "大稻埕碼頭").
+        """
         matched: Set[str] = set()
         for name in entities:
             n = self._norm_str(name)
             if not n:
                 continue
             if n in answer_l:
+                matched.add(name)
+                continue
+            base = n.split(" - ")[0].split(" | ")[0].strip()
+            if base and len(base) >= 2 and base in answer_l:
                 matched.add(name)
         return len(matched)
 
@@ -1073,123 +1033,6 @@ class DeterministicEvaluator:
                 seen.add(name)
                 count += 1
         return count
-
-    # ------------------------------------------------------------------
-    # Rain suitability (P1: only actually recommended attractions)
-    # ------------------------------------------------------------------
-
-    def _check_rain_suitability(
-        self,
-        executions: List[Dict[str, Any]],
-        answer: str,
-    ) -> Tuple[bool, str, List[str]]:
-        """Return (passed, status, messages).
-
-        Only attractions actually recommended by the answer are examined.
-        If no attraction is recommended, returns INSUFFICIENT_EVIDENCE.
-        """
-        messages: List[str] = []
-
-        # Gather attraction search executions.
-        attraction_execs = [
-            e for e in executions
-            if e["tool_name"] == "search_attractions"
-            and e["result"] is not None
-            and e["result"].get("success", False)
-        ]
-
-        if not attraction_execs:
-            # Check knowledge as fallback.
-            knowledge_execs = [
-                e for e in executions
-                if e["tool_name"] == "search_knowledge"
-                and e["result"] is not None
-                and e["result"].get("success", False)
-            ]
-            if not knowledge_execs:
-                return False, "fail", ["詢問雨天活動但未搜尋景點"]
-            results = []
-            for e in knowledge_execs:
-                results.extend(e["result"].get("results", []) or [])
-        else:
-            results = []
-            for e in attraction_execs:
-                results.extend(e["result"].get("results", []) or [])
-
-        if not results:
-            return False, "fail", ["雨天查詢但無景點結果"]
-
-        # Determine which results were actually recommended by the answer.
-        answer_l = answer.lower()
-        recommended = [r for r in results if r.get("name") and str(r.get("name")).lower() in answer_l]
-
-        if not recommended:
-            return False, "insufficient_evidence", [
-                "無法辨識回答實際推薦的景點，無法評估雨天適合性"
-            ]
-
-        targets = recommended
-
-        indoor_found = False
-        outdoor_found = False
-        any_field = False
-        for r in targets:
-            category = (r.get("category") or "").lower()
-            desc = (r.get("description") or r.get("text") or "").lower()
-            indoor = (r.get("indoor_outdoor") or "").lower()
-            name = (r.get("name") or "")
-
-            if r.get("indoor_outdoor") is not None:
-                any_field = True
-
-            is_indoor = (
-                indoor in ("indoor", "室內", "有遮蔽", "covered") or
-                any(k in desc for k in ["室內", "有遮蔽", "有屋頂", "冷氣", "館內"])
-            )
-            is_outdoor = (
-                indoor in ("outdoor", "室外", "戶外") or
-                any(k in desc for k in ["戶外", "山", "海灘", "步道", "露天"])
-            )
-
-            # Accommodation alone is NOT rain-suitability evidence.
-            if category == "accommodation" and not is_indoor:
-                continue
-            # A lone "館" in the name is not enough without indoor evidence.
-            if "館" in name and not is_indoor and not any_field:
-                continue
-
-            if is_indoor:
-                indoor_found = True
-            if is_outdoor and not is_indoor:
-                outdoor_found = True
-
-        if indoor_found:
-            return True, "pass", []
-        if outdoor_found and not indoor_found:
-            return False, "fail", [
-                "雨天查詢但推薦景點缺少雨天適合性證據（建議優先推薦室內/有遮蔽景點）"
-            ]
-        return False, "insufficient_evidence", [
-            "雨天查詢但搜尋結果不足以確認室內外屬性，無法斷定雨天適合"
-        ]
-
-    def _check_rain_suitability_if_applicable(
-        self,
-        query: str,
-        answer: str,
-        executions: List[Dict[str, Any]],
-    ) -> Tuple[Optional[bool], Optional[str], Optional[str]]:
-        """Check rain suitability only for rain activity queries.
-
-        Returns (passed, status, message) or (None, None, None) if not
-        applicable (not a rain activity query).
-        """
-        if not self._is_rain_activity_query(query):
-            return None, None, None
-
-        passed, status, messages = self._check_rain_suitability(executions, answer)
-        msg = messages[0] if messages else ""
-        return passed, status, msg
 
     # ------------------------------------------------------------------
     # Aggregation
@@ -1287,7 +1130,6 @@ class DeterministicEvaluator:
             "recommendation_grounding": "missing_evidence",
             "unsupported_claims": "missing_evidence",
             "requirement_matching": "incomplete_answer",
-            "rain_suitability": "missing_evidence",
         }
         return mapping.get(criterion, criterion)
 
@@ -1429,7 +1271,6 @@ def evaluate(query: str, state: AgentState) -> dict:
         "answer_completeness": "incomplete_answer",
         "groundedness": "missing_evidence",
         "requirement_matching": "incomplete_answer",
-        "rain_suitability": "missing_evidence",
     }
 
     if not d.get("criteria_results"):

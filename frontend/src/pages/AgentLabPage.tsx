@@ -361,6 +361,14 @@ export default function AgentLabPage() {
             )}
             {!detailLoading && !detailError && (
               <div>
+                {/* 最終回答 */}
+                <div className="mb-4">
+                  <h3 className="font-semibold text-[#27332F] mb-2">最終回答</h3>
+                  <div className="p-3 rounded border border-[#DCE3DD] bg-[#F9FBFD] text-[#27332F] leading-relaxed whitespace-pre-wrap break-words max-h-[420px] overflow-y-auto">
+                    {selectedRun.answer || "(無回答內容)"}
+                  </div>
+                </div>
+
                 {/* 評估細項 */}
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                   <div className="lg:col-span-2">
